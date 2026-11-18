@@ -1,0 +1,94 @@
+# Session design — who works where in Claude Code
+
+Status: DRAFT. Works with `AGENTS.md` (which still needs your signature). Commands are for PowerShell on Windows, run from the repository root `parvarish`.
+
+## 1. The six roles
+
+| Role | Runs as | Writes | Never writes | Purpose |
+|---|---|---|---|---|
+| **You (founder)** | — | Approvals in `docs/spec/decisions.md` and the pull requests | — | Choose the task, approve contracts, schemas and reserved decisions, merge |
+| **Backend owner** | `claude --worktree be-<task> --agent backend-owner` | `backend/`, `api/openapi.yaml` (contract pull requests only), `prompts/`, `content/seed/`, `evalsets/` | `web/`, `docs/spec/` | Builds the API, database, safety route, jobs |
+| **Frontend owner** | `claude --worktree fe-<task> --agent frontend-owner` | `web/` | `backend/`, `api/`, `docs/spec/` | Builds the React client against the approved contract |
+| **Backend evaluator** | `claude --worktree "#<PR>" --agent backend-evaluator` | Nothing in the repository; writes its review in the pull request | Any file | Reviews backend pull requests against the brief, the specification and the blockers |
+| **Frontend evaluator** | `claude --worktree "#<PR>" --agent frontend-evaluator` | Nothing in the repository; writes its review in the pull request | Any file | Reviews frontend pull requests: contract, copy, accessibility, safety display rules |
+| **Integration and test runner** | `claude --worktree qa-<task> --agent qa-runner` | `e2e/`, run records | `backend/app/`, `web/src/`, `docs/spec/` | Runs the cross-stack scenarios (`verification.md` §3) and records results |
+
+Independent review sits outside Claude Code: bring each evaluator report and pull request to the Claude project chat for a specification review. Changes touching safety, permissions, deletion, retention or prompts **always** go there before you merge.
+
+The two evaluator roles exist so that work is never graded by the session that wrote it. An evaluator always starts a **fresh session** and never reads the author's conversation.
+
+## 2. One-time setup
+
+1. Follow the **Bootstrap** in `README.md`. A coding agent can do it: git init, move the role files into `.claude/agents/`, the first commit, the validator check, and the remote only if you name it.
+2. Sign `AGENTS.md`, then commit the signature.
+3. Run `claude` once in `parvarish` and accept the workspace-trust prompt. Worktree sessions refuse to start until you have.
+4. Check the roles loaded: type `/agents`, or `@` and look for the five roles.
+
+## 3. The loop for every task
+
+```text
+You pick the task brief
+   │
+   ▼
+1. CONTRACT     Backend owner drafts only the contract and schema change → pull request
+                Backend evaluator reviews → you approve → merge
+   │
+   ▼
+2. BUILD        Backend owner (be-<task>)  ──┐  in parallel, separate worktrees,
+                Frontend owner (fe-<task>) ──┘  both against the merged contract
+   │                                          (the frontend uses a mock built from the contract)
+   ▼
+3. REVIEW       Each pull request → its evaluator, in a fresh session
+                Owner fixes → evaluator re-reviews, until "Solid" or "Strong"
+                Safety, permissions, deletion, retention or prompts → Claude project chat
+   │
+   ▼
+4. MERGE        You merge (an agent never merges its own work)
+   │
+   ▼
+5. INTEGRATE    Integration and test runner runs the task's scenarios on merged main
+                and writes run records; failures go back to step 2 as a problem report
+```
+
+Rules:
+- One owner per area. Two sessions never edit the same file at the same time (`AGENTS.md` §7.4).
+- `api/openapi.yaml` changes only in a contract pull request (step 1). If the frontend needs a change, the frontend owner writes a problem report and the backend owner makes it.
+- An evaluator's verdict is advice. Only you merge.
+
+## 4. Which roles each task needs
+
+| Task | Backend owner | Frontend owner | Evaluators | Test runner |
+|---|---|---|---|---|
+| T1 repository and stack | Yes: repository, CI, configuration, API skeleton | Yes, after the backend part merges: `web/` skeleton and its CI step | Both | No |
+| T2 schemas | Yes | No | Backend | No |
+| T3 sign-in, consent, child | Yes | Yes | Both | Yes |
+| T4 content and review screen | Yes | Yes (review screen) | Both | Yes |
+| T5 model adapter | Yes | No | Backend | No |
+| T6 safety route | Yes | Yes (bundled safety lines, urgent-help card) | Both | **Yes**: TS-01 to TS-12, TS-19 |
+| T7, T8 understanding and guidance | Yes | No | Backend | Yes |
+| T9 messages and Talk | Yes | Yes (Talk screen, CR-28 display rules) | Both | Yes: TS-18 |
+| T10 plans and check-ins | Yes | Yes | Both | Yes: TS-13 to TS-17 |
+| T11 Journey; T13 deletion; T14 settings | Yes | Yes | Both | Yes |
+| T12 evaluation gates | Yes | No | Backend | Yes |
+
+Spikes, such as IR-06, run as a separate backend-owner session on `spike/ir-06` and never merge.
+
+## 5. Starting each session
+
+Replace `<task>` with the task ID, for example `t3`, and `<PR>` with the pull-request number.
+
+| Session | Command | First message |
+|---|---|---|
+| Backend owner | `claude --worktree be-<task> --agent backend-owner` | `Work on docs/briefs/T<n>.md. Start with the contract step only.` |
+| Frontend owner | `claude --worktree fe-<task> --agent frontend-owner` | `Work on the frontend part of docs/briefs/T<n>.md against the merged contract.` |
+| Backend evaluator | `claude --worktree "#<PR>" --agent backend-evaluator` | `Review pull request <PR>.` |
+| Frontend evaluator | `claude --worktree "#<PR>" --agent frontend-evaluator` | `Review pull request <PR>.` |
+| Test runner | `claude --worktree qa-<task> --agent qa-runner` | `Run the scenarios for T<n> on main and record the results.` |
+
+When a session ends, Claude Code asks whether to keep the worktree. Keep it while its pull request is open, and remove it after merging.
+
+## 6. What to do when sessions disagree
+
+- **Evaluator against owner:** the owner either fixes the finding or replies in the pull request with the rule that supports its choice. If they still disagree, you decide, or bring it to the project chat.
+- **Frontend against backend:** the contract decides. If the contract is wrong, that is a contract pull request.
+- **Anyone against the specification:** a `docs/spec-change-log.md` entry (`AGENTS.md` §8, item 4). Nobody edits `docs/spec/`.

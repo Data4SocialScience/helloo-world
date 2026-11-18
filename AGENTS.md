@@ -1,0 +1,242 @@
+# AGENTS.md — rules for every coding agent
+
+**Status: DRAFT until the founder signs below.** Until signed, an agent may read this file but must not start a task.
+Approved by: ______________________  Date: ____________
+
+Project: **Parenting Companion (Parvarish)**, a web pilot for parents of children aged 5 to 15. Three destinations: Talk, Activities, Journey. The engine is a controlled workflow, not an autonomous agent. Advice comes only from reviewed content cards. **The model proposes; code enforces.**
+
+---
+
+## 1. Read first, in this order
+
+1. This file.
+2. The brief for your task: `docs/briefs/Tn.md`. **Work only on the task your brief names.**
+3. The specification sections your brief cites, in `docs/spec/`. Start with `docs/spec/README.md` for the map.
+4. `docs/blueprint.md` §13 (requirements register), and any other section your brief cites.
+5. `docs/technical-design.md` §2 (stack), §4 (data), §7 (delivery).
+
+Do not read or build from anything else: older Blueprints, older Technical Designs, documents 01–08, or any earlier specification revision.
+
+---
+
+## 2. Which source wins
+
+A higher source wins over a lower one.
+
+| Rank | Source | Use |
+|---|---|---|
+| 1 | Founder decisions approved by ID (`Dnn`) in `docs/spec/decisions.md` | Binding. **None is approved yet** |
+| 2 | `docs/blueprint.md` (Blueprint v2.1) | What the product must do |
+| 3 | `docs/spec/` (flow specification, Revision 6) | Detailed behaviour, where it does not contradict a higher source |
+| 4 | `docs/technical-design.md` | How the first release is built, where the specification is silent |
+
+**When the specification and the Technical Design disagree:**
+- The specification adds detail and contradicts nothing → follow the specification.
+- They contradict each other and the patch (`Pnn`, decisions §8) is approved → follow the specification.
+- The patch is not approved → **stop and ask** (§7), naming the conflict `Cnn` and the patch `Pnn`.
+- The disagreement is in no list → stop, ask, and propose a change-log entry (§8, item 4).
+
+**Open decisions:**
+- **Blocks release** (decisions §3a): build only what does not depend on it. Where the specification gives a default branch (decisions §7), build that branch, mark the code `DECISION_PENDING: Dnn`, and list the marker in the pull request.
+- **Permitted default** (§3a): build exactly that default, nothing more permissive.
+- A decision is approved only when `decisions.md` records the approval by ID. Never infer approval from a flow, a test, a comment or a message such as "continue".
+
+---
+
+## 3. Non-negotiable rules
+
+Any of these is a **blocker**. If your change would cause one, stop.
+
+1. Advice comes only from published, reviewed content. Never write parenting advice in code, prompts, fixtures or comments.
+2. Every incoming message and every proposed reply passes the safety check.
+3. A safety response is never delayed by a model, search or storage failure.
+4. No score, level, ranking or personality label for a child.
+5. An inferred trait or cause is never stored as an observation.
+6. A field the parent did not state is stored as unknown, never filled in.
+7. Conversation text is never logged. One family can never read another family's records.
+8. Placeholder content is never reachable with `ALLOW_PLACEHOLDERS` off.
+
+Also:
+- Use only synthetic data in fixtures, tests and evaluation sets.
+- Only the `llm` module calls a model provider. Only `records` writes family tables. Only `content_admin` writes content tables. Modules call each other through typed functions, never through each other's tables.
+- Text marked `PLACEHOLDER_UNREVIEWED`, `[REVIEWER_COPY: …]`, `[REVIEWER_RULE: …]` or `[POLICY_COPY: …]` stays a placeholder. `DRAFT COPY` may be used as written in local and staging only.
+- Test hooks (verification.md IR-04) exist in test builds only.
+- Configuration fails closed: there are no default values in code for any SR-24 setting.
+- Never weaken, skip or delete a test to make it pass. Report the conflict (§7).
+
+---
+
+## 4. Launching the repository (task T1)
+
+T1 builds this. Later tasks rely on it.
+
+### 4.1 Layout
+
+```text
+AGENTS.md                 this file
+CLAUDE.md                 points here
+docs/
+  blueprint.md            Blueprint v2.1
+  technical-design.md     Technical Design (b4f0c540)
+  spec/                   Revision 6 flow specification, read-only, with tools/
+  spec-change-log.md      specification defects found during the build
+  briefs/                 one brief per task
+api/openapi.yaml          the contract, source of truth
+backend/app/              auth, safety, understanding, guidance, records,
+                          content_admin, llm, jobs, evaluation
+backend/migrations/
+backend/tests/
+prompts/                  one versioned file per model task
+content/seed/             placeholder cards, marked PLACEHOLDER_UNREVIEWED
+evalsets/                 synthetic test messages and expected results
+web/                      the React client
+.github/pull_request_template.md
+Makefile                  the commands in §4.3
+```
+
+### 4.2 Stack (Technical Design §2; T1 confirms each before it is locked)
+
+Python with FastAPI and Pydantic; Postgres with row-level security and `pgvector`; a jobs table with one worker; React with TypeScript; one model adapter behind an interface; a managed sign-in service; one managed host. Developer tooling (package manager, test runner, linter, type checker, local database container) is **proposed in the T1 pull request and approved there**, because it adds dependencies.
+
+### 4.3 Commands every task uses
+
+T1 defines these Makefile targets. Later tasks may add to them but never change their meaning.
+
+| Command | Does |
+|---|---|
+| `make setup` | Install pinned backend and web dependencies |
+| `make db-up` / `make db-down` | Start or stop the local test database |
+| `make migrate` | Apply migrations as the `migrator` role |
+| `make test` | Deterministic tests (FakeLLM, test database); no network |
+| `make lint` / `make typecheck` | Static checks |
+| `make check-spec` | `python3 docs/spec/tools/validate_package.py`; must exit 0 |
+| `make run-api` / `make run-web` | Run locally with a test configuration |
+| `make ci` | Everything CI runs, in CI's order |
+
+### 4.4 First run, from a clean checkout
+
+1. `make setup`
+2. `make db-up && make migrate`
+3. `make ci`. Every step is green before any change.
+4. Running the API with a missing setting must fail, by design (SR-24). Use the test configuration in `backend/tests/config/` for local runs.
+
+### 4.5 Branches and pull requests
+
+- One task per branch and per pull request: `t1/<short-name>`, `t2/<short-name>`, and so on.
+- Spikes go on `spike/<name>` branches and are **never merged**. Their results are recorded as run records, for example IR-06 → TS-20.
+- Each pull request uses the template in `.github/pull_request_template.md`.
+
+---
+
+## 5. How to do a task
+
+1. **Contract first.** Write your part of `api/openapi.yaml` and of the schema. Open the pull request with only that, for approval.
+2. **Failing test.** Write the tests for the acceptance criteria your brief owns. Each test names its criterion ID, for example `test_F03_AC44_missing_setting_stops_start`. Run them and watch them fail.
+3. **Implement** the smallest change that passes.
+4. **Check.** `make ci` must be green, including `make check-spec`.
+5. **Record.** Scenarios in `docs/spec/verification.md` §3 count as executed only through a run record. Never edit a status by hand.
+6. **Open the pull request** with the template filled in.
+
+---
+
+## 6. What you decide alone, and what you never decide
+
+**Decide alone, and record the choice in the pull request:** names, the internal structure of a module, test layout, the wording of developer-facing errors, screen layout within the listed screens, and library versions among approved dependencies.
+
+**Never decide; stop and ask (§7):** the API contract, the database schema, permissions and roles, safety behaviour, retention and deletion, prompts, any new dependency or service, any unapproved patch, and anything marked open, `DECISION_PENDING` or a placeholder.
+
+A person reviews every change touching safety, permissions, deletion, retention or prompts before it merges. You write those changes; you never approve them.
+
+---
+
+## 7. When the work is not linear: problems, blockers and questions
+
+Work rarely runs in a straight line. Use this section whenever something blocks you, surprises you, or sends you back to earlier work.
+
+### 7.1 Classify the problem first
+
+| Type | Example | What to do |
+|---|---|---|
+| **A. Your own bug** | A test you wrote fails | Fix it. No report needed |
+| **B. Ambiguity you may resolve** | Two module names would both work | Choose, then record the choice and the reason in the pull request |
+| **C. Reserved decision** | The schema needs a field no source lists | **Stop.** Write a problem report (§7.2) and ask |
+| **D. Specification defect** | Two rules in `docs/spec/` contradict each other | Add a change-log entry (§8, item 4). Stop if it touches safety, permissions, deletion, retention or prompts; otherwise continue on the safer reading and say so |
+| **E. Earlier task is wrong** | T3 reveals that a T2 constraint is missing | Do not fix it inside the current task. Write a problem report naming the earlier task; it becomes its own branch and pull request |
+| **F. Environment or host** | The volume cannot be locked on this host | Stop and report. Never work around a missing guarantee |
+| **G. Test you cannot pass honestly** | A criterion conflicts with another | Never weaken it. Report it as type D |
+
+Resolve an ambiguity by looking, in order, at the brief, then `docs/spec/`, then the Technical Design, then the Blueprint. Ask only if it is still open.
+
+### 7.2 Problem report: the format for asking for a solution
+
+Put it in the pull request, or in a new issue if no pull request is open. One problem per report.
+
+```markdown
+### Problem report: <one-line title>
+- Task and branch: T2, t2/schemas
+- Type (§7.1): C — reserved decision
+- Where: docs/spec/flows/README.md DR-14; technical-design.md §4
+- What I was doing: creating the conversation safety-context table
+- What blocks me: <one or two sentences, facts only>
+- What I tried: <checks run, sources read>
+- Options:
+  1. <option> — consequence; requirement or decision affected
+  2. <option> — consequence; requirement or decision affected
+  3. Wait for decision Dnn
+- My recommendation: <option number> because <one sentence>
+- Blocks: <what cannot continue>  ·  Can continue meanwhile: <what can>
+- Decision needed from: founder / engineering lead / clinical reviewer / legal reviewer
+```
+
+Rules for asking:
+- Give options, a recommendation and its consequences. Never ask an open question such as "what should I do?".
+- Cite IDs (`Dnn`, `Cnn`, `Pnn`, `SR-nn`, `F0n-…`, requirement `Rn`) so the reviewer can check the source.
+- Never invent a clinical rule, reviewed wording, a legal conclusion, an approval or evidence to get unblocked.
+- After asking, continue with work that does not depend on the answer, and list what you continued with.
+
+### 7.3 Going back to earlier work
+
+- Leave a finished task's pull request as it is. Open a new branch, `t2/fix-<short-name>`, for the correction, linked to the problem report.
+- If a merged change must be reverted for a blocker in §3, revert first, then report.
+- After the fix merges, rebase the current branch and rerun `make ci`.
+
+### 7.4 Working in parallel
+
+- Only tasks whose briefs say they are independent run in parallel.
+- Spikes run in parallel by design and never merge.
+- Two agents never edit the same migration, the contract file or the same module at once. A conflict there is resolved by a person.
+
+---
+
+## 8. Safety, privacy and records — coding rules
+
+1. **Logs:** ids and codes only. Never message text, reply wording, aliases or free text (SR-21). Tests scan logs for canary strings.
+2. **Family scope:** every query runs with the family id set for the transaction (`SET LOCAL`). Row-level security is forced on every family table. Runtime roles own nothing and cannot bypass it.
+3. **Safety ordering:** follow `docs/spec/flows/README.md` SR-17 §6 exactly. Never add I/O before a safety response is sent.
+4. **Specification defects:** add a row to `docs/spec-change-log.md`: date, file and ID, what is wrong, the proposed fix, raised by. The specification changes only once the entry is approved. Never edit `docs/spec/` directly.
+5. **Configuration:** SR-24 settings are validated at start. A missing or invalid value stops the process, with no fallback.
+
+---
+
+## 9. Testing
+
+- **Deterministic tests** use `FakeLLM` and a test database, cover orchestration and rules, and run on every change.
+- **Model evaluations** use the real model and judged cases, and run when a prompt or model changes and on a schedule. Fixed fake answers are never evidence of extraction or safety quality.
+- A criterion's register status (`docs/spec/build-order.md` §5) moves from `specified` only through a recorded run (IR-12).
+- Concurrency and crash criteria use the named test hooks (verification.md IR-04). Never use sleeps to force an ordering.
+
+---
+
+## 10. Pull-request checklist
+
+Filled in through `.github/pull_request_template.md`:
+
+- Task and brief; requirement IDs (`Rn`) proved; criteria (`F0n-ACnn`) covered.
+- Contract or schema changed? If yes, approved by: ___.
+- `make ci` green, including `make check-spec`.
+- `DECISION_PENDING` markers added.
+- Choices made alone (§6).
+- Problem reports raised and their state.
+- Change-log entries added.
+- Touches safety, permissions, deletion, retention or prompts? If yes, human reviewer: ___.
+- No §3 blocker introduced.

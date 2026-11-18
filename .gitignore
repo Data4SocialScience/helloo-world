@@ -1,0 +1,6 @@
+# Claude Code worktrees (one per session)
+.claude/worktrees/
+# Local permission approvals and secrets
+.claude/settings.local.json
+.env
+.env.*
