@@ -7,10 +7,13 @@ Run from the package root:
 Standard library only. The task and verification-method rules below are heuristics; review any change they make.
 """
 import re,glob,os,sys
+# Windows fix (change log 2026-11-19): read and write UTF-8 regardless of the system code page
+if hasattr(sys.stdout, 'reconfigure'):
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 root=os.path.join(os.path.dirname(os.path.abspath(__file__)),'..')+os.sep
-flows={n:open(root+f'flows/F0{n}.md').read() for n in range(1,8)}
-trace=open(root+'flow-traceability.md').read()
-readme=open(root+'flows/README.md').read()
+flows={n:open(root+f'flows/F0{n}.md',encoding='utf-8').read() for n in range(1,8)}
+trace=open(root+'flow-traceability.md',encoding='utf-8').read()
+readme=open(root+'flows/README.md',encoding='utf-8').read()
 
 # ---- ACs
 acs=[]
@@ -145,7 +148,7 @@ norreq=[r[0] for r in rows if r[1]=='—']
 counts={}
 for r in rows: counts[r[3]]=counts.get(r[3],0)+1
 bo_path=root+'build-order.md'
-bo=open(bo_path).read()
+bo=open(bo_path,encoding='utf-8').read()
 hdr='| Criterion | Requirement | Task | First slice | Depends on | Verification | Status |\n|---|---|---|---|---|---|---|\n'
 assert bo.count(hdr)==1, 'register header not found in build-order.md'
 head=bo.split(hdr)[0]+hdr
@@ -153,7 +156,7 @@ new=head+table+'\n'
 print(len(rows),'rows; no requirement mapped:',norreq or 'none')
 print('per slice',dict(sorted(counts.items())))
 if '--write' in sys.argv:
-    open(bo_path,'w').write(new); print('build-order.md register rewritten')
+    open(bo_path,'w',encoding='utf-8',newline='\n').write(new); print('build-order.md register rewritten')
 elif bo!=new:
     print('DRIFT: build-order.md register differs from the generated one; run with --write and review the diff'); sys.exit(1)
 else:

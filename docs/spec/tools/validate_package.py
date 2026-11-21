@@ -21,6 +21,14 @@ import sys
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 os.chdir(ROOT)
+# Windows fix (change log 2026-11-19): UTF-8 output, and '/' in every package path
+if hasattr(sys.stdout, 'reconfigure'):
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+
+
+def posix(path):
+    return path.replace(os.sep, '/')
+
 
 REQUIRED = [
     'README.md', 'decisions.md', 'flow-audit.md', 'flow-fixtures.md',
@@ -108,9 +116,9 @@ if missing:
     sys.exit(1)
 md_files = sorted(p for p in REQUIRED if p.endswith('.md'))
 extra = sorted(
-    os.path.relpath(os.path.join(d, f), ROOT)
+    posix(os.path.relpath(os.path.join(d, f), ROOT))
     for d, _, fs in os.walk(ROOT) for f in fs
-    if f.endswith('.md') and os.path.relpath(os.path.join(d, f), ROOT) not in md_files
+    if f.endswith('.md') and posix(os.path.relpath(os.path.join(d, f), ROOT)) not in md_files
 )
 if extra:
     note('Markdown files outside the advertised tree', extra)
@@ -225,7 +233,7 @@ for f in md_files:
     for link, frag in re.findall(r'\]\(([^)#\s]+)(?:#([^)]+))?\)', T[f]):
         if re.match(r'[a-z]+://', link):
             continue
-        p = os.path.normpath(os.path.join(os.path.dirname(f), link))
+        p = posix(os.path.normpath(os.path.join(os.path.dirname(f), link)))
         if not os.path.exists(p):
             badl.append(f'{f} -> {link}')
             continue
@@ -317,7 +325,8 @@ if statuses - {'specified', 'implemented', 'executed-passed', 'executed-failed'}
     fail('Unknown register status values', sorted(statuses))
 if statuses != {'specified'}:
     note('Register statuses other than "specified" (each needs a recorded run)', sorted(statuses))
-gen = subprocess.run([sys.executable, 'tools/generate_register.py'], capture_output=True, text=True)
+gen = subprocess.run([sys.executable, 'tools/generate_register.py'], capture_output=True, text=True,
+                     encoding='utf-8', errors='replace', env={**os.environ, 'PYTHONUTF8': '1'})
 if gen.returncode != 0:
     fail('Register drift (tools/generate_register.py)', gen.stdout.strip().splitlines()[-1:])
 

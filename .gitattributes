@@ -1,0 +1,6 @@
+# Keep LF line endings in the repository and in every checkout, so the
+# specification tools behave the same on Windows, macOS and Linux.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.pdf binary
