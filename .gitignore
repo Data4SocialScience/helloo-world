@@ -4,3 +4,17 @@
 .claude/settings.local.json
 .env
 .env.*
+
+# Python and tool caches
+__pycache__/
+*.pyc
+.venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+dist/
+
+# Local runs: queue volume for `make run-api`, and run records from local or
+# CI test runs (commit chosen records to run-records/ deliberately)
+.local/
+run-records/out/

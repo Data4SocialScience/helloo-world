@@ -1,0 +1,96 @@
+# Render deployment configuration (docs/briefs/T1.md deliverable 8; SR-24 §2).
+#
+# NOT DEPLOYED. Nothing in T1 deploys. Region and plans are the founder's
+# choice (proposal A5, A7): the FOUNDER_TO_CHOOSE placeholders are invalid on
+# purpose, so this file cannot create anything until they are replaced.
+#
+# Single admitting process (DECISION_PENDING: D46):
+# - A persistent disk limits the service to one instance and turns off
+#   zero-downtime deploys: Render stops the old instance before starting the
+#   new one (recreate). numInstances is 1 as well.
+# - The process takes flock on admission.lock on that disk (app/core/volume.py).
+# - The database lock is T6.
+#
+# Drain: P_DRAIN_TIMEOUT_S is the app's graceful-shutdown limit. Render does
+# not let a service with a disk change its SIGTERM-to-SIGKILL delay; the
+# value must be confirmed with Render support (proposal P4) before launch.
+#
+# Previous release stays deployable (SR-18): deploys are manual
+# (autoDeployTrigger off), each deploy is a commit, and Render can roll back
+# to an earlier deploy from its history.
+#
+# Settings: every SR-24 value is set in the Render dashboard by its owner
+# (sync: false). None has a value here except those the specification fixes.
+
+services:
+  - type: web
+    name: parvarish-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    region: FOUNDER_TO_CHOOSE
+    plan: FOUNDER_TO_CHOOSE
+    numInstances: 1
+    autoDeployTrigger: "off"
+    healthCheckPath: /health
+    disk:
+      name: safety-queue
+      mountPath: /var/lib/parvarish/queue
+      sizeGB: 1
+    envVars:
+      - key: P_ADMITTING_PROCESSES
+        value: "1" # DECISION_PENDING: D46
+      - key: QUEUE_VOLUME_PATH
+        value: /var/lib/parvarish/queue
+      - key: BIND_HOST
+        value: 0.0.0.0
+      # PORT is provided by Render.
+      - key: P_SAFETY_PENDING_WAIT_MS
+        sync: false
+      - key: P_SAFETY_QUEUE_ALERT_AGE
+        sync: false
+      - key: P_SAFETY_QUEUE_MAX_AGE
+        sync: false
+      - key: P_DELETION_PERIOD
+        sync: false
+      - key: P_DELETION_RECORD_RETENTION
+        sync: false
+      - key: P_PROCESSING_LEASE_S
+        sync: false
+      - key: P_DRAIN_TIMEOUT_S
+        sync: false
+      - key: P_SINGLETON_CHECK_S
+        sync: false
+      - key: P_BAND_5_8_ENABLED
+        sync: false
+      - key: P_BAND_9_11_ENABLED
+        sync: false
+      - key: P_BAND_12_15_ENABLED
+        sync: false
+      - key: P_ADMISSION_BUDGET_S
+        sync: false
+      - key: P_REPLY_DEADLINE_S
+        sync: false
+      - key: P_COMMIT_BUDGET_S
+        sync: false
+
+  # One worker (Technical Design §6). Its process is built in T10 (jobs);
+  # enable this block then, with its own start command.
+  # - type: worker
+  #   name: parvarish-worker
+  #   runtime: docker
+  #   dockerfilePath: ./backend/Dockerfile
+  #   dockerContext: .
+  #   region: FOUNDER_TO_CHOOSE
+  #   plan: FOUNDER_TO_CHOOSE
+  #   numInstances: 1
+  #   autoDeployTrigger: "off"
+
+  # Static web client: added by the frontend part of T1.
+
+databases:
+  - name: parvarish-db
+    postgresMajorVersion: "17"
+    region: FOUNDER_TO_CHOOSE
+    plan: FOUNDER_TO_CHOOSE
+    ipAllowList: []

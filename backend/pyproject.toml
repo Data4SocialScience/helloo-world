@@ -1,0 +1,60 @@
+[project]
+name = "parvarish-backend"
+version = "0.1.0"
+description = "Parvarish web pilot API (T1 foundation: configuration, queue-volume start-up, /health)"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "fastapi>=0.115",
+    "pydantic>=2.9",
+    "uvicorn>=0.32",
+    "psycopg[binary]>=3.2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "httpx>=0.27",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "openapi-spec-validator>=0.7",
+]
+
+# uv's own build backend (part of the approved uv tooling; no extra package).
+[build-system]
+requires = ["uv_build>=0.12,<0.13"]
+build-backend = "uv_build"
+
+# The production wheel contains the `app` package only. `testhooks/` (IR-04),
+# `tests/` and `scripts/` are never packaged; scripts/check_prod_build.py
+# fails the build if that changes.
+[tool.uv.build-backend]
+module-name = "app"
+module-root = ""
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "scenario(id, partial=False): behavioural scenario from docs/spec/verification.md section 3; feeds run records (IR-12)",
+    "linux_only: needs flock and POSIX signals; runs in CI and under WSL2, never skipped",
+    "database: needs the local test database (make db-up)",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "BLE", "RUF"]
+ignore = []
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S603", "S607", "S108"]
+"scripts/**" = ["S603", "S607"]
+
+[tool.mypy]
+strict = true
+python_version = "3.13"
+# The service runs on Linux (flock); check types as Linux on every machine.
+platform = "linux"
+files = ["app", "testhooks", "scripts"]

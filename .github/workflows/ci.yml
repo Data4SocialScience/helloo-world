@@ -1,0 +1,45 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      BUILD_ID: ${{ github.sha }}
+      RUN_OPERATOR: github-actions
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv (approved tooling, pinned)
+        run: pipx install uv==0.12.17
+
+      - name: make setup
+        run: make setup
+
+      - name: make db-up
+        run: make db-up
+
+      - name: make migrate
+        run: make migrate
+
+      - name: make ci
+        run: make ci
+
+      - name: Upload run records (IR-12)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: run-records
+          path: run-records/out/
+          if-no-files-found: warn
+
+      - name: make db-down
+        if: always()
+        run: make db-down
