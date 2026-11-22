@@ -5,9 +5,11 @@ IR-04 names. In a production build nothing installs a registry, so every
 checkpoint is a no-op: the controllable hook behaviour lives only in the
 test-only `testhooks` package, which the production wheel does not contain.
 scripts/check_prod_build.py fails the build if the wheel contains or imports
-that package, or if any production module other than this one calls
-`install(`. Start-up does not check for hooks itself: the process cannot
-tell a production deployment from any other.
+that package, or if any production module other than this one could install
+a registry (`install` under any name, `_registry`, or either as a string;
+see `registry_access` there for what it does not catch). Start-up does not
+check for hooks itself: the process cannot tell a production deployment from
+any other.
 """
 
 from __future__ import annotations

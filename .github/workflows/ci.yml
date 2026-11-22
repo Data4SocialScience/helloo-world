@@ -12,7 +12,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      BUILD_ID: ${{ github.sha }}
+      # Run records (IR-12): the build id is the commit under review, which
+      # for a pull request is its head commit, not GitHub's merge commit.
+      # TESTED_REF and TESTED_SHA record what was actually checked out (the
+      # merge, for a pull request), so both are known.
+      BUILD_ID: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+      TESTED_REF: ${{ github.ref }}
+      TESTED_SHA: ${{ github.sha }}
       RUN_OPERATOR: github-actions
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

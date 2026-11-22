@@ -1,14 +1,14 @@
-# T1 pull request (backend part): ready to paste once the GitHub remote exists
+# T1 pull request (backend part)
 
-Branch `t1/foundation`, based on `t1/contract`. Not merged, not pushed, not deployed.
+Branch `t1/foundation`, based on `t1/contract`. Pull request open. Not merged, not deployed.
 
 ## Task
 - Task and brief: T1 — `docs/briefs/T1.md` (backend part; the `web/` skeleton follows from the frontend owner, `docs/SESSIONS.md` §4)
-- Requirements proved (`Rn`): R16 — **not yet**: it is proved when CI is green on this branch, which needs the remote
+- Requirements proved (`Rn`): R16 — **not yet**. The backend CI is green (below), but the brief's pipeline also needs the web build, which comes with the frontend part of T1
 - Acceptance criteria covered (`F03-ACnn`):
-  - **F03-AC44** (TS-10, FX87): written and **passing locally** (Windows)
-  - **F03-AC45, first part** (TS-11 case (a), FX88a): written; runs on Linux only (CI). CI run `45048616657` on `07599c7` failed it (Major 1); fixed since, not yet re-run
-  - **F03-AC47** (TS-12, FX89), **volume-reset part only**: written; runs on Linux only (CI). TS-12 is recorded as partial, because FX89's unconfirmed queue entries are T6
+  - **F03-AC44** (TS-10, FX87): passing locally (Windows) and in Linux CI at `9bda1a2`; TS-10 run record written
+  - **F03-AC45, first part** (TS-11 case (a), FX88a): passing in Linux CI at `9bda1a2`. TS-11 is recorded as partial: the database-lock part is T6
+  - **F03-AC47** (TS-12, FX89), **volume-reset part only**: passing in Linux CI at `9bda1a2`. TS-12 is recorded as partial, because FX89's unconfirmed queue entries are T6
 
 ## Contract and schema
 - Contract changed: yes, `api/openapi.yaml` (`GET /health` only)
@@ -16,7 +16,8 @@ Branch `t1/foundation`, based on `t1/contract`. Not merged, not pushed, not depl
 - Schema: none. Proposal P6's `migrator` role exists only in the local and CI test database (`backend/db/init/`)
 
 ## Checks
-- [ ] `make ci` green: **not run.** This machine has no `make`, Docker or WSL. The equivalents run directly on Windows on 2026-11-23, after the fixes for the backend evaluator's review of `07599c7`:
+- [x] **CI green at `9bda1a2`:** GitHub Actions runs `45062631560` (push) and `45062633550` (pull request) ran `make setup`, `make db-up`, `make migrate` and `make ci`: **141 passed, 0 failed**, including the 13 queue-volume tests and the 4 database tests; 3 run records written (TS-10, and TS-11 and TS-12 as partial).
+- [ ] `make` itself has **not** been run on the founder's machine, which has no `make`, Docker or WSL. The equivalents were run directly on Windows on 2026-11-23, after the third review round's fixes (below):
 
 | Check | Command run | Result |
 |---|---|---|
@@ -24,10 +25,10 @@ Branch `t1/foundation`, based on `t1/contract`. Not merged, not pushed, not depl
 | lint | `ruff check .`, `ruff format --check .` | pass |
 | typecheck | `mypy` (strict; platform linux) | no issues in 14 files |
 | check-contract | `openapi-spec-validator ../api/openapi.yaml` | OK |
-| test | `pytest -m "not linux_only and not database"` | **124 passed, 17 deselected** |
+| test | `pytest -m "not linux_only and not database"` | **142 passed, 17 deselected** |
 | check-prod-build | `python scripts/check_prod_build.py` | pass |
 
-  The 17 deselected tests did **not run here**: 13 queue-volume tests need `flock` and POSIX signals (Linux), and 4 database tests need `make db-up` (Docker). They run in CI and under WSL2, and are never skipped. CI run `45048616657` on `07599c7` gave 102 passed, 9 failed (all `assert -15 == 0` after SIGTERM, Major 1); the fixed code has not run in CI yet.
+  The 17 deselected tests did **not run on Windows**: 13 queue-volume tests need `flock` and POSIX signals (Linux), and 4 database tests need `make db-up` (Docker). They run in CI and under WSL2, and are never skipped. They passed in CI at `9bda1a2`; **the third round's commit has not run in CI yet.**
 - [x] `make check-spec` exits 0 (run directly)
 - [x] Failing tests written before the implementation: observed failing (`No module named app.__main__`) before any code
 
@@ -37,14 +38,14 @@ Branch `t1/foundation`, based on `t1/contract`. Not merged, not pushed, not depl
 |---|---|---|
 | 1 | Repository layout | Backend part done. `prompts/`, `content/seed/` and `evalsets/` are left to the tasks that fill them; `web/` is the frontend part |
 | 2 | Rules files; Makefile; tooling proposal | Done. The proposed `@AGENTS.md` line in `CLAUDE.md` awaits explicit approval |
-| 3 | CI pipeline | `.github/workflows/ci.yml` written; **never run** (no remote). Web steps come with the frontend part |
+| 3 | CI pipeline | `.github/workflows/ci.yml` on GitHub Actions; backend green at `9bda1a2` (runs `45062631560`, `45062633550`). Web steps come with the frontend part |
 | 4 | Contract stub | Done, approved |
 | 5 | Empty FastAPI app / React app | FastAPI done; React app is the frontend part |
-| 6 | Configuration loader (SR-24 §1, IR-01) | Done; TS-10 cases pass locally |
-| 7 | Queue-volume start-up (IR-02 part, IR-07, F03-X19) | Done; **tests not yet run** |
+| 6 | Configuration loader (SR-24 §1, IR-01) | Done; TS-10 cases pass locally and in CI |
+| 7 | Queue-volume start-up (IR-02 part, IR-07, F03-X19) | Done; the 13 queue-volume tests pass in Linux CI at `9bda1a2` |
 | 8 | Deployment configuration | `render.yaml` and `backend/Dockerfile` written; **not validated or built**. Region and plan are invalid placeholders until the founder chooses. The worker block is commented out until T10 builds the worker. Drain delay: P4. Operator runbook for the first deploy on a new or replaced disk: `backend/OPERATIONS.md`. The uv image is pinned by digest and the GitHub Actions by commit SHA |
-| 9 | Test-hook framework (IR-04) | Done; the production build check passes. It also fails if production code other than `app/hooks.py` calls `install(` |
-| 10 | Run records (IR-12) | Writer and `make register-status` done; each record lists the hooks its own scenario hit. The writer runs only on a full, unfiltered `make test`, so **it has not written a record yet** |
+| 9 | Test-hook framework (IR-04) | Done; the production build check passes. It also fails if production code other than `app/hooks.py` could install a hook registry: `install` under any name or alias, the `_registry` attribute, or either as a string (`getattr`, `setattr`, `vars`). It does not catch names built at run time, `importlib`, `exec` or `eval` |
+| 10 | Run records (IR-12) | Writer and `make register-status` done; each record lists the hooks its own scenario hit. The writer runs only on a full, unfiltered `make test`. CI wrote 3 records at `9bda1a2`. From the third round, `build_id` is the commit under review (for a pull request, its head commit, not GitHub's merge commit), and an extra `tested` field holds the ref and commit actually checked out. No register status has been written from them yet |
 
 ## Open items
 - `DECISION_PENDING` markers:
@@ -57,9 +58,9 @@ Branch `t1/foundation`, based on `t1/contract`. Not merged, not pushed, not depl
   - **Exit codes:** 78 configuration, 73 reset refused, 75 lock held, 74 volume unusable, 69 port not bound (or app start-up failed), 64 usage. Listed in `backend/OPERATIONS.md`.
   - **`startup_complete`** is logged only once uvicorn has bound the port.
   - **The lock comes first:** if `admission.lock` exists it is opened without creating it and locked before the volume is inspected, so a second process reports `admission_lock_held`, never a false `queue_volume_reset`.
-  - **Values that cannot be represented** (an overflowing duration, a 5,000-digit integer) are reported as `unparseable` for their setting.
+  - **Values that cannot be represented** are reported as `unparseable` for their setting: an overflowing duration, an integer too long to convert or too large for a float, and a number of seconds or milliseconds beyond what a duration can hold. These are limits of representation, not policy bounds.
   - **Library logs** (uvicorn, starlette, any other standard-library logger) go through a handler that writes codes only: logger name, level and exception type name; warnings and errors only.
-  - **Test hooks:** start-up does not refuse hooks in production (the proposal said it would; dropped, because the process cannot tell production from any other deployment). Instead the build check fails if any production module other than `app/hooks.py` calls `install(`.
+  - **Test hooks:** start-up does not refuse hooks in production (the proposal said it would; dropped, because the process cannot tell production from any other deployment). Instead the build check fails if any production module other than `app/hooks.py` could install a hook registry (deliverable 9).
   - **Every problem is reported** in one start, not only the first. A relation is checked only when all its inputs are valid. An empty value counts as missing.
   - **Infrastructure settings** `QUEUE_VOLUME_PATH`, `PORT` and `BIND_HOST` are required, with no defaults.
   - **The drain returns normally:** uvicorn re-raises SIGTERM after its drain, which ended the process before the marker; the server subclass in `app/server.py` installs the same handlers without re-raising.
@@ -87,6 +88,17 @@ Branch `t1/foundation`, based on `t1/contract`. Not merged, not pushed, not depl
 - My recommendation: 1, because it needs no schema in T1 and closes the gap where the database is available.
 - Blocks: nothing in T1  ·  Must be settled before: T6
 - Decision needed from: founder, engineering lead
+
+## Review history
+1. **`07599c7`**: backend evaluator, **Needs work** (3 Major, 10 Minor). CI run `45048616657`: 102 passed, 9 failed, all `assert -15 == 0` after SIGTERM (Major 1).
+2. **`9bda1a2`**: fixes Majors 1–3 and Minors 1–8 and 10. Re-review in a fresh session: **Solid, minor gaps**. CI: 141 passed, 0 failed.
+3. **Third round** (founder-approved; this commit): fixes the re-review's Minors 1–4:
+   - integer settings that cannot be used as a float, or as a duration in seconds or milliseconds, are `unparseable` (exit 78, value never printed); before, a 401-digit `P_DRAIN_TIMEOUT_S` passed the loader and crashed the drain;
+   - the IR-04 build check also catches aliased and relative imports of `install`, star imports from a hooks module, `_registry` assignment, and `getattr`/`setattr`/`vars` with either name;
+   - CI records the pull request's head commit as `build_id`, and the checked-out ref and commit in `tested`;
+   - this description refreshed.
+   Not yet reviewed, and not yet run in CI.
+- Still open from the re-review: `api/openapi.yaml` still says "PROPOSED" (needs a founder-approved contract change); `make ci` does not itself run setup, db-up and migrate (documented in the Makefile); a stale list of missing files is possible only if two processes start at once with the reset option (negligible with one replica); no process-level test that every stderr line is a code record, or of `shutdown_incomplete` through `python -m app`; the Dockerfile and `render.yaml` have never been built, and nobody has checked that uid 10001 can write to the Render disk; P4.
 
 ## Review
 - Touches safety, permissions, deletion, retention or prompts: **yes**. It touches safety-ordering configuration and the queue volume (SR-24), the retention relations (D48, D32) and a test-database role (P6).

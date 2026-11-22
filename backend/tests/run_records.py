@@ -2,14 +2,32 @@
 
 Used by tests/conftest.py. Each record lists only the test hooks hit by the
 tests of its own scenario.
+
+Build identity. `build_id` is the commit under review: in CI, BUILD_ID, which
+the workflow sets to the pull request's head commit for pull-request runs
+and to the pushed commit otherwise; locally, git HEAD (with "+uncommitted"
+if the tree is dirty). A pull-request run checks out GitHub's merge of the
+head into the base, so CI also sets TESTED_REF and TESTED_SHA (the ref and
+commit actually checked out); the record carries them as an extra `tested`
+field. The IR-12 fields are unchanged.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
+
+
+def build_identity(
+    env: Mapping[str, str], git_head: Callable[[], str]
+) -> tuple[str, dict[str, str] | None]:
+    """(build_id, tested), where tested is None unless CI says what it checked out."""
+    build_id = env.get("BUILD_ID") or git_head()
+    ref, commit = env.get("TESTED_REF"), env.get("TESTED_SHA")
+    tested = {"ref": ref, "commit": commit} if ref and commit else None
+    return build_id, tested
 
 
 @dataclass
@@ -29,25 +47,32 @@ class RunRecords:
         return bool(self.results)
 
     def records(
-        self, *, date: str, build_id: str, configuration_hash: str, operator: str
+        self,
+        *,
+        date: str,
+        build_id: str,
+        configuration_hash: str,
+        operator: str,
+        tested: dict[str, str] | None = None,
     ) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         for scenario, tests in sorted(self.results.items()):
             failed = [t for t in tests if t["outcome"] != "passed"]
-            out.append(
-                {
-                    "scenario": scenario,
-                    "date": date,
-                    "build_id": build_id,
-                    "configuration_hash": configuration_hash,
-                    "hooks": sorted(self.hooks.get(scenario, set())),
-                    "observed_result": {
-                        "summary": f"{len(tests) - len(failed)} passed, {len(failed)} not passed",
-                        "tests": tests,
-                    },
-                    "result": "fail" if failed else "pass",
-                    "complete": not self.partial.get(scenario, False),
-                    "operator": operator,
-                }
-            )
+            record: dict[str, Any] = {
+                "scenario": scenario,
+                "date": date,
+                "build_id": build_id,
+                "configuration_hash": configuration_hash,
+                "hooks": sorted(self.hooks.get(scenario, set())),
+                "observed_result": {
+                    "summary": f"{len(tests) - len(failed)} passed, {len(failed)} not passed",
+                    "tests": tests,
+                },
+                "result": "fail" if failed else "pass",
+                "complete": not self.partial.get(scenario, False),
+                "operator": operator,
+            }
+            if tested is not None:
+                record["tested"] = dict(tested)
+            out.append(record)
         return out

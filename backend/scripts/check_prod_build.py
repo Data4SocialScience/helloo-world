@@ -2,10 +2,11 @@
 
 Builds the production wheel with uv and fails if it contains anything but the
 `app` package and its metadata, if any module in it imports the test-hook
-package, if any module other than `app/hooks.py` calls `install(` (only the
-test-only package may install a hook registry, so every checkpoint stays a
-no-op in production), or if it depends on a development-only package. Also
-checks that the production Dockerfile copies only the `app` package.
+package, if any module other than `app/hooks.py` could install a hook
+registry (only the test-only package may, so every checkpoint stays a no-op
+in production; `registry_access` says what is and is not caught), or if it
+depends on a development-only package. Also checks that the production
+Dockerfile copies only the `app` package.
 
 Run: `make check-prod-build`.
 """
@@ -27,20 +28,43 @@ _IMPORTS_HOOKS = re.compile(r"^\s*(from|import)\s+testhooks\b", re.MULTILINE)
 HOOKS_MODULE = "app/hooks.py"
 
 
-def calls_install(source: str) -> bool:
-    """True if the source calls a function or method named `install`."""
+_REGISTRY_NAMES = frozenset({"install", "_registry"})
+
+
+def registry_access(source: str) -> list[str]:
+    """Ways this module could install a hook registry; empty if none.
+
+    Fails on any use of the name `install` (a call, a reference such as
+    `x = hooks.install`, or an import of it under any alias), on any attribute
+    named `install` or `_registry` (so `hooks._registry = x`), on a star
+    import from a module named `hooks`, and on the string "install" or
+    "_registry" anywhere (so `getattr(hooks, "install")`, `setattr(...)` and
+    `vars(hooks)["install"]`). A module that cannot be parsed fails.
+
+    It does not catch a name built at run time (for example by joining
+    strings), access through `importlib`, `exec`, `eval` or the garbage
+    collector, or code outside the wheel. It is a guard against mistakes,
+    not against deliberate evasion; review covers the rest.
+    """
     try:
         tree = ast.parse(source)
     except SyntaxError:
-        return True  # cannot be checked: fail closed
+        return ["cannot be parsed, so cannot be checked"]
+    found: list[str] = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            func = node.func
-            if (isinstance(func, ast.Name) and func.id == "install") or (
-                isinstance(func, ast.Attribute) and func.attr == "install"
-            ):
-                return True
-    return False
+        if isinstance(node, ast.Name) and node.id == "install":
+            found.append("uses the name install")
+        elif isinstance(node, ast.Attribute) and node.attr in _REGISTRY_NAMES:
+            found.append(f"uses the attribute {node.attr}")
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name in _REGISTRY_NAMES:
+                    found.append(f"imports {alias.name}")
+                elif alias.name == "*" and (node.module or "").split(".")[-1] == "hooks":
+                    found.append("star-imports a hooks module")
+        elif isinstance(node, ast.Constant) and node.value in _REGISTRY_NAMES:
+            found.append(f"names {node.value!r} in a string")
+    return found
 
 
 def check_wheel(wheel: Path) -> list[str]:
@@ -56,8 +80,9 @@ def check_wheel(wheel: Path) -> list[str]:
                 source = zf.read(name).decode("utf-8", errors="replace")
                 if _IMPORTS_HOOKS.search(source):
                     problems.append(f"{name} imports the test-hook package")
-                if name != HOOKS_MODULE and calls_install(source):
-                    problems.append(f"{name} calls install( (test-hook registry)")
+                if name != HOOKS_MODULE:
+                    for reason in registry_access(source):
+                        problems.append(f"{name} could install a test-hook registry: {reason}")
             if name.endswith(".dist-info/METADATA"):
                 for line in zf.read(name).decode("utf-8").splitlines():
                     if line.startswith("Requires-Dist:"):

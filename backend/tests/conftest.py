@@ -4,7 +4,9 @@ When RUN_RECORDS_DIR is set (`make test` sets it), one JSON record is written
 per scenario marked `@pytest.mark.scenario("TS-nn")`, in the format of
 docs/spec/verification.md section 3: scenario ID, date, build id,
 configuration hash, hooks, observed result, pass or fail, operator. The hooks
-listed are those hit by that scenario's own tests (tests/run_records.py).
+listed are those hit by that scenario's own tests, and the build id is the
+commit under review, with the checked-out merge alongside for pull-request
+runs (tests/run_records.py).
 
 Records are written only for a full, unfiltered run (no -k, -m or node ids),
 so a record never claims a scenario whose tests were deselected. A scenario
@@ -26,7 +28,7 @@ from typing import Any
 import pytest
 
 import testhooks
-from tests.run_records import RunRecords
+from tests.run_records import RunRecords, build_identity
 from tests.support import REPO, TEST_ENV
 
 _records = RunRecords()
@@ -58,9 +60,7 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]) ->
         _records.add(scenario, partial, item.nodeid, report.outcome, set(testhooks.USED))
 
 
-def _build_id() -> str:
-    if os.environ.get("BUILD_ID"):
-        return os.environ["BUILD_ID"]
+def _git_head() -> str:
     try:
         out = subprocess.run(
             ["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True, check=True
@@ -89,11 +89,13 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     config_hash = hashlib.sha256(TEST_ENV.read_bytes()).hexdigest()
+    build_id, tested = build_identity(os.environ, _git_head)
     records = _records.records(
         date=now,
-        build_id=_build_id(),
+        build_id=build_id,
         configuration_hash=f"sha256:{config_hash}",
         operator=os.environ.get("RUN_OPERATOR", "unknown"),
+        tested=tested,
     )
     for record in records:
         name = f"{record['scenario']}_{now.replace(':', '')}.json"

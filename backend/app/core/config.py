@@ -126,6 +126,19 @@ _DURATION_RE = re.compile(
     r"P(?!$)(?:(?P<d>[0-9]+)D)?(?:T(?=[0-9])(?:(?P<h>[0-9]+)H)?(?:(?P<m>[0-9]+)M)?(?:(?P<s>[0-9]+)S)?)?"
 )
 
+# Integer settings that are a number of seconds or milliseconds. Each must
+# also be usable as one: as a float (uvicorn's drain timeout is one) and as a
+# duration. This is a limit of representation, not a policy bound.
+_TIME_UNITS: dict[str, str] = {
+    "P_SAFETY_PENDING_WAIT_MS": "milliseconds",
+    "P_PROCESSING_LEASE_S": "seconds",
+    "P_DRAIN_TIMEOUT_S": "seconds",
+    "P_SINGLETON_CHECK_S": "seconds",
+    "P_ADMISSION_BUDGET_S": "seconds",
+    "P_REPLY_DEADLINE_S": "seconds",
+    "P_COMMIT_BUDGET_S": "seconds",
+}
+
 _TYPE_RULES = {
     INTEGER: "an integer",
     DURATION: "an ISO 8601 duration in days, hours, minutes and seconds, such as P30D or PT12H",
@@ -135,23 +148,41 @@ _TYPE_RULES = {
 }
 
 
-def _parse(kind: str, raw: str) -> object | None:
+def _rule(name: str, kind: str) -> str:
+    unit = _TIME_UNITS.get(name)
+    if unit is not None:
+        return f"an integer number of {unit} that a duration can hold"
+    if kind == INTEGER:
+        return "an integer that a floating-point number can hold"
+    return _TYPE_RULES[kind]
+
+
+def _parse(name: str, kind: str, raw: str) -> object | None:
     """The parsed value, or None if the text is not a value of this type.
 
     A value that matches the syntax but cannot be represented (an integer
-    too long to convert, a duration beyond what a duration can hold) is not
-    a value of the type either: it is reported as unparseable, never raised,
-    because a traceback would print it (SR-21).
+    too long to convert or too large for a float, a number of seconds or a
+    duration beyond what a duration can hold) is not a value of the type
+    either: it is reported as unparseable, never raised, because a traceback
+    would print it (SR-21), and because it would fail later, where it is
+    used (uvicorn's drain timeout).
     """
     try:
-        return _parse_or_raise(kind, raw)
+        return _parse_or_raise(name, kind, raw)
     except (ValueError, OverflowError):
         return None
 
 
-def _parse_or_raise(kind: str, raw: str) -> object | None:
+def _parse_or_raise(name: str, kind: str, raw: str) -> object | None:
     if kind == INTEGER:
-        return int(raw) if _INTEGER_RE.fullmatch(raw) else None
+        if not _INTEGER_RE.fullmatch(raw):
+            return None
+        value = int(raw)
+        float(value)  # OverflowError beyond a float
+        unit = _TIME_UNITS.get(name)
+        if unit is not None:
+            timedelta(**{unit: value})  # OverflowError beyond a duration
+        return value
     if kind == DURATION:
         m = _DURATION_RE.fullmatch(raw)
         if m is None:
@@ -186,9 +217,9 @@ def load_settings(env: Mapping[str, str], warn: Callable[..., None] = _default_w
         if raw is None or raw == "":
             problems.append(Problem(name, "missing", f"required; expected {_TYPE_RULES[kind]}"))
             continue
-        parsed = _parse(kind, raw)
+        parsed = _parse(name, kind, raw)
         if parsed is None:
-            problems.append(Problem(name, "unparseable", f"expected {_TYPE_RULES[kind]}"))
+            problems.append(Problem(name, "unparseable", f"expected {_rule(name, kind)}"))
             continue
         bound = _RANGES.get(name)
         if bound is not None and not bound[0](parsed):

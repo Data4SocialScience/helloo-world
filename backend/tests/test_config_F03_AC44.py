@@ -174,6 +174,16 @@ OVERFLOWING: list[tuple[str, str, str]] = [
     ("P_DELETION_RECORD_RETENTION", "P" + HUGE_INTEGER + "D", "31415926535"),
     ("P_PROCESSING_LEASE_S", HUGE_INTEGER, "31415926535"),
     ("PORT", HUGE_INTEGER, "31415926535"),
+    # Integers that parse but cannot be used as a number of seconds: 401
+    # digits are beyond a float (uvicorn's drain timeout crashed on one), and
+    # 10^20 seconds is beyond what a duration can hold. No policy bound is
+    # implied: these are limits of representation only.
+    ("P_DRAIN_TIMEOUT_S", "27182818284" + "5" * 390, "27182818284"),
+    ("P_PROCESSING_LEASE_S", "16180339887" + "4" * 390, "16180339887"),
+    ("P_SAFETY_PENDING_WAIT_MS", "14142135623" + "7" * 390, "14142135623"),
+    ("P_DRAIN_TIMEOUT_S", "173205080756887729352", "173205080756887729352"),
+    ("P_REPLY_DEADLINE_S", "223606797749978969640", "223606797749978969640"),
+    ("P_COMMIT_BUDGET_S", "264575131106459059050", "264575131106459059050"),
 ]
 
 

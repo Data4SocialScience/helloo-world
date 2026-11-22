@@ -110,6 +110,30 @@ def test_IR04_build_check_rejects_dev_dependencies(tmp_path: Path) -> None:
         "from app.hooks import install\ninstall(object())\n",
         "from app import hooks\nhooks.install(object())\n",
         "import app.hooks\napp.hooks.install(registry=None)\n",
+        # Indirect installs (re-review of 9bda1a2, Minor 2)
+        "from app.hooks import install as i\ni(object())\n",
+        "from app.hooks import install\n",
+        "from ..hooks import install\n",
+        "from app.hooks import *\n",
+        "from app import hooks\nhooks._registry = object()\n",
+        "from app import hooks\nsetattr(hooks, '_registry', object())\n",
+        "from app import hooks\ngetattr(hooks, 'install')(object())\n",
+        "from app import hooks\nvars(hooks)['install'](object())\n",
+        "from app import hooks\nadd = hooks.install\nadd(object())\n",
+    ],
+    ids=[
+        "name_call",
+        "attribute_call",
+        "dotted_attribute_call",
+        "aliased_import",
+        "plain_import",
+        "relative_import",
+        "star_import",
+        "registry_assignment",
+        "registry_setattr",
+        "getattr_install",
+        "vars_subscript",
+        "attribute_reference",
     ],
 )
 def test_IR04_build_check_rejects_production_code_installing_a_registry(
@@ -139,6 +163,10 @@ def test_IR04_build_check_allows_install_defined_in_hooks_module(tmp_path: Path)
         {
             "app/hooks.py": "def install(registry):\n    pass\n",
             "app/server.py": "# install( in a comment is not a call\nx = 'install('\n",
+            "app/core/uses_hooks.py": (
+                "from app import hooks\nfrom app.hooks import checkpoint\n"
+                "hooks.checkpoint('after_epoch_raise')\ncheckpoint('queue_write_fail')\n"
+            ),
             "parvarish_backend-0.1.0.dist-info/METADATA": "Requires-Dist: fastapi\n",
         },
     )
