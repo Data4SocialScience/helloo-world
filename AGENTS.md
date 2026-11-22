@@ -1,7 +1,15 @@
 # AGENTS.md — rules for every coding agent
 
-**Status: DRAFT until the founder signs below.** Until signed, an agent may read this file but must not start a task.
-Approved by: ______________________  Date: ____________
+**Status: SIGNED for T1 foundation work only.** Until signed, an agent may read this file but must not start a task.
+Approved by: Founder (approval given in the founder's own words in chat; recorded by the coding agent on the founder's instruction)  Date: 2026-11-22
+
+**Scope of this approval.** It authorizes T1 foundation work only. It does **not** approve D46–D49, any other open decision, any patch, any later task, or release. Each later task needs the founder's authorization.
+
+### Founder records (2026-11-22)
+
+1. **Blueprint draft status.** `docs/blueprint.md` is draft v2.1 and says it is "not yet ready to build from". T1 foundations may proceed anyway: the repository, the pipeline, the `/health` contract stub, the configuration loader, the queue-volume start-up and the test and run-record frameworks. This record does not let any product feature be built from the draft Blueprint.
+2. **Windows correction confirmed.** The founder confirms the correction to `docs/spec/tools/` for UTF-8 and path separators, and the `.gitattributes` that keeps LF line endings (`docs/spec-change-log.md`, entry dated 2026-11-19; commit `4fdd696`).
+3. **Clarifications.** §6 now says that the defaults §2 explicitly permits are exceptions to its stop rule. §4.4 now says that initial T1 setup is exempt from running the Makefile commands T1 must create.
 
 Project: **Parenting Companion (Parvarish)**, a web pilot for parents of children aged 5 to 15. Three destinations: Talk, Activities, Journey. The engine is a controlled workflow, not an autonomous agent. Advice comes only from reviewed content cards. **The model proposes; code enforces.**
 
@@ -120,6 +128,8 @@ T1 defines these Makefile targets. Later tasks may add to them but never change 
 3. `make ci`. Every step is green before any change.
 4. Running the API with a missing setting must fail, by design (SR-24). Use the test configuration in `backend/tests/config/` for local runs.
 
+**Exemption for initial T1 setup.** T1 creates the Makefile, so the steps above and §5 step 4 cannot run before T1 has created them. Until a target exists, T1 runs the equivalent check directly (for example `python3 docs/spec/tools/validate_package.py` in place of `make check-spec`) and says so in the pull request. Once T1 has created a target, T1 must run it, and the T1 pull request must show `make ci` green. The exemption ends when T1 merges.
+
 ### 4.5 Branches and pull requests
 
 - One task per branch and per pull request: `t1/<short-name>`, `t2/<short-name>`, and so on.
@@ -144,6 +154,8 @@ T1 defines these Makefile targets. Later tasks may add to them but never change 
 **Decide alone, and record the choice in the pull request:** names, the internal structure of a module, test layout, the wording of developer-facing errors, screen layout within the listed screens, and library versions among approved dependencies.
 
 **Never decide; stop and ask (§7):** the API contract, the database schema, permissions and roles, safety behaviour, retention and deletion, prompts, any new dependency or service, any unapproved patch, and anything marked open, `DECISION_PENDING` or a placeholder.
+
+**Exception — defaults that §2 explicitly permits.** Where §2 tells you what to build while a decision is open, building it is not deciding it, and you do not stop for it. That covers exactly two cases: a **permitted default** listed in `decisions.md` §3a, built exactly as worded and nothing more permissive; and a **default branch** given in `decisions.md` §7 for a decision that blocks release, built with a `DECISION_PENDING: Dnn` marker and listed in the pull request. This exception never approves the decision, never widens the default, and never covers an open item that has no such default.
 
 A person reviews every change touching safety, permissions, deletion, retention or prompts before it merges. You write those changes; you never approve them.
 
