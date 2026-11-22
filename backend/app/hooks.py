@@ -3,8 +3,11 @@
 Later tasks place `checkpoint("<name>")` at the points docs/spec/verification.md
 IR-04 names. In a production build nothing installs a registry, so every
 checkpoint is a no-op: the controllable hook behaviour lives only in the
-test-only `testhooks` package, which the production wheel does not contain
-(scripts/check_prod_build.py fails the build otherwise).
+test-only `testhooks` package, which the production wheel does not contain.
+scripts/check_prod_build.py fails the build if the wheel contains or imports
+that package, or if any production module other than this one calls
+`install(`. Start-up does not check for hooks itself: the process cannot
+tell a production deployment from any other.
 """
 
 from __future__ import annotations

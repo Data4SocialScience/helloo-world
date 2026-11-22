@@ -60,6 +60,36 @@ def test_IR12_criteria_without_records_are_absent() -> None:
     assert statuses([], SCENARIOS) == {}
 
 
+def _collector_records() -> dict[str, dict[str, Any]]:
+    from tests.run_records import RunRecords
+
+    collector = RunRecords()
+    collector.add("TS-11", False, "t::a", "passed", {"after_epoch_raise"})
+    collector.add("TS-11", True, "t::b", "passed", set())
+    collector.add("TS-12", False, "t::c", "failed", {"queue_write_fail"})
+    collector.add("TS-12", False, "t::d", "passed", {"before_intent_flush"})
+    collector.add("TS-10", False, "t::e", "passed", set())
+    out = collector.records(
+        date="2026-11-22T10:00:00Z", build_id="synthetic", configuration_hash="x", operator="t"
+    )
+    return {r["scenario"]: r for r in out}
+
+
+def test_IR12_run_record_lists_only_the_hooks_its_own_scenario_used() -> None:
+    records = _collector_records()
+    assert records["TS-11"]["hooks"] == ["after_epoch_raise"]
+    assert records["TS-12"]["hooks"] == ["before_intent_flush", "queue_write_fail"]
+    assert records["TS-10"]["hooks"] == []
+
+
+def test_IR12_run_record_result_and_completeness() -> None:
+    records = _collector_records()
+    assert (records["TS-11"]["result"], records["TS-11"]["complete"]) == ("pass", False)
+    assert (records["TS-12"]["result"], records["TS-12"]["complete"]) == ("fail", True)
+    assert (records["TS-10"]["result"], records["TS-10"]["complete"]) == ("pass", True)
+    assert records["TS-12"]["observed_result"]["summary"] == "1 passed, 1 not passed"
+
+
 def test_IR12_scenario_table_is_read_from_the_specification() -> None:
     from scripts.register_status import scenario_criteria
 

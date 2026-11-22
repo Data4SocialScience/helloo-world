@@ -4,7 +4,8 @@
 # (IR-04; scripts/check_prod_build.py checks this file and the wheel).
 
 FROM python:3.13-slim-bookworm@sha256:a5a7017efc5969e00ae2b91c8eb0631049a569652aa4ffc4501769049ae45c72 AS build
-COPY --from=ghcr.io/astral-sh/uv:0.12.17 /uv /bin/uv
+# uv 0.12.17, pinned by the digest of its multi-platform image index.
+COPY --from=ghcr.io/astral-sh/uv:0.12.17@sha256:10787c682e4184e4f290de1171fd4703dc63de99221f10fe1c99002ce7fa9acc /uv /bin/uv
 WORKDIR /src
 COPY backend/pyproject.toml backend/uv.lock backend/.python-version ./
 COPY backend/app ./app

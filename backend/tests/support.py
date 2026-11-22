@@ -21,6 +21,7 @@ CONTRACT = REPO / "api" / "openapi.yaml"
 
 # Exit codes the process uses (app/__main__.py).
 EXIT_USAGE = 64
+EXIT_UNAVAILABLE = 69
 EXIT_VOLUME_UNAVAILABLE = 74
 EXIT_VOLUME_RESET = 73
 EXIT_LOCK_HELD = 75

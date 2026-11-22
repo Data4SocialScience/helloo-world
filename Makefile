@@ -77,5 +77,8 @@ run-web:
 register-status:
 	cd $(BACKEND) && uv run python scripts/register_status.py
 
-## Everything CI runs, in CI's order (needs db-up and migrate first)
+## The checks CI runs, in CI's order. CI (.github/workflows/ci.yml) first runs
+## `make setup`, `make db-up` and `make migrate`, then this target, then
+## uploads the run records and runs `make db-down`. Locally, run setup, db-up
+## and migrate once before `make ci`.
 ci: check-spec lint typecheck check-contract test check-prod-build

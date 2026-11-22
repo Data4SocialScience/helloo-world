@@ -14,7 +14,8 @@ from contextlib import contextmanager
 
 from app import hooks
 
-# Every hook hit in this test session; recorded in run records (IR-12).
+# Hooks hit by the current test; tests/conftest.py clears it before each test
+# and records it against that test's scenario (IR-12).
 USED: set[str] = set()
 
 

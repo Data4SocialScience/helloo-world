@@ -109,10 +109,13 @@ def _start_and_check(
     named = [(e.get("setting"), e.get("kind")) for e in problems]
     assert (setting, kind) in named, named
     assert all(e.get("rule") for e in problems), "every problem names its rule"
-    assert any(e.get("code") == "startup_refused" for e in log_events(result.stderr))
+    codes = [e.get("code") for e in log_events(result.stderr)]
+    assert "startup_refused" in codes
+    # Nothing admitted: start-up never completed (logged only once the port is bound).
+    assert "startup_complete" not in codes
     # Validation happens before the queue is opened: nothing written to the volume.
     assert list(queue.iterdir()) == []
-    # Nothing admitted: the process never served.
+    # And the port is not open after the process exited.
     if 0 < port < 65536:
         assert not port_open(port)
 
@@ -157,6 +160,47 @@ def test_F03_AC44_log_never_contains_a_setting_value(tmp_path: Path) -> None:
     assert result.returncode == EXIT_CONFIG
     assert canary not in result.stderr
     assert canary not in result.stdout
+
+
+# Values that look like their type but cannot be represented: a duration
+# beyond what a duration can hold, or an integer too long to convert. Each
+# must be reported as unparseable for its setting, never crash the loader,
+# and never be printed (SR-24 section 1; SR-21).
+HUGE_INTEGER = "31415926535" + "8" * 4989  # 5,000 digits
+OVERFLOWING: list[tuple[str, str, str]] = [
+    ("P_DELETION_PERIOD", "P1000000000D", "1000000000"),
+    ("P_SAFETY_QUEUE_MAX_AGE", "PT99999999999999999999S", "99999999999999999999"),
+    ("P_SAFETY_QUEUE_ALERT_AGE", "P999999999DT99999999999H", "99999999999"),
+    ("P_DELETION_RECORD_RETENTION", "P" + HUGE_INTEGER + "D", "31415926535"),
+    ("P_PROCESSING_LEASE_S", HUGE_INTEGER, "31415926535"),
+    ("PORT", HUGE_INTEGER, "31415926535"),
+]
+
+
+@pytest.mark.parametrize(
+    ("setting", "value", "canary"), OVERFLOWING, ids=[f"{s}-{c}" for s, _, c in OVERFLOWING]
+)
+def test_F03_AC44_unrepresentable_value_is_unparseable_and_never_printed(
+    tmp_path: Path, setting: str, value: str, canary: str
+) -> None:
+    queue = tmp_path / "queue"
+    queue.mkdir()
+    settings: dict[str, str | None] = dict(base_env(queue))
+    settings[setting] = value
+
+    result = run_to_exit(settings)
+
+    assert result.returncode == EXIT_CONFIG, result.returncode
+    named = [
+        (e.get("setting"), e.get("kind"))
+        for e in log_events(result.stderr)
+        if e.get("code") == "config_invalid"
+    ]
+    assert (setting, "unparseable") in named, named
+    for output in (result.stdout, result.stderr):
+        assert value not in output
+        assert canary not in output
+    assert list(queue.iterdir()) == []
 
 
 def test_F03_AC44_unknown_p_setting_is_warned_and_ignored(tmp_path: Path) -> None:

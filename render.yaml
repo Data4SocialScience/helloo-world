@@ -15,6 +15,9 @@
 # not let a service with a disk change its SIGTERM-to-SIGKILL delay; the
 # value must be confirmed with Render support (proposal P4) before launch.
 #
+# First deploy on a new or replaced disk needs the operator start option once:
+# see backend/OPERATIONS.md (F03-X19).
+#
 # Previous release stays deployable (SR-18): deploys are manual
 # (autoDeployTrigger off), each deploy is a commit, and Render can roll back
 # to an earlier deploy from its history.

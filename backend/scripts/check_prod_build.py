@@ -2,14 +2,17 @@
 
 Builds the production wheel with uv and fails if it contains anything but the
 `app` package and its metadata, if any module in it imports the test-hook
-package, or if it depends on a development-only package. Also checks that
-the production Dockerfile copies only the `app` package.
+package, if any module other than `app/hooks.py` calls `install(` (only the
+test-only package may install a hook registry, so every checkpoint stays a
+no-op in production), or if it depends on a development-only package. Also
+checks that the production Dockerfile copies only the `app` package.
 
 Run: `make check-prod-build`.
 """
 
 from __future__ import annotations
 
+import ast
 import re
 import subprocess
 import sys
@@ -21,6 +24,23 @@ BACKEND = Path(__file__).resolve().parents[1]
 DOCKERFILE = BACKEND / "Dockerfile"
 DEV_ONLY = {"pytest", "httpx", "ruff", "mypy", "openapi-spec-validator"}
 _IMPORTS_HOOKS = re.compile(r"^\s*(from|import)\s+testhooks\b", re.MULTILINE)
+HOOKS_MODULE = "app/hooks.py"
+
+
+def calls_install(source: str) -> bool:
+    """True if the source calls a function or method named `install`."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return True  # cannot be checked: fail closed
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            func = node.func
+            if (isinstance(func, ast.Name) and func.id == "install") or (
+                isinstance(func, ast.Attribute) and func.attr == "install"
+            ):
+                return True
+    return False
 
 
 def check_wheel(wheel: Path) -> list[str]:
@@ -36,6 +56,8 @@ def check_wheel(wheel: Path) -> list[str]:
                 source = zf.read(name).decode("utf-8", errors="replace")
                 if _IMPORTS_HOOKS.search(source):
                     problems.append(f"{name} imports the test-hook package")
+                if name != HOOKS_MODULE and calls_install(source):
+                    problems.append(f"{name} calls install( (test-hook registry)")
             if name.endswith(".dist-info/METADATA"):
                 for line in zf.read(name).decode("utf-8").splitlines():
                     if line.startswith("Requires-Dist:"):

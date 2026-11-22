@@ -136,6 +136,20 @@ _TYPE_RULES = {
 
 
 def _parse(kind: str, raw: str) -> object | None:
+    """The parsed value, or None if the text is not a value of this type.
+
+    A value that matches the syntax but cannot be represented (an integer
+    too long to convert, a duration beyond what a duration can hold) is not
+    a value of the type either: it is reported as unparseable, never raised,
+    because a traceback would print it (SR-21).
+    """
+    try:
+        return _parse_or_raise(kind, raw)
+    except (ValueError, OverflowError):
+        return None
+
+
+def _parse_or_raise(kind: str, raw: str) -> object | None:
     if kind == INTEGER:
         return int(raw) if _INTEGER_RE.fullmatch(raw) else None
     if kind == DURATION:

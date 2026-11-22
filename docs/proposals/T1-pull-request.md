@@ -7,8 +7,8 @@ Branch `t1/foundation`, based on `t1/contract`. Not merged, not pushed, not depl
 - Requirements proved (`Rn`): R16 — **not yet**: it is proved when CI is green on this branch, which needs the remote
 - Acceptance criteria covered (`F03-ACnn`):
   - **F03-AC44** (TS-10, FX87): written and **passing locally** (Windows)
-  - **F03-AC45, first part** (TS-11 case (a), FX88a): written; **not yet run** (needs Linux)
-  - **F03-AC47** (TS-12, FX89): written; **not yet run** (needs Linux)
+  - **F03-AC45, first part** (TS-11 case (a), FX88a): written; runs on Linux only (CI). CI run `45048616657` on `07599c7` failed it (Major 1); fixed since, not yet re-run
+  - **F03-AC47** (TS-12, FX89), **volume-reset part only**: written; runs on Linux only (CI). TS-12 is recorded as partial, because FX89's unconfirmed queue entries are T6
 
 ## Contract and schema
 - Contract changed: yes, `api/openapi.yaml` (`GET /health` only)
@@ -16,18 +16,18 @@ Branch `t1/foundation`, based on `t1/contract`. Not merged, not pushed, not depl
 - Schema: none. Proposal P6's `migrator` role exists only in the local and CI test database (`backend/db/init/`)
 
 ## Checks
-- [ ] `make ci` green: **not run.** This machine has no `make`, Docker or WSL. The equivalents run directly on Windows on 2026-11-22:
+- [ ] `make ci` green: **not run.** This machine has no `make`, Docker or WSL. The equivalents run directly on Windows on 2026-11-23, after the fixes for the backend evaluator's review of `07599c7`:
 
 | Check | Command run | Result |
 |---|---|---|
 | check-spec | `python docs/spec/tools/validate_package.py` | exit 0 |
 | lint | `ruff check .`, `ruff format --check .` | pass |
-| typecheck | `mypy` (strict; platform linux) | no issues in 13 files |
+| typecheck | `mypy` (strict; platform linux) | no issues in 14 files |
 | check-contract | `openapi-spec-validator ../api/openapi.yaml` | OK |
-| test | `pytest -m "not linux_only and not database"` | **97 passed, 14 deselected** |
+| test | `pytest -m "not linux_only and not database"` | **124 passed, 17 deselected** |
 | check-prod-build | `python scripts/check_prod_build.py` | pass |
 
-  The 14 deselected tests are **not run anywhere yet**: 10 queue-volume tests need `flock` (Linux), and 4 database tests need `make db-up` (Docker). They run in CI and under WSL2, and are never skipped.
+  The 17 deselected tests did **not run here**: 13 queue-volume tests need `flock` and POSIX signals (Linux), and 4 database tests need `make db-up` (Docker). They run in CI and under WSL2, and are never skipped. CI run `45048616657` on `07599c7` gave 102 passed, 9 failed (all `assert -15 == 0` after SIGTERM, Major 1); the fixed code has not run in CI yet.
 - [x] `make check-spec` exits 0 (run directly)
 - [x] Failing tests written before the implementation: observed failing (`No module named app.__main__`) before any code
 
@@ -42,9 +42,9 @@ Branch `t1/foundation`, based on `t1/contract`. Not merged, not pushed, not depl
 | 5 | Empty FastAPI app / React app | FastAPI done; React app is the frontend part |
 | 6 | Configuration loader (SR-24 §1, IR-01) | Done; TS-10 cases pass locally |
 | 7 | Queue-volume start-up (IR-02 part, IR-07, F03-X19) | Done; **tests not yet run** |
-| 8 | Deployment configuration | `render.yaml` and `backend/Dockerfile` written; **not validated or built**. Region and plan are invalid placeholders until the founder chooses. The worker block is commented out until T10 builds the worker. Drain delay: P4 |
-| 9 | Test-hook framework (IR-04) | Done; the production build check passes |
-| 10 | Run records (IR-12) | Writer and `make register-status` done. The writer runs only on a full, unfiltered `make test`, so **it has not written a record yet** |
+| 8 | Deployment configuration | `render.yaml` and `backend/Dockerfile` written; **not validated or built**. Region and plan are invalid placeholders until the founder chooses. The worker block is commented out until T10 builds the worker. Drain delay: P4. Operator runbook for the first deploy on a new or replaced disk: `backend/OPERATIONS.md`. The uv image is pinned by digest and the GitHub Actions by commit SHA |
+| 9 | Test-hook framework (IR-04) | Done; the production build check passes. It also fails if production code other than `app/hooks.py` calls `install(` |
+| 10 | Run records (IR-12) | Writer and `make register-status` done; each record lists the hooks its own scenario hit. The writer runs only on a full, unfiltered `make test`, so **it has not written a record yet** |
 
 ## Open items
 - `DECISION_PENDING` markers:
@@ -54,10 +54,16 @@ Branch `t1/foundation`, based on `t1/contract`. Not merged, not pushed, not depl
 - Choices made alone (`AGENTS.md` §6), with reasons:
   - **First start on an empty volume** is refused like a replaced volume and needs `--accept-queue-volume-reset`. This is the stricter reading of F03-X19: a process cannot tell a new volume from a replaced one.
   - **The reset option on an intact volume is refused** (exit 64), so the option cannot be left in a start command where it would silently accept a later reset.
-  - **Exit codes:** 78 configuration, 73 reset refused, 75 lock held, 74 volume unusable, 64 usage.
+  - **Exit codes:** 78 configuration, 73 reset refused, 75 lock held, 74 volume unusable, 69 port not bound (or app start-up failed), 64 usage. Listed in `backend/OPERATIONS.md`.
+  - **`startup_complete`** is logged only once uvicorn has bound the port.
+  - **The lock comes first:** if `admission.lock` exists it is opened without creating it and locked before the volume is inspected, so a second process reports `admission_lock_held`, never a false `queue_volume_reset`.
+  - **Values that cannot be represented** (an overflowing duration, a 5,000-digit integer) are reported as `unparseable` for their setting.
+  - **Library logs** (uvicorn, starlette, any other standard-library logger) go through a handler that writes codes only: logger name, level and exception type name; warnings and errors only.
+  - **Test hooks:** start-up does not refuse hooks in production (the proposal said it would; dropped, because the process cannot tell production from any other deployment). Instead the build check fails if any production module other than `app/hooks.py` calls `install(`.
   - **Every problem is reported** in one start, not only the first. A relation is checked only when all its inputs are valid. An empty value counts as missing.
   - **Infrastructure settings** `QUEUE_VOLUME_PATH`, `PORT` and `BIND_HOST` are required, with no defaults.
-  - **The clean-shutdown marker** is written only if the server started and no request is still in flight after the drain. Otherwise the process logs `shutdown_incomplete`, and the next start raises `unclean_restart`.
+  - **The drain returns normally:** uvicorn re-raises SIGTERM after its drain, which ended the process before the marker; the server subclass in `app/server.py` installs the same handlers without re-raising.
+  - **The clean-shutdown marker** is written last, only if the server started, the drain was not forced, no request is still in flight, and no request was cancelled at `P_DRAIN_TIMEOUT_S`. Any cancellation counts. Otherwise the process logs `shutdown_incomplete`, and the next start raises `unclean_restart`.
   - **The production image** copies only `backend/app`, installs from the hash-pinned lock file, and runs as a non-root user.
   - **Indirect dependencies:** `fastapi` brings `opentelemetry-api` at runtime. `openapi-spec-validator` brings `pydantic-settings` in dev only; the app does not use it.
 - Problem reports raised and their state:

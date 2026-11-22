@@ -104,6 +104,47 @@ def test_IR04_build_check_rejects_dev_dependencies(tmp_path: Path) -> None:
     assert any("pytest" in p for p in check_wheel(bad))
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from app.hooks import install\ninstall(object())\n",
+        "from app import hooks\nhooks.install(object())\n",
+        "import app.hooks\napp.hooks.install(registry=None)\n",
+    ],
+)
+def test_IR04_build_check_rejects_production_code_installing_a_registry(
+    tmp_path: Path, source: str
+) -> None:
+    """Only the test-only package may install a hook registry."""
+    from scripts.check_prod_build import check_wheel
+
+    bad = _wheel(
+        tmp_path / "bad.whl",
+        {
+            "app/__init__.py": "",
+            "app/hooks.py": "def install(registry):\n    pass\n",
+            "app/core/startup.py": source,
+            "parvarish_backend-0.1.0.dist-info/METADATA": "Requires-Dist: fastapi\n",
+        },
+    )
+    problems = check_wheel(bad)
+    assert any("app/core/startup.py" in p and "install" in p for p in problems), problems
+
+
+def test_IR04_build_check_allows_install_defined_in_hooks_module(tmp_path: Path) -> None:
+    from scripts.check_prod_build import check_wheel
+
+    good = _wheel(
+        tmp_path / "good.whl",
+        {
+            "app/hooks.py": "def install(registry):\n    pass\n",
+            "app/server.py": "# install( in a comment is not a call\nx = 'install('\n",
+            "parvarish_backend-0.1.0.dist-info/METADATA": "Requires-Dist: fastapi\n",
+        },
+    )
+    assert check_wheel(good) == []
+
+
 def test_IR04_build_check_accepts_a_clean_wheel(tmp_path: Path) -> None:
     from scripts.check_prod_build import check_wheel
 
