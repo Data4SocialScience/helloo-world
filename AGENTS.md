@@ -1,15 +1,28 @@
 # AGENTS.md — rules for every coding agent
 
-**Status: SIGNED for T1 foundation work only.** Until signed, an agent may read this file but must not start a task.
+**Status: SIGNED. Development of the documented web-pilot MVP is approved (record 4 below). Stack and provider selection and production release are not approved.** Until signed, an agent may read this file but must not start a task.
 Approved by: Founder (approval given in the founder's own words in chat; recorded by the coding agent on the founder's instruction)  Date: 2026-11-22
 
-**Scope of this approval.** It authorizes T1 foundation work only. It does **not** approve D46–D49, any other open decision, any patch, any later task, or release. Each later task needs the founder's authorization.
+**Scope of the first approval (2026-11-22, kept as history; widened by record 4).** It authorized T1 foundation work only. It did **not** approve D46–D49, any other open decision, any patch, any later task, or release.
 
 ### Founder records (2026-11-22)
 
 1. **Blueprint draft status.** `docs/blueprint.md` is draft v2.1 and says it is "not yet ready to build from". T1 foundations may proceed anyway: the repository, the pipeline, the `/health` contract stub, the configuration loader, the queue-volume start-up and the test and run-record frameworks. This record does not let any product feature be built from the draft Blueprint.
 2. **Windows correction confirmed.** The founder confirms the correction to `docs/spec/tools/` for UTF-8 and path separators, and the `.gitattributes` that keeps LF line endings (`docs/spec-change-log.md`, entry dated 2026-11-19; commit `4fdd696`).
 3. **Clarifications.** §6 now says that the defaults §2 explicitly permits are exceptions to its stop rule. §4.4 now says that initial T1 setup is exempt from running the Makefile commands T1 must create.
+
+### Founder record 4 (2026-11-22): MVP development approved
+
+The founder's words: "I approve development of the documented web-pilot MVP, following its task briefs and dependencies. This approves the development scope; final stack/provider selection and production release remain separate decisions."
+
+| Approved | Not approved by this record |
+|---|---|
+| Developing the first release in Technical Design §1 (tasks T1–T14, §7), one task at a time, each from its brief in `docs/briefs/` and only once the tasks it depends on are done (§7 task order; `docs/spec/build-order.md`) | Final stack and provider selection. Render and Auth0 (T1 proposal A5, A6, approved earlier the same day) are now **provisional**, pending the stack review (`docs/proposals/stack.md`) |
+| Feature work under the draft Blueprint, within those briefs. This replaces the limit in record 1 for MVP tasks | Production release, deployment to any environment real families use, and any purchase of services |
+| | Any decision ID. D46–D49, D32 and every other open decision in `docs/spec/decisions.md` remain open; approval is recorded there by ID only |
+| | Any patch (`Pnn`) or change-log entry |
+
+Unchanged by this record: every contract and schema change still needs a person's approval before code (§5); every change touching safety, permissions, deletion, retention or prompts still needs a human reviewer before merge (§6); nothing merges or deploys without the founder's authorization; agents never approve or merge their own work.
 
 Project: **Parenting Companion (Parvarish)**, a web pilot for parents of children aged 5 to 15. Three destinations: Talk, Activities, Journey. The engine is a controlled workflow, not an autonomous agent. Advice comes only from reviewed content cards. **The model proposes; code enforces.**
 
