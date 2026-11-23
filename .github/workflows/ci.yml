@@ -49,3 +49,31 @@ jobs:
       - name: make db-down
         if: always()
         run: make db-down
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install Node 24 (approved tooling, version in web/.nvmrc)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: make web-setup
+        run: make web-setup
+
+      - name: make web-lint
+        run: make web-lint
+
+      - name: make web-typecheck
+        run: make web-typecheck
+
+      - name: make web-test
+        run: make web-test
+
+      - name: make web-build
+        run: make web-build
