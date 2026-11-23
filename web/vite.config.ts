@@ -1,0 +1,18 @@
+/// <reference types="vitest/config" />
+import { defineConfig } from "vite";
+
+// No React plugin: it is not on the approved list (docs/proposals/T1.md
+// section 3.2). Vite compiles TSX with the automatic JSX runtime set in
+// tsconfig.json. No hosting configuration here (not approved for T1).
+export default defineConfig({
+  build: {
+    outDir: "dist",
+    sourcemap: false,
+  },
+  test: {
+    environment: "jsdom",
+    include: ["src/**/*.test.{ts,tsx}"],
+    setupFiles: ["src/test/setup.ts"],
+    restoreMocks: true,
+  },
+});
