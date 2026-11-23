@@ -24,6 +24,23 @@ The founder's words: "I approve development of the documented web-pilot MVP, fol
 
 Unchanged by this record: every contract and schema change still needs a person's approval before code (§5); every change touching safety, permissions, deletion, retention or prompts still needs a human reviewer before merge (§6); nothing merges or deploys without the founder's authorization; agents never approve or merge their own work.
 
+### Founder record 5 (2026-11-23): who performs a merge
+
+The founder's words: "you'll ask me but merge yourself".
+
+- **The coordinator** (`docs/SESSIONS.md` §1a) performs a merge, but only after the founder authorizes **that specific pull request**, in the founder's own words, in chat. Before asking, the coordinator states:
+  - the pull request;
+  - its head commit;
+  - its review verdict;
+  - its CI result;
+  - its human reviewer, where §6 requires one.
+
+  The coordinator quotes the founder's words in the pull request and then merges with a merge commit.
+- **The decision to merge stays the founder's.** An authorization covers one pull request at its stated head commit. Any later commit needs a new authorization. "Continue" or a general approval is never authorization to merge.
+- **A pull request that needs a human reviewer** (§6) is not merged until the reviewer is named and has reviewed it.
+- **Owners never merge.** An agent never merges on its own decision. Where the coordinator itself wrote code in a pull request, it says so when asking, and the founder may choose to merge that one personally.
+- **Unchanged:** nothing deploys without the founder's separate authorization.
+
 Project: **Parenting Companion (Parvarish)**, a web pilot for parents of children aged 5 to 15. Three destinations: Talk, Activities, Journey. The engine is a controlled workflow, not an autonomous agent. Advice comes only from reviewed content cards. **The model proposes; code enforces.**
 
 ---
