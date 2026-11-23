@@ -49,4 +49,32 @@ describe("getHealth (contract: GET /health)", () => {
     stubFetch(200, "ok", "text/plain");
     await expect(getHealth()).rejects.toBeInstanceOf(HealthContractError);
   });
+
+  it("rejects a valid body served as text/plain: the contract's media type is application/json", async () => {
+    stubFetch(200, { status: "ok" }, "text/plain");
+    await expect(getHealth()).rejects.toBeInstanceOf(HealthContractError);
+  });
+
+  it("rejects a response with no Content-Type", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>(() => {
+        const response = new Response(JSON.stringify({ status: "ok" }), { status: 200 });
+        response.headers.delete("Content-Type");
+        return Promise.resolve(response);
+      }),
+    );
+    await expect(getHealth()).rejects.toBeInstanceOf(HealthContractError);
+  });
+
+  it("accepts application/json with a charset parameter", async () => {
+    stubFetch(200, { status: "ok" }, "application/json; charset=utf-8");
+    await expect(getHealth()).resolves.toEqual({ status: "ok" });
+  });
+
+  // Runs after the tests above (Vitest runs a file's tests in order): a fetch
+  // stub from an earlier test must not leak into a later one.
+  it("starts each test with the real fetch, not an earlier test's stub", () => {
+    expect(vi.isMockFunction(globalThis.fetch)).toBe(false);
+  });
 });
