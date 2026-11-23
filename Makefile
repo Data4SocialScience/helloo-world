@@ -6,8 +6,9 @@
 # The web targets also need Node 24 with npm (proposal section 3.2; the version
 # is in web/.nvmrc).
 #
-# The web targets (web-*, run-web) were added by the frontend part of T1
-# (docs/SESSIONS.md section 4). They leave the backend targets unchanged.
+# The web targets (web-*, ci-web, run-web) were added by the frontend part of
+# T1 (docs/SESSIONS.md section 4). setup-backend and ci-backend group the
+# backend targets for CI's backend job; no backend recipe changed.
 
 SHELL := /bin/bash
 .SHELLFLAGS := -eu -o pipefail -c
@@ -22,15 +23,20 @@ LOCAL_QUEUE := $(CURDIR)/.local/queue
 
 .PHONY: help setup db-up db-down migrate test lint typecheck check-spec \
         check-contract check-prod-build run-api run-web register-status ci \
-        web-setup web-lint web-typecheck web-test web-build
+        setup-backend ci-backend web-setup web-lint web-typecheck web-test \
+        web-build ci-web
 
 help:
 	@echo "setup db-up db-down migrate test lint typecheck check-spec"
 	@echo "check-contract check-prod-build run-api run-web register-status ci"
-	@echo "web-setup web-lint web-typecheck web-test web-build"
+	@echo "setup-backend ci-backend"
+	@echo "web-setup web-lint web-typecheck web-test web-build ci-web"
 
 ## Install pinned backend and web dependencies
-setup: web-setup
+setup: setup-backend web-setup
+
+## Backend: install the exact versions in backend/uv.lock
+setup-backend:
 	cd $(BACKEND) && uv sync --locked
 
 ## Web: install the exact versions in web/package-lock.json
@@ -101,10 +107,16 @@ web-build:
 register-status:
 	cd $(BACKEND) && uv run python scripts/register_status.py
 
-## The checks CI runs, in CI's order. CI (.github/workflows/ci.yml) first runs
-## `make setup`, `make db-up` and `make migrate`, then this target, then
-## uploads the run records and runs `make db-down`. Locally, run setup, db-up
-## and migrate once before `make ci`. The web checks come last (proposal
-## section 3.3); CI's web job also runs them on their own, under Node 24.
-ci: check-spec lint typecheck check-contract test check-prod-build \
-    web-lint web-typecheck web-test web-build
+## Everything CI runs, in CI's order (proposal section 3.3): the backend
+## checks, then the web checks. Locally, run setup, db-up and migrate once
+## before `make ci`.
+ci: ci-backend ci-web
+
+## CI's backend job (.github/workflows/ci.yml) runs `make setup-backend`,
+## `make db-up` and `make migrate`, then this target, then uploads the run
+## records and runs `make db-down`.
+ci-backend: check-spec lint typecheck check-contract test check-prod-build
+
+## CI's web job installs Node from web/.nvmrc, runs `make web-setup`, then
+## this target.
+ci-web: web-lint web-typecheck web-test web-build

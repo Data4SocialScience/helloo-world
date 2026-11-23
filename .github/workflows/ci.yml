@@ -26,8 +26,8 @@ jobs:
       - name: Install uv (approved tooling, pinned)
         run: pipx install uv==0.12.17
 
-      - name: make setup
-        run: make setup
+      - name: make setup-backend
+        run: make setup-backend
 
       - name: make db-up
         run: make db-up
@@ -35,8 +35,8 @@ jobs:
       - name: make migrate
         run: make migrate
 
-      - name: make ci
-        run: make ci
+      - name: make ci-backend
+        run: make ci-backend
 
       - name: Upload run records (IR-12)
         if: always()
@@ -66,14 +66,5 @@ jobs:
       - name: make web-setup
         run: make web-setup
 
-      - name: make web-lint
-        run: make web-lint
-
-      - name: make web-typecheck
-        run: make web-typecheck
-
-      - name: make web-test
-        run: make web-test
-
-      - name: make web-build
-        run: make web-build
+      - name: make ci-web
+        run: make ci-web
