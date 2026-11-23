@@ -21,15 +21,17 @@ The two evaluator roles exist so that work is never graded by the session that w
 
 No new role is added. Coordination is the **founder's** role, carried out on the founder's behalf by the **coordinator**: the main Claude Code session the founder talks to. The coordinator organises the work. It does not decide, approve, merge, deploy or buy.
 
+**Operating model: hybrid (founder's decision, 2026-11-23).** The founder starts the owner sessions as visible Claude Code sessions, from **work orders** written by the coordinator (§1b). The coordinator writes the work orders, checks each result (commits, CI, reviews), posts reviews and keeps the records. Evaluators run in a fresh session: the founder may start one from a work order, or the coordinator may start one as a subagent. Use **one coordinator session per task**. A new task starts with a new coordinator session, which reads the open pull requests and their comments as the handover. This keeps every session's context small.
+
 ### What the coordinator does, and what stays with the founder
 
 | Job | Coordinator (main session) | Founder |
 |---|---|---|
 | Choose the next task | Proposes the next brief whose dependencies are done (Technical Design §7 order; `docs/spec/build-order.md`) | Issues the brief into `docs/briefs/` (founder record 4 approves MVP development; each brief is still issued one at a time) |
-| Launch the backend and frontend owners | Creates each owner's branch and worktree, starts the session (§5) with the brief and the file list it owns, and gives it nothing from its own conversation beyond the brief | — |
+| Launch the backend and frontend owners | Writes the work order (§1b): role, task, branch, worktree, start command, first message, files owned, what done looks like | Starts the session from the work order and tells the coordinator when it reports |
 | File ownership | Assigns it per task using the table below; never lets two sessions write the same file at once (`AGENTS.md` §7.4) | Resolves a conflict the coordinator cannot |
-| Independent review | Requests the evaluator for every pull request, in a **fresh** session on a read-only worktree at the pull request's commit; sends findings back to the owner; repeats until "Solid" or "Strong" | Reads the verdict; names the human reviewer for safety, permissions, deletion, retention or prompts |
-| QA evidence | After the founder merges, starts the test runner on merged `main`; collects its run records into `run-records/` and runs `make register-status` | — |
+| Independent review | For every pull request, writes the evaluator's work order or starts the evaluator as a subagent, always in a **fresh** session at the pull request's commit. Posts the review on the pull request, writes the owner's fix work order, and repeats until "Solid" or "Strong" | Starts the evaluator session when given a work order; reads the verdict; names the human reviewer for safety, permissions, deletion, retention or prompts |
+| QA evidence | After the founder merges, writes the test runner's work order; collects its run records into `run-records/` and runs `make register-status` | Starts the test-runner session |
 | Status report | After each step, reports: which agents ran, task and branch, commit, commands run with results, review findings, open problem reports | — |
 | Approvals, merges, deployments, purchases | **Never.** Prepares the approval request and records the founder's words when given | Approves contracts, schemas, decisions and patches; merges; authorises any deployment or purchase |
 | Product code | Does not write it once owners exist; it delegates. (Exception kept as history: the T1 backend part was written by the main session before this section existed and is independently reviewed) | — |
@@ -60,18 +62,42 @@ No new role is added. Coordination is the **founder's** role, carried out on the
 | Evaluator | none (detached at the pull request's commit) | `review-t<n>-backend` or `review-t<n>-frontend` |
 | Test runner | `qa/t<n>` from merged `main` | `qa-t<n>` |
 
-With no GitHub remote yet, `--worktree "#<PR>"` cannot fetch a pull request. The coordinator then creates the worktree itself:
+The GitHub remote exists (`origin`, private), so `claude --worktree "#<PR>"` can check out a pull request for an evaluator. If a worktree must be made by hand:
 - `git worktree add <path> <branch>` for an owner;
 - `git worktree add --detach <path> <commit>` for an evaluator.
 
-It removes each worktree after the merge.
+Each worktree is removed after its pull request merges.
 
-### How the coordinator starts a role
+### How roles are started
 
-- **As a separate session** (preferred once Claude Code is opened in `parvarish`, where the roles load from `.claude/agents/`): the commands in §5.
-- **As a subagent of the coordinator session:** when the session was opened in a parent folder, the role names are not loaded as agent types. The coordinator then starts a fresh general-purpose agent whose first instruction is to read and follow the role file in `.claude/agents/`. It gives the agent only the brief, the worktree path and the commit, never the coordinator's conversation.
+- **Founder-started session (the default for owners and the test runner):** open a terminal **in the `parvarish` folder**, so the roles load from `.claude/agents/`. Then run the command from the work order (§5).
+- **Coordinator subagent (allowed for evaluators):** the coordinator starts a fresh agent whose first instruction is to read and follow the role file. It gives the agent only the brief, the worktree path and the commit, never the coordinator's conversation. A subagent stops if the app closes; the coordinator then resumes it from its saved transcript.
 
-Either way, the agent reports back with: role, task, branch and commit, files changed, commands run with results, findings or problem reports. The coordinator relays that report to the founder unedited in substance.
+Either way, the agent reports with: role, task, branch and commit, files changed, commands run with results, findings or problem reports. The founder passes an owner's report to the coordinator (paste it, or say "done"; the coordinator reads the commit and the pull request itself). The coordinator never relays a report as fact without checking the commit and CI.
+
+## 1b. Work orders
+
+A work order is the coordinator's instruction for one session. Each one is short enough to paste, and has these fields:
+
+```text
+WORK ORDER <task>-<n>
+Role:          backend owner | frontend owner | backend evaluator | frontend evaluator | test runner
+Task:          T<n> <part>, brief docs/briefs/T<n>.md
+Branch:        t<n>/<short-name> (evaluator: pull request #<PR>, read-only)
+Start:         in a terminal opened in the parvarish folder:
+               claude --worktree <name> --agent <role>
+First message: <exact text to paste>
+Owns:          <files and folders this session may change; everything else is read-only>
+Done when:     <commit pushed, pull request opened or updated, CI result, report given>
+Then:          tell the coordinator "<task>-<n> done" (and paste the report if there is one)
+Do not:        merge, deploy, buy, or change files outside "Owns"
+```
+
+Rules for work orders:
+- One work order per session, and a new session for each evaluator review.
+- The first message names the brief and, where they exist, the review or findings to act on. It never pastes the coordinator's conversation.
+- If the worktree command creates a branch with another name, the first message tells the session to rename it with `git branch -m <name>`.
+- The coordinator numbers work orders per task (`T1-1`, `T1-2`, …) and lists them, with their outcomes, in the task's pull request.
 
 ## 2. One-time setup
 
@@ -144,7 +170,7 @@ Replace `<task>` with the task ID, for example `t3`, and `<PR>` with the pull-re
 
 When a session ends, Claude Code asks whether to keep the worktree. Keep it while its pull request is open, and remove it after merging.
 
-The coordinator runs these commands, or starts the same role as a subagent (§1a). Until a GitHub remote exists, replace `"#<PR>"` with a worktree the coordinator creates at the pull request's commit.
+The founder runs these commands from a work order (§1b), in a terminal opened in the `parvarish` folder. The coordinator may start an evaluator as a subagent instead (§1a).
 
 ## 6. What to do when sessions disagree
 

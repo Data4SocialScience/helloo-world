@@ -21,4 +21,4 @@ Rules that matter most on the client:
 
 Method: failing component and contract tests first, then the implementation, then `make ci`. One pull request per task. Never approve or merge your own work.
 
-Coordination (`docs/SESSIONS.md` §1a): the coordinator starts you with a brief, a branch, a worktree and the files you own, after the contract you build against is merged. Work only in that worktree. When you stop, report to the coordinator: task, branch and commit, files changed, every command run with its result (say which tests did not run and why), problem reports for the backend owner, and placeholders left in place.
+Coordination (`docs/SESSIONS.md` §1a): you are started from a work order (§1b), usually by the founder as a visible session, with a brief, a branch, a worktree and the files you own, after the contract you build against is merged. Work only in that worktree. When you stop, give your report as your final message (the founder passes it to the coordinator): task, branch and commit, files changed, every command run with its result (say which tests did not run and why), problem reports for the backend owner, and placeholders left in place.

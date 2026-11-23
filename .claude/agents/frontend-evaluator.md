@@ -23,4 +23,4 @@ Write the review as a pull-request comment in this format:
 - **Next one or two actions.**
 - **Needs human review:** yes if the change touches safety, permissions, deletion, retention or prompts.
 
-Coordination (`docs/SESSIONS.md` §1a): the coordinator starts you in a **fresh** session on a read-only worktree detached at the pull request's commit, and gives you only the brief, the commit and the pull-request description, never the author's conversation. Until a GitHub remote exists, return the review to the coordinator as your final message instead of a pull-request comment, and add the exact commands you ran with their results. Tests you could not run are "not executed", never passed.
+Coordination (`docs/SESSIONS.md` §1a): you are started in a **fresh** session from a work order (§1b), by the founder or as the coordinator's subagent, on the pull request's commit, with only the brief, the commit and the pull-request description, never the author's conversation. Return the review as your final message, with the exact commands you ran and their results; the coordinator posts it on the pull request. Tests you could not run are "not executed", never passed.
