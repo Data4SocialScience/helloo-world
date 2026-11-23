@@ -1,0 +1,50 @@
+openapi: 3.1.0
+info:
+  title: Parvarish API
+  version: 0.1.0
+  description: >-
+    Contract stub for task T1 (docs/briefs/T1.md, deliverable 4). It defines
+    GET /health only. Status: PROPOSED; a person must approve it before code
+    is written (AGENTS.md section 5). Every later endpoint is added by its
+    own task's contract pull request.
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      summary: Liveness of an API process that has completed start-up
+      description: >-
+        Returns 200 only from a process that has passed start-up: every
+        SR-24 section 1 setting validated, and the exclusive lock on
+        admission.lock held (SR-24 section 2, queue-volume layer). A process
+        that fails start-up exits and serves nothing, so this operation
+        defines no error response of its own. The response carries no
+        configuration values, versions, ids or family data. It does not
+        report admission state; the database singleton lock and admission
+        belong to T6.
+      security: []
+      responses:
+        '200':
+          description: The process completed start-up and is serving.
+          headers:
+            Cache-Control:
+              description: Always no-store, so no proxy caches liveness.
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Health'
+              example:
+                status: ok
+components:
+  schemas:
+    Health:
+      type: object
+      additionalProperties: false
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          const: ok

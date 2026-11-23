@@ -1,0 +1,23 @@
+# Local and CI test database only (`make db-up` / `make db-down`).
+# Postgres 17 with pgvector, matching the host choice (proposal §3.1, §4).
+# Data lives in tmpfs: every `make db-up` starts empty. Synthetic credentials.
+name: parvarish-test
+
+services:
+  db:
+    image: pgvector/pgvector:0.8.1-pg17@sha256:3e8b3adfd27b5707128f60956f62a793c3c9326ea8cfaf0eab7adccb5d700b21
+    environment:
+      POSTGRES_DB: parvarish_test
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: local-test-only
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d parvarish_test"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
