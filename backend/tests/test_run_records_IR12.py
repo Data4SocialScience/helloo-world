@@ -175,16 +175,37 @@ def _write(path: Path, record: dict[str, Any]) -> None:
     path.write_text(json.dumps(record), encoding="utf-8")
 
 
+def _git(repo: Path, *args: str) -> None:
+    import subprocess
+
+    subprocess.run(
+        ["git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", *args],
+        cwd=repo,
+        check=True,
+        capture_output=True,
+    )
+
+
 def test_IR12_register_status_reads_only_committed_records(tmp_path: Path) -> None:
-    """Review finding F6: local output in run-records/out/ and records from an
-    uncommitted tree are not evidence."""
+    """Review findings F6 and m1: only records git tracks under run-records/
+    count. Local output in run-records/out/, untracked files, and records from
+    an uncommitted tree or an unknown build are not evidence."""
     from scripts.register_status import committed_records
 
+    folder = tmp_path / "run-records"
     committed = _record("TS-10", "pass", "2026-11-22T10:00:00Z")
-    _write(tmp_path / "ci" / "TS-10_a.json", committed)
-    _write(tmp_path / "out" / "TS-10_b.json", _record("TS-12", "pass", "2026-11-23T10:00:00Z"))
+    _write(folder / "ci" / "TS-10_a.json", committed)
+    _write(folder / "out" / "TS-12_b.json", _record("TS-12", "pass", "2026-11-23T10:00:00Z"))
     dirty = _record("TS-11", "pass", "2026-11-23T10:00:00Z")
     dirty["build_id"] = "abc123+uncommitted"
-    _write(tmp_path / "TS-11_c.json", dirty)
+    _write(folder / "TS-11_c.json", dirty)
+    unknown = _record("TS-12", "pass", "2026-11-23T11:00:00Z")
+    unknown["build_id"] = "unknown"
+    _write(folder / "TS-12_d.json", unknown)
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "add", "-f", "run-records")
+    _git(tmp_path, "commit", "-q", "-m", "synthetic records")
+    # Written after the commit and never added: not tracked.
+    _write(folder / "TS-11_e.json", _record("TS-11", "pass", "2026-11-24T10:00:00Z"))
 
     assert committed_records(tmp_path) == [committed]

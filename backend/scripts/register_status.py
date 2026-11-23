@@ -2,9 +2,11 @@
 
 Reads the committed run records under run-records/ and writes
 run-records/register-status.md: one row per criterion that has a record.
-Only committed evidence counts: run-records/out/ (local and CI test output,
-ignored by git) is skipped, and so is any record whose build_id contains
-"+uncommitted" (a run from a dirty tree).
+Only committed evidence counts (review findings F6, m1): only files git
+tracks under run-records/ are read (`git ls-files`), run-records/out/ (local
+and CI test output, ignored by git) is skipped, and so is any record whose
+build_id contains "+uncommitted" (a run from a dirty tree) or is "unknown"
+(git could not name the commit).
 A criterion with no row keeps the status in docs/spec/build-order.md section 5
 ("specified"). docs/spec/ is read, never written.
 
@@ -19,6 +21,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -77,25 +80,43 @@ def statuses(
     return out
 
 
+FOLDER = "run-records"
 OUT_DIR = "out"  # run-records/out/: test output, never evidence
 UNCOMMITTED = "+uncommitted"
+UNKNOWN_BUILD = "unknown"
 
 
-def committed_records(root: Path) -> list[dict[str, Any]]:
-    """The run records under root that are committed evidence (finding F6)."""
+def _tracked(repo: Path, folder: str) -> list[str]:
+    """Paths, relative to repo, of the files git tracks under folder."""
+    out = subprocess.run(
+        ["git", "ls-files", "-z", "--", folder],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return sorted(p for p in out.stdout.split("\0") if p)
+
+
+def committed_records(repo: Path, folder: str = FOLDER) -> list[dict[str, Any]]:
+    """The run records git tracks under repo/folder that are committed evidence."""
     out: list[dict[str, Any]] = []
-    for path in sorted(root.rglob("TS-*.json")):
-        if path.relative_to(root).parts[0] == OUT_DIR:
+    for name in _tracked(repo, folder):
+        parts = Path(name).parts
+        if len(parts) > 1 and parts[1] == OUT_DIR:
             continue
-        record = json.loads(path.read_text(encoding="utf-8"))
-        if UNCOMMITTED in str(record.get("build_id", "")):
+        if not re.fullmatch(r"TS-.*\.json", parts[-1]):
+            continue
+        record = json.loads((repo / name).read_text(encoding="utf-8"))
+        build_id = str(record.get("build_id", ""))
+        if UNCOMMITTED in build_id or build_id == UNKNOWN_BUILD:
             continue
         out.append(record)
     return out
 
 
 def main() -> int:
-    records = committed_records(RECORDS)
+    records = committed_records(REPO)
     result = statuses(records, scenario_criteria())
     lines = [
         "# Register status from run records",
@@ -109,6 +130,7 @@ def main() -> int:
     for criterion, row in sorted(result.items()):
         cells = [criterion, row["status"], row["scenario"], row["date"], row["build_id"]]
         lines.append("| " + " | ".join(cells) + " |")
+    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     OUTPUT.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     print(f"register status: {len(result)} criteria from {len(records)} records -> {OUTPUT}")
     return 0

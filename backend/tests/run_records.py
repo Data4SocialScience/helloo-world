@@ -43,6 +43,21 @@ class RunRecords:
         self.partial[scenario] = self.partial.get(scenario, False) or partial
         self.hooks[scenario].update(hooks)
 
+    def teardown_failed(
+        self, scenario: str, partial: bool, test: str, hooks: Iterable[str]
+    ) -> None:
+        """A test whose teardown did not pass is not passed (review finding M3)."""
+        outcome = "failed in teardown"
+        for entry in self.results[scenario]:
+            if entry["test"] == test:
+                if entry["outcome"] == "passed":
+                    entry["outcome"] = outcome
+                break
+        else:
+            self.results[scenario].append({"test": test, "outcome": outcome})
+        self.partial[scenario] = self.partial.get(scenario, False) or partial
+        self.hooks[scenario].update(hooks)
+
     def __bool__(self) -> bool:
         return bool(self.results)
 
@@ -84,21 +99,22 @@ WRITABLE_EXIT_STATUSES = (0, 1)  # pytest.ExitCode.OK, pytest.ExitCode.TESTS_FAI
 def refusal(
     *,
     exitstatus: int,
-    filters: Iterable[str],
+    not_allowed: Iterable[str],
     collected: Iterable[str],
     resulted: Iterable[str],
 ) -> str | None:
     """Why no record may be written for this run, or None if records may be written.
 
     A record says every test of its scenario ran (IR-12). So records are written
-    only when the session ended normally (exit status 0 or 1), no filter was in
-    effect, and every collected scenario test produced a result.
+    only when the session ended normally (exit status 0 or 1), the run was the
+    one allowed full run (nothing in not_allowed), and every collected scenario
+    test produced a result.
     """
     if exitstatus not in WRITABLE_EXIT_STATUSES:
         return f"the session exit status was {exitstatus}, not 0 or 1"
-    active = list(filters)
-    if active:
-        return "the run was filtered (" + ", ".join(active) + ")"
+    problems = list(not_allowed)
+    if problems:
+        return "the run was not the full run (" + "; ".join(problems) + ")"
     missing = sorted(set(collected) - set(resulted))
     if missing:
         return f"{len(missing)} collected scenario test(s) produced no result, first {missing[0]}"
