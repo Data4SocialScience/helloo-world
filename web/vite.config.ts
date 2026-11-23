@@ -14,5 +14,7 @@ export default defineConfig({
     include: ["src/**/*.test.{ts,tsx}"],
     setupFiles: ["src/test/setup.ts"],
     restoreMocks: true,
+    // Undo vi.stubGlobal (for example a fetch stub) after every test.
+    unstubGlobals: true,
   },
 });

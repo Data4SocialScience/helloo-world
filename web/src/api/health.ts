@@ -15,6 +15,15 @@ export class HealthContractError extends Error {
   }
 }
 
+/** The contract's 200 response is `application/json`; parameters such as charset are allowed. */
+function isJsonMediaType(contentType: string | null): boolean {
+  if (contentType === null) {
+    return false;
+  }
+  const mediaType = contentType.split(";", 1)[0]?.trim().toLowerCase();
+  return mediaType === "application/json";
+}
+
 function isHealth(body: unknown): body is Health {
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     return false;
@@ -28,6 +37,9 @@ export async function getHealth(): Promise<Health> {
   const response = await fetch("/health", { method: "GET", cache: "no-store" });
   if (response.status !== 200) {
     throw new HealthContractError(`status ${String(response.status)}`);
+  }
+  if (!isJsonMediaType(response.headers.get("Content-Type"))) {
+    throw new HealthContractError("Content-Type is not application/json");
   }
   let body: unknown;
   try {
