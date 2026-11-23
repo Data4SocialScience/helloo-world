@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 
@@ -152,3 +153,38 @@ def test_IR12_scenario_table_is_read_from_the_specification() -> None:
     assert table["TS-11"] == ["F03-AC45", "F03-AC46"]
     assert table["TS-06"] == ["F03-AC30", "F03-AC31", "F03-AC32", "F03-AC33", "F03-AC38"]
     assert table["TS-20"] == []  # IR-06 evidence; no criterion
+
+
+def test_IR12_TS10_is_partial_while_the_deletion_period_rule_is_a_placeholder() -> None:
+    """SR-24 section 1: P_DELETION_PERIOD equals the period in
+    [POLICY_COPY: DELETION_TIMELINE]. That rule cannot be built while the copy is a
+    placeholder, and build-order.md assigns F03-AC44 to T1 + T6, so TS-10 records
+    are partial and change no register status (review finding F2)."""
+    from tests import test_config_F03_AC44 as ts10
+
+    marks = ts10.pytestmark if isinstance(ts10.pytestmark, list) else [ts10.pytestmark]
+    [scenario] = [m for m in marks if m.name == "scenario"]
+    assert scenario.args == ("TS-10",)
+    assert scenario.kwargs.get("partial") is True
+
+
+def _write(path: Path, record: dict[str, Any]) -> None:
+    import json
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(record), encoding="utf-8")
+
+
+def test_IR12_register_status_reads_only_committed_records(tmp_path: Path) -> None:
+    """Review finding F6: local output in run-records/out/ and records from an
+    uncommitted tree are not evidence."""
+    from scripts.register_status import committed_records
+
+    committed = _record("TS-10", "pass", "2026-11-22T10:00:00Z")
+    _write(tmp_path / "ci" / "TS-10_a.json", committed)
+    _write(tmp_path / "out" / "TS-10_b.json", _record("TS-12", "pass", "2026-11-23T10:00:00Z"))
+    dirty = _record("TS-11", "pass", "2026-11-23T10:00:00Z")
+    dirty["build_id"] = "abc123+uncommitted"
+    _write(tmp_path / "TS-11_c.json", dirty)
+
+    assert committed_records(tmp_path) == [committed]

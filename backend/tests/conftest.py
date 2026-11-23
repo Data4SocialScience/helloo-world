@@ -8,10 +8,18 @@ listed are those hit by that scenario's own tests, and the build id is the
 commit under review, with the checked-out merge alongside for pull-request
 runs (tests/run_records.py).
 
-Records are written only for a full, unfiltered run (no -k, -m or node ids),
-so a record never claims a scenario whose tests were deselected. A scenario
-marked `partial=True` is recorded with "complete": false and changes no
-register status (scripts/register_status.py).
+Records are written only when all of these hold (tests/run_records.py,
+`refusal`); otherwise none is written and the reason is printed:
+- the session exit status is 0 or 1, so an interrupted or crashed run writes
+  none;
+- no filter was in effect: no -k, -m, node ids or paths, --deselect, --ignore,
+  --ignore-glob, --lf, --collect-only, no PYTEST_ADDOPTS, and no test was
+  deselected by any plugin;
+- every collected scenario test produced a result (a call report, or a setup
+  report that did not pass), so -x, --maxfail or a stop part-way writes none.
+A record therefore never claims a scenario whose tests did not all run. A
+scenario marked `partial=True` is recorded with "complete": false and changes
+no register status (scripts/register_status.py).
 """
 
 from __future__ import annotations
@@ -28,10 +36,14 @@ from typing import Any
 import pytest
 
 import testhooks
-from tests.run_records import RunRecords, build_identity
+from tests.run_records import RunRecords, build_identity, refusal
 from tests.support import REPO, TEST_ENV
 
 _records = RunRecords()
+# Node ids of the scenario tests collected, and of those that produced a result.
+_collected: set[str] = set()
+_resulted: set[str] = set()
+_deselected: list[int] = [0]
 
 
 def _scenario(item: pytest.Item) -> tuple[str, bool] | None:
@@ -58,6 +70,15 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]) ->
     scenario, partial = found
     if report.when == "call" or (report.when == "setup" and report.outcome != "passed"):
         _records.add(scenario, partial, item.nodeid, report.outcome, set(testhooks.USED))
+        _resulted.add(item.nodeid)
+
+
+def pytest_deselected(items: list[pytest.Item]) -> None:
+    _deselected[0] += len(items)
+
+
+def pytest_collection_finish(session: pytest.Session) -> None:
+    _collected.update(item.nodeid for item in session.items if _scenario(item) is not None)
 
 
 def _git_head() -> str:
@@ -73,17 +94,38 @@ def _git_head() -> str:
         return "unknown"
 
 
-def _unfiltered(config: pytest.Config) -> bool:
-    explicit_args = config.args_source == pytest.Config.ArgsSource.ARGS
-    return not config.option.keyword and not config.option.markexpr and not explicit_args
+def _filters(config: pytest.Config) -> list[str]:
+    """Every filter in effect, by name. Empty for a full run."""
+    option = config.option
+    checks = {
+        "-k": option.keyword,
+        "-m": option.markexpr,
+        "node ids or paths": config.args_source == pytest.Config.ArgsSource.ARGS,
+        "--deselect": getattr(option, "deselect", None),
+        "--ignore": getattr(option, "ignore", None),
+        "--ignore-glob": getattr(option, "ignore_glob", None),
+        "--lf": getattr(option, "lf", False),
+        "--collect-only": getattr(option, "collectonly", False),
+        "PYTEST_ADDOPTS": os.environ.get("PYTEST_ADDOPTS", "").strip(),
+        f"{_deselected[0]} test(s) deselected": _deselected[0] > 0,
+    }
+    return [name for name, active in checks.items() if active]
 
 
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     target = os.environ.get("RUN_RECORDS_DIR")
-    if not target or not _records:
+    if not target:
         return
-    if not _unfiltered(session.config):
-        print("\nrun records: not written, because the run was filtered")
+    reason = refusal(
+        exitstatus=int(exitstatus),
+        filters=_filters(session.config),
+        collected=_collected,
+        resulted=_resulted,
+    )
+    if reason is None and not _records:
+        reason = "no scenario test ran"
+    if reason is not None:
+        print(f"\nrun records: not written, because {reason}")
         return
     directory = Path(target)
     directory.mkdir(parents=True, exist_ok=True)

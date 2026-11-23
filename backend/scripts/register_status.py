@@ -1,7 +1,10 @@
 """Register status from run records only (IR-12; proposal P2 option 1).
 
-Reads every run record under run-records/ and writes
+Reads the committed run records under run-records/ and writes
 run-records/register-status.md: one row per criterion that has a record.
+Only committed evidence counts: run-records/out/ (local and CI test output,
+ignored by git) is skipped, and so is any record whose build_id contains
+"+uncommitted" (a run from a dirty tree).
 A criterion with no row keeps the status in docs/spec/build-order.md section 5
 ("specified"). docs/spec/ is read, never written.
 
@@ -74,10 +77,25 @@ def statuses(
     return out
 
 
+OUT_DIR = "out"  # run-records/out/: test output, never evidence
+UNCOMMITTED = "+uncommitted"
+
+
+def committed_records(root: Path) -> list[dict[str, Any]]:
+    """The run records under root that are committed evidence (finding F6)."""
+    out: list[dict[str, Any]] = []
+    for path in sorted(root.rglob("TS-*.json")):
+        if path.relative_to(root).parts[0] == OUT_DIR:
+            continue
+        record = json.loads(path.read_text(encoding="utf-8"))
+        if UNCOMMITTED in str(record.get("build_id", "")):
+            continue
+        out.append(record)
+    return out
+
+
 def main() -> int:
-    records = [
-        json.loads(p.read_text(encoding="utf-8")) for p in sorted(RECORDS.rglob("TS-*.json"))
-    ]
+    records = committed_records(RECORDS)
     result = statuses(records, scenario_criteria())
     lines = [
         "# Register status from run records",

@@ -24,7 +24,13 @@ from tests.support import (
     run_to_exit,
 )
 
-pytestmark = pytest.mark.scenario("TS-10")
+# Partial (review finding F2). Missing rule: SR-24 section 1 requires
+# P_DELETION_PERIOD to equal the period stated in
+# [POLICY_COPY: DELETION_TIMELINE]. That copy is a placeholder, so the rule
+# cannot be built or tested yet (AGENTS.md section 3). docs/spec/build-order.md
+# also assigns F03-AC44 to T1 + T6. TS-10 records stay "complete": false and
+# change no register status until both are in place.
+pytestmark = pytest.mark.scenario("TS-10", partial=True)
 
 INTEGER = [
     "P_ADMITTING_PROCESSES",
