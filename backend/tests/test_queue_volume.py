@@ -370,10 +370,13 @@ def test_IR02_volume_not_owned_by_the_service_user_is_refused(
 
     queue = tmp_path / "queue"
     queue.mkdir(mode=0o700)
-    other = queue.stat().st_uid + 1
+    # Read before patching: volume.os is the os module itself, so the patch
+    # below replaces os.geteuid everywhere for the rest of this test.
+    real = os.geteuid()
+    assert queue.stat().st_uid == real, "the folder belongs to the test's own user"
+    other = real + 1
     monkeypatch.setattr(volume.os, "geteuid", lambda: other)
     with pytest.raises(volume.VolumeUnavailable) as raised:
         volume.QueueVolume.open(queue, accept_reset=option)
     assert raised.value.reason == "volume_not_owned_by_service_user"
     assert list(queue.iterdir()) == []
-    assert os.geteuid() != other
