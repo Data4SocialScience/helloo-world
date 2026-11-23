@@ -1,6 +1,19 @@
 # Stack proposal for review
 
-Status: **PROPOSED, for the founder's decision.** Prepared 2026-11-22 on branch `process/coordination-and-stack`. Nothing has been purchased. No provider-specific code or configuration has been changed because of this proposal. Earlier selections (Render, Auth0; `docs/proposals/T1.md` A5, A6) are **provisional** under `AGENTS.md` founder record 4, and their history is kept there.
+Status: **S1–S4 DECIDED by the founder on 2026-11-23** ("Yes, approve S1–S4"; `AGENTS.md` founder record 6). S5 (region) is still open.
+
+| ID | Decided | Differs from this proposal |
+|---|---|---|
+| S1 | GitHub: private repository and Actions | No |
+| S2 | Supabase: Postgres and sign-in; free tier for development, Pro before real families | No |
+| S3 | **Render static site** for the web client | Yes: Netlify is dropped. One provider fewer, and no monthly limit on production deploys |
+| S4 | **Render**: a paid web service with a disk for the API, plus a background worker | Yes: Fly.io for staging is dropped. Render serves staging and the pilot |
+
+The rest of this file is kept unchanged below, as the proposal the founder reviewed.
+
+---
+
+Original status: **PROPOSED, for the founder's decision.** Prepared 2026-11-22 on branch `process/coordination-and-stack`. Nothing has been purchased. No provider-specific code or configuration has been changed because of this proposal. Earlier selections (Render, Auth0; `docs/proposals/T1.md` A5, A6) are **provisional** under `AGENTS.md` founder record 4, and their history is kept there.
 
 Prices and limits come from provider pages checked on 2026-11-22. Treat every figure as "confirm before buying".
 
