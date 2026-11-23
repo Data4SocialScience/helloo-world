@@ -6,7 +6,7 @@ Status: DRAFT, coordination section added 2026-11-22 (§1a). Works with `AGENTS.
 
 | Role | Runs as | Writes | Never writes | Purpose |
 |---|---|---|---|---|
-| **You (founder)** | — | Approvals in `docs/spec/decisions.md` and the pull requests | — | Choose the task, approve contracts, schemas and reserved decisions, merge |
+| **You (founder)** | — | Approvals in `docs/spec/decisions.md` and the pull requests | — | Choose the task, approve contracts, schemas and reserved decisions, authorize each merge |
 | **Backend owner** | `claude --worktree be-<task> --agent backend-owner` | `backend/`, `api/openapi.yaml` (contract pull requests only), `prompts/`, `content/seed/`, `evalsets/` | `web/`, `docs/spec/` | Builds the API, database, safety route, jobs |
 | **Frontend owner** | `claude --worktree fe-<task> --agent frontend-owner` | `web/` | `backend/`, `api/`, `docs/spec/` | Builds the React client against the approved contract |
 | **Backend evaluator** | `claude --worktree "#<PR>" --agent backend-evaluator` | Nothing in the repository; writes its review in the pull request | Any file | Reviews backend pull requests against the brief, the specification and the blockers |
@@ -33,7 +33,8 @@ No new role is added. Coordination is the **founder's** role, carried out on the
 | Independent review | For every pull request, writes the evaluator's work order or starts the evaluator as a subagent, always in a **fresh** session at the pull request's commit. Posts the review on the pull request, writes the owner's fix work order, and repeats until "Solid" or "Strong" | Starts the evaluator session when given a work order; reads the verdict; names the human reviewer for safety, permissions, deletion, retention or prompts |
 | QA evidence | After the founder merges, writes the test runner's work order; collects its run records into `run-records/` and runs `make register-status` | Starts the test-runner session |
 | Status report | After each step, reports: which agents ran, task and branch, commit, commands run with results, review findings, open problem reports | — |
-| Approvals, merges, deployments, purchases | **Never.** Prepares the approval request and records the founder's words when given | Approves contracts, schemas, decisions and patches; merges; authorises any deployment or purchase |
+| Approvals, deployments, purchases | **Never.** Prepares the approval request and records the founder's words when given | Approves contracts, schemas, decisions and patches; authorises any deployment or purchase |
+| Merges | Asks for authorization for one pull request at a time. When asking, it states the head commit, the review verdict, the CI result and the human reviewer. After the founder authorizes **that pull request** in the founder's own words, it quotes those words in the pull request and merges it with a merge commit. It never merges on its own decision (`AGENTS.md` founder record 5) | Authorizes each merge, or merges it personally |
 | Product code | Does not write it once owners exist; it delegates. (Exception kept as history: the T1 backend part was written by the main session before this section existed and is independently reviewed) | — |
 
 ### File ownership
@@ -125,7 +126,8 @@ You pick the task brief
                 Safety, permissions, deletion, retention or prompts → Claude project chat
    │
    ▼
-4. MERGE        You merge (an agent never merges its own work)
+4. MERGE        You authorize this pull request; the coordinator merges it
+                (AGENTS.md founder record 5; owners never merge)
    │
    ▼
 5. INTEGRATE    Integration and test runner runs the task's scenarios on merged main
@@ -133,10 +135,10 @@ You pick the task brief
 ```
 
 Rules:
-- The coordinator (§1a) starts every step above except the founder's own (approve, merge), and reports after each one.
+- The coordinator (§1a) organises every step above and reports after each one. Approving and authorizing a merge are the founder's.
 - One owner per area. Two sessions never edit the same file at the same time (`AGENTS.md` §7.4).
 - `api/openapi.yaml` changes only in a contract pull request (step 1). If the frontend needs a change, the frontend owner writes a problem report and the backend owner makes it.
-- An evaluator's verdict is advice. Only you merge.
+- An evaluator's verdict is advice. Only you authorize a merge.
 
 ## 4. Which roles each task needs
 
