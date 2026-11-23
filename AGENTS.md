@@ -41,6 +41,26 @@ The founder's words: "you'll ask me but merge yourself".
 - **Owners never merge.** An agent never merges on its own decision. Where the coordinator itself wrote code in a pull request, it says so when asking, and the founder may choose to merge that one personally.
 - **Unchanged:** nothing deploys without the founder's separate authorization.
 
+### Founder record 6 (2026-11-23): stack decisions S1–S4
+
+The question asked: "Approve S1–S4: GitHub, Supabase (database and sign-in), Render (API, disk, worker, web)?" The founder's words: "Yes, approve S1–S4".
+
+| ID | Decision |
+|---|---|
+| S1 | **GitHub**, a private repository with GitHub Actions, for source control and CI |
+| S2 | **Supabase** for Postgres (with `pgvector` and row-level security) and for parent sign-in. The free tier is for development, with synthetic data only. Supabase Pro is planned before real families, which needs the release decision |
+| S3 | **Render static site** for the web client. This replaces Netlify, which was proposed in `docs/proposals/stack.md` |
+| S4 | **Render**, a paid web service with a persistent disk, for the FastAPI API and its safety queue, and a Render background worker for the jobs worker. Paid only from the first deployment |
+
+- **Superseded, with their history kept** (`docs/proposals/T1.md` A5, A6; `docs/proposals/stack.md`): Auth0, Render Postgres, Netlify, and Fly.io as a staging host.
+- **The backend stays the FastAPI service.** Supabase holds data and sign-in, and the browser talks only to FastAPI.
+- **Not decided by this record:**
+  - S5, the region, which needs the pilot countries (D01) and the legal reviewer;
+  - any purchase, account creation or deployment, each needing the founder's separate authorization;
+  - the production release;
+  - every decision ID (D46–D49, D32 and the rest stay open).
+- **Provider-specific changes follow the tasks that own them.** For example, `render.yaml` loses its database block, and the Supabase connection and sign-in work lands in T2, T3 and T6.
+
 Project: **Parenting Companion (Parvarish)**, a web pilot for parents of children aged 5 to 15. Three destinations: Talk, Activities, Journey. The engine is a controlled workflow, not an autonomous agent. Advice comes only from reviewed content cards. **The model proposes; code enforces.**
 
 ---
