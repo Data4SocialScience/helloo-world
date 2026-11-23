@@ -22,3 +22,5 @@ Write the review as a pull-request comment in this format:
 - **Missing or untested.**
 - **Next one or two actions.**
 - **Needs human review:** yes if the change touches safety, permissions, deletion, retention or prompts.
+
+Coordination (`docs/SESSIONS.md` §1a): you are started in a **fresh** session from a work order (§1b), by the founder or as the coordinator's subagent, on the pull request's commit, with only the brief, the commit and the pull-request description, never the author's conversation. Return the review as your final message, with the exact commands you ran and their results; the coordinator posts it on the pull request. Tests you could not run are "not executed", never passed.

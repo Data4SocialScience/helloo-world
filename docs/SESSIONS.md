@@ -1,12 +1,12 @@
 # Session design — who works where in Claude Code
 
-Status: DRAFT. Works with `AGENTS.md` (which still needs your signature). Commands are for PowerShell on Windows, run from the repository root `parvarish`.
+Status: DRAFT, coordination section added 2026-11-22 (§1a). Works with `AGENTS.md`, signed 2026-11-22 (founder record 4: MVP development approved; stack and release not approved). Commands are for PowerShell on Windows, run from the repository root `parvarish`.
 
 ## 1. The six roles
 
 | Role | Runs as | Writes | Never writes | Purpose |
 |---|---|---|---|---|
-| **You (founder)** | — | Approvals in `docs/spec/decisions.md` and the pull requests | — | Choose the task, approve contracts, schemas and reserved decisions, merge |
+| **You (founder)** | — | Approvals in `docs/spec/decisions.md` and the pull requests | — | Choose the task, approve contracts, schemas and reserved decisions, authorize each merge |
 | **Backend owner** | `claude --worktree be-<task> --agent backend-owner` | `backend/`, `api/openapi.yaml` (contract pull requests only), `prompts/`, `content/seed/`, `evalsets/` | `web/`, `docs/spec/` | Builds the API, database, safety route, jobs |
 | **Frontend owner** | `claude --worktree fe-<task> --agent frontend-owner` | `web/` | `backend/`, `api/`, `docs/spec/` | Builds the React client against the approved contract |
 | **Backend evaluator** | `claude --worktree "#<PR>" --agent backend-evaluator` | Nothing in the repository; writes its review in the pull request | Any file | Reviews backend pull requests against the brief, the specification and the blockers |
@@ -16,6 +16,89 @@ Status: DRAFT. Works with `AGENTS.md` (which still needs your signature). Comman
 Independent review sits outside Claude Code: bring each evaluator report and pull request to the Claude project chat for a specification review. Changes touching safety, permissions, deletion, retention or prompts **always** go there before you merge.
 
 The two evaluator roles exist so that work is never graded by the session that wrote it. An evaluator always starts a **fresh session** and never reads the author's conversation.
+
+## 1a. Coordination: who does what between the roles
+
+No new role is added. Coordination is the **founder's** role, carried out on the founder's behalf by the **coordinator**: the main Claude Code session the founder talks to. The coordinator organises the work. It does not decide, approve, merge, deploy or buy.
+
+**Operating model: hybrid (founder's decision, 2026-11-23).** The founder starts the owner sessions as visible Claude Code sessions, from **work orders** written by the coordinator (§1b). The coordinator writes the work orders, checks each result (commits, CI, reviews), posts reviews and keeps the records. Evaluators run in a fresh session: the founder may start one from a work order, or the coordinator may start one as a subagent. Use **one coordinator session per task**. A new task starts with a new coordinator session, which reads the open pull requests and their comments as the handover. This keeps every session's context small.
+
+### What the coordinator does, and what stays with the founder
+
+| Job | Coordinator (main session) | Founder |
+|---|---|---|
+| Choose the next task | Proposes the next brief whose dependencies are done (Technical Design §7 order; `docs/spec/build-order.md`) | Issues the brief into `docs/briefs/` (founder record 4 approves MVP development; each brief is still issued one at a time) |
+| Launch the backend and frontend owners | Writes the work order (§1b): role, task, branch, worktree, start command, first message, files owned, what done looks like | Starts the session from the work order and tells the coordinator when it reports |
+| File ownership | Assigns it per task using the table below; never lets two sessions write the same file at once (`AGENTS.md` §7.4) | Resolves a conflict the coordinator cannot |
+| Independent review | For every pull request, writes the evaluator's work order or starts the evaluator as a subagent, always in a **fresh** session at the pull request's commit. Posts the review on the pull request, writes the owner's fix work order, and repeats until "Solid" or "Strong" | Starts the evaluator session when given a work order; reads the verdict; names the human reviewer for safety, permissions, deletion, retention or prompts |
+| QA evidence | After the founder merges, writes the test runner's work order; collects its run records into `run-records/` and runs `make register-status` | Starts the test-runner session |
+| Status report | After each step, reports: which agents ran, task and branch, commit, commands run with results, review findings, open problem reports | — |
+| Approvals, deployments, purchases | **Never.** Prepares the approval request and records the founder's words when given | Approves contracts, schemas, decisions and patches; authorises any deployment or purchase |
+| Merges | Asks for authorization for one pull request at a time. When asking, it states the head commit, the review verdict, the CI result and the human reviewer. After the founder authorizes **that pull request** in the founder's own words, it quotes those words in the pull request and merges it with a merge commit. It never merges on its own decision (`AGENTS.md` founder record 5) | Authorizes each merge, or merges it personally |
+| Product code | Does not write it once owners exist; it delegates. (Exception kept as history: the T1 backend part was written by the main session before this section existed and is independently reviewed) | — |
+
+### File ownership
+
+| Path | Owner | Notes |
+|---|---|---|
+| `backend/`, `prompts/`, `content/seed/`, `evalsets/` | Backend owner | |
+| `api/openapi.yaml`, `backend/migrations/` | Backend owner, **contract pull request only** | Founder approves before code |
+| Provider integration for the database, sign-in and API host (Supabase, if chosen; `render.yaml` or `fly.toml`) | Backend owner | A separate specialist is proposed only if the work outgrows one owner (see below) |
+| `web/`; web hosting configuration (`netlify.toml`, if chosen) | Frontend owner | |
+| `Makefile`, `.github/workflows/` | Shared: the backend owner by default; the frontend owner adds the web targets and the web CI job | The coordinator hands the file to one owner at a time |
+| `e2e/`, `run-records/` | Test runner | Run records are evidence; nobody edits them by hand |
+| `docs/SESSIONS.md`, `docs/proposals/`, `docs/briefs/` status lines | Coordinator | Briefs themselves are issued by the founder |
+| `docs/spec-change-log.md` | Any role may add a row | The founder approves the entry |
+| `AGENTS.md`, `docs/spec/decisions.md` approvals | Founder (the coordinator records the founder's own words on instruction) | |
+| `docs/spec/` | Nobody | Read-only (`AGENTS.md` §8, item 4) |
+
+**Supabase, if selected.** Its integration goes to the **backend owner**: connection settings, token verification, roles beside Supabase's own, and closing its automatic REST API. A separate specialist is proposed only if two or more tasks in a row are blocked on Supabase work the backend owner cannot finish within its task, or if the founder wants Supabase changes reviewed apart from backend code. Neither is true today.
+
+### Worktrees and branches
+
+| Session | Branch | Worktree (under `.claude/worktrees/`, ignored by git) |
+|---|---|---|
+| Backend owner | `t<n>/<short-name>` | `be-t<n>` |
+| Frontend owner | `t<n>/<short-name>` (its own branch) | `fe-t<n>` |
+| Evaluator | none (detached at the pull request's commit) | `review-t<n>-backend` or `review-t<n>-frontend` |
+| Test runner | `qa/t<n>` from merged `main` | `qa-t<n>` |
+
+The GitHub remote exists (`origin`, private), so `claude --worktree "#<PR>"` can check out a pull request for an evaluator. If a worktree must be made by hand:
+- `git worktree add <path> <branch>` for an owner;
+- `git worktree add --detach <path> <commit>` for an evaluator.
+
+Each worktree is removed after its pull request merges.
+
+### How roles are started
+
+- **Founder-started session (the default for owners and the test runner):** open a terminal **in the `parvarish` folder**, so the roles load from `.claude/agents/`. Then run the command from the work order (§5).
+- **Coordinator subagent (allowed for evaluators):** the coordinator starts a fresh agent whose first instruction is to read and follow the role file. It gives the agent only the brief, the worktree path and the commit, never the coordinator's conversation. A subagent stops if the app closes; the coordinator then resumes it from its saved transcript.
+
+Either way, the agent reports with: role, task, branch and commit, files changed, commands run with results, findings or problem reports. The founder passes an owner's report to the coordinator (paste it, or say "done"; the coordinator reads the commit and the pull request itself). The coordinator never relays a report as fact without checking the commit and CI.
+
+## 1b. Work orders
+
+A work order is the coordinator's instruction for one session. Each one is short enough to paste, and has these fields:
+
+```text
+WORK ORDER <task>-<n>
+Role:          backend owner | frontend owner | backend evaluator | frontend evaluator | test runner
+Task:          T<n> <part>, brief docs/briefs/T<n>.md
+Branch:        t<n>/<short-name> (evaluator: pull request #<PR>, read-only)
+Start:         in a terminal opened in the parvarish folder:
+               claude --worktree <name> --agent <role>
+First message: <exact text to paste>
+Owns:          <files and folders this session may change; everything else is read-only>
+Done when:     <commit pushed, pull request opened or updated, CI result, report given>
+Then:          tell the coordinator "<task>-<n> done" (and paste the report if there is one)
+Do not:        merge, deploy, buy, or change files outside "Owns"
+```
+
+Rules for work orders:
+- One work order per session, and a new session for each evaluator review.
+- The first message names the brief and, where they exist, the review or findings to act on. It never pastes the coordinator's conversation.
+- If the worktree command creates a branch with another name, the first message tells the session to rename it with `git branch -m <name>`.
+- The coordinator numbers work orders per task (`T1-1`, `T1-2`, …) and lists them, with their outcomes, in the task's pull request.
 
 ## 2. One-time setup
 
@@ -43,7 +126,8 @@ You pick the task brief
                 Safety, permissions, deletion, retention or prompts → Claude project chat
    │
    ▼
-4. MERGE        You merge (an agent never merges its own work)
+4. MERGE        You authorize this pull request; the coordinator merges it
+                (AGENTS.md founder record 5; owners never merge)
    │
    ▼
 5. INTEGRATE    Integration and test runner runs the task's scenarios on merged main
@@ -51,9 +135,10 @@ You pick the task brief
 ```
 
 Rules:
+- The coordinator (§1a) organises every step above and reports after each one. Approving and authorizing a merge are the founder's.
 - One owner per area. Two sessions never edit the same file at the same time (`AGENTS.md` §7.4).
 - `api/openapi.yaml` changes only in a contract pull request (step 1). If the frontend needs a change, the frontend owner writes a problem report and the backend owner makes it.
-- An evaluator's verdict is advice. Only you merge.
+- An evaluator's verdict is advice. Only you authorize a merge.
 
 ## 4. Which roles each task needs
 
@@ -86,6 +171,8 @@ Replace `<task>` with the task ID, for example `t3`, and `<PR>` with the pull-re
 | Test runner | `claude --worktree qa-<task> --agent qa-runner` | `Run the scenarios for T<n> on main and record the results.` |
 
 When a session ends, Claude Code asks whether to keep the worktree. Keep it while its pull request is open, and remove it after merging.
+
+The founder runs these commands from a work order (§1b), in a terminal opened in the `parvarish` folder. The coordinator may start an evaluator as a subagent instead (§1a).
 
 ## 6. What to do when sessions disagree
 

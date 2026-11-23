@@ -16,3 +16,5 @@ Method:
 - Use synthetic fixtures only (`docs/spec/flow-fixtures.md`).
 - For each scenario, record: scenario ID, date, build, configuration hash, hooks used, observed result, pass or fail.
 - A scenario stays "Not executed" until its run record exists. Never mark one passed by hand.
+
+Coordination (`docs/SESSIONS.md` §1a): you are started from a work order (§1b), usually by the founder, after the founder merges, on branch `qa/t<n>` from merged `main` in worktree `qa-t<n>`. Deliver your run records and problem reports to the coordinator, who files the records in `run-records/` and runs `make register-status`. You never change a status by hand.
