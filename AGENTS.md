@@ -61,6 +61,32 @@ The question asked: "Approve S1–S4: GitHub, Supabase (database and sign-in), R
   - every decision ID (D46–D49, D32 and the rest stay open).
 - **Provider-specific changes follow the tasks that own them.** For example, `render.yaml` loses its database block, and the Supabase connection and sign-in work lands in T2, T3 and T6.
 
+### Founder record 7 (2026-12-16): T2 decisions, storage required, people, content process
+
+**Decisions,** in the founder's own words (details in `docs/spec/decisions.md` §2):
+
+| ID | Founder's words | Effect |
+|---|---|---|
+| D08 | "D08, approve" | APPROVED: a parent may accept a step as a plan without creating a goal |
+| D32 | "D32, approve" | APPROVED by the founder. Engineering-lead and legal confirmation still needed before launch. Deletion is never switched off; the founder's note about control concerns the storage switch (D10) |
+| Storage required | "Yes, storage required" | For the pilot, the app runs only with storage on (`docs/spec-change-log.md`, 2026-12-16). D13 is superseded for the pilot, and D10 narrows to the turn-off flow |
+| P07 | "p07, correct" | APPROVED: T2 builds all three schemas |
+| P09 | "p09, approve" | APPROVED; its storage-off rows lapse with storage required |
+| P12 | "p12, approve" | APPROVED: `reply_context` stores record versions |
+| P05 | (explained, not yet decided) | Still open; T2 marks the `cancelled` job state as pending |
+
+**People:**
+- **Clinical reviewer:** George, named by the founder. He approves the safety protocol, every safety message, and behaviour and mental-health content. No AI agent replaces this approval.
+- **Engineering lead:** not yet named. Needed to co-approve D32 and the SR-24 budget defaults (`docs/spec-change-log.md`, P3).
+- **Human reviewer for PR #6:** not yet named.
+
+**Content process:** content lives outside this repository, and nothing here changes the rules in §3.
+- Cards, sources and the backlog are drafted in the content workbook and the content agent pack. Approved content reaches the app only through T4 (`docs/spec-change-log.md`, the 2026-11-29 draft importer).
+- The SPICES codebook v0.2 (6 areas, 22 facets) was approved by the founder on 2026-11-30 ("Approve v0.2"). It is held in the content pack, and the T7 brief will cite it.
+- AI agents draft and check content. An "academic-clinical-expert" agent gates each content batch before it enters the content pack as Draft. That gate is not clinical approval.
+
+**Not decided by this record:** P05; the turn-off flow under D10; S5 and D01; IR-04; IR-06; moving `P_MAX_BODY_BYTES` to T9; D15 and D17 (before T4); D33 and D40 (before T3); D46–D49; any deployment or purchase.
+
 Project: **Parenting Companion (Parvarish)**, a web pilot for parents of children aged 5 to 15. Three destinations: Talk, Activities, Journey. The engine is a controlled workflow, not an autonomous agent. Advice comes only from reviewed content cards. **The model proposes; code enforces.**
 
 ---
