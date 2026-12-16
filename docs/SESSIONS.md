@@ -63,7 +63,7 @@ No new role is added. Coordination is the **founder's** role, carried out on the
 | Evaluator | none (detached at the pull request's commit) | `review-t<n>-backend` or `review-t<n>-frontend` |
 | Test runner | `qa/t<n>` from merged `main` | `qa-t<n>` |
 
-The GitHub remote exists (`origin`, private), so `claude --worktree "#<PR>"` can check out a pull request for an evaluator. If a worktree must be made by hand:
+The GitHub remote exists (`origin`, `Data4SocialScience/helloo-world`, public since 2026-12-16: `AGENTS.md` founder record 8), so `claude --worktree "#<PR>"` can check out a pull request for an evaluator. If a worktree must be made by hand:
 - `git worktree add <path> <branch>` for an owner;
 - `git worktree add --detach <path> <commit>` for an evaluator.
 

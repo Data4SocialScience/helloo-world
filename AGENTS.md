@@ -87,6 +87,21 @@ The question asked: "Approve S1–S4: GitHub, Supabase (database and sign-in), R
 
 **Not decided by this record:** P05; the turn-off flow under D10; S5 and D01; IR-04; IR-06; moving `P_MAX_BODY_BYTES` to T9; D15 and D17 (before T4); D33 and D40 (before T3); D46–D49; any deployment or purchase.
 
+### Founder record 8 (2026-12-16): the repository is public
+
+The founder renamed the repository to `Data4SocialScience/helloo-world` and made it **public**, so that GitHub Actions runs without a paid minutes allowance. The coordinator explained what this exposes. The founder's words: "Keep it public".
+
+- **This replaces the "private repository" in S1 (founder record 6).** The rest of S1 is unchanged. The proposals keep their original wording as history.
+- **Rules that follow, for every agent:**
+  - Never commit secrets, credentials, tokens, `.env` files, or real or production configuration values.
+  - Never commit real family data, personal data, or content text (cards, sources, the backlog), which stays in the content workbook and pack.
+  - Write people's roles, not their personal details. Commits use the GitHub no-reply address, never a personal email.
+  - Treat the repository as readable by anyone, competitors and people probing the safety design included.
+- **Checked on 2026-12-16:** no secrets or credential files anywhere in the history. A personal email appears on earlier commits and stays in their history.
+- **Not decided by this record:**
+  - **A licence.** With no licence file, all rights stay reserved: public is not open source.
+  - **Whether the clinical reviewer agrees to be named publicly** (founder record 7). Until confirmed, prefer "the clinical reviewer" in new text.
+
 Project: **Parenting Companion (Parvarish)**, a web pilot for parents of children aged 5 to 15. Three destinations: Talk, Activities, Journey. The engine is a controlled workflow, not an autonomous agent. Advice comes only from reviewed content cards. **The model proposes; code enforces.**
 
 ---
