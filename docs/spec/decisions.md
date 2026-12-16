@@ -1,13 +1,13 @@
 # Parenting Companion — Flow Decisions and Conflicts
 
 Status: **Revision 6, 19 November 2026.** Focused corrections (R6): §3b presents D46–D49 together; D47 compares write timing; D48 points to one lifecycle table; D49 wording corrected. Building on Revision 5 (R5), Revision 4 building on the Revision 4 corrections to Revision 3, against the Blueprint (`00600b12-…Blueprint_v2.md`, draft v2.1) and Technical Design (`b4f0c540-…web_pilot.md`, 16 Nov 2026). The Revision 3 package used is this session's own copy; no newer copy was attached (README §1).
-**No decision has been approved by ID.** No founder approval was supplied with the Revision 3 assignment, and "continue", "complete" and the revision request are not approvals. This file extends the supplied decision sheet (`e8df8a11-decisions.md`); it does not replace it, and no source document was edited.
+**Founder approvals by ID began on 16 December 2026:** they are marked APPROVED below, logged in §2 and quoted in `AGENTS.md` founder record 7. Before that date no decision had been approved by ID. No founder approval was supplied with the Revision 3 assignment, and "continue", "complete" and the revision request are not approvals. This file extends the supplied decision sheet (`e8df8a11-decisions.md`); it does not replace it, and no source document was edited.
 
 ## 1. How to read this file
 
 | Label | Meaning |
 |---|---|
-| APPROVED | Confirmed by the founder by ID and value. **None.** |
+| APPROVED | Confirmed by the founder by ID and value. As of 16 Dec 2026: D08, D32 (the founder's part; engineering-lead and legal confirmation still pending), and patches P07, P09 and P12. See §2 |
 | DOCUMENTED | Stated in the Blueprint or Technical Design; the flows follow it. Not an approval by ID |
 | DOCUMENTED, TO CONFIRM | Stated in the TD, which itself asks the founder to confirm it |
 | OPEN | No decision anywhere. The flows carry a conditional branch or a named parameter. **Whether the pilot may ship with an open decision is set only in §3a**; no other text grants that |
@@ -42,6 +42,11 @@ Status: **Revision 6, 19 November 2026.** Focused corrections (R6): §3b present
 | 19 Nov | D48 | Raised: hard retention of the local safety queue, and the loss it accepts. Revision 4 had called indefinite retention an engineering correction; that label is withdrawn | Flow agent |
 | 19 Nov | D49 | Raised: plan confirmation is eligible at its confirmation point for in-memory safety state, which is weaker than eligibility at commit | Flow agent |
 | 19 Nov | P13 | Rewritten for the R5 queue rules; reclassified from engineering correction to depending on D47 and D48 | Flow agent |
+| 16 Dec | D08 | APPROVED with the §3 wording. Founder's words: "D08, approve" | Founder |
+| 16 Dec | D32 | APPROVED by the founder with the §3 wording ("D32, approve"). The founder's added note about controlling storage on or off belongs to D10, not D32: deletion stays a parent's right and is never switched off. Engineering-lead and legal confirmation are still needed before launch | Founder |
+| 16 Dec | Storage required (pilot) | For the pilot, the app runs only with storage on; it has no storage-off mode. Founder's words: "Yes, storage required". Recorded as an approved change in `docs/spec-change-log.md`. D13 is superseded for the pilot. D10 narrows to what happens when a parent turns storage off (they are offered deletion, and the app stops until storage is on again) | Founder |
+| 16 Dec | P07, P09, P12 | APPROVED. Founder's words: "p07, correct", "p09, approve", "p12, approve". Not yet applied to the TD. P09's storage-off rows lapse with storage required | Founder |
+| 16 Dec | P05 | Explained to the founder; still open | Coordinator |
 | 19 Nov | D46–D49 | R6: presented together in §3b; D46 enforcement added (SR-24 §2); D47 options compared; D48 linked to F03 §8.2; D49 wording corrected — a plan saved and put on hold is reported as saved. All four remain proposed and open | Flow agent |
 
 ## 3. Decisions required, with exact wording to approve
@@ -180,15 +185,15 @@ Entries keep their revision 2 content except where marked **R3**. Sources, owner
 
 **D07 — 12–15 band.** DOCUMENTED (off until its own safety review; TD §1).
 
-**D08 — Plans without goals.** DOCUMENTED, TO CONFIRM (TD §3 "Advice, plan and goal"; open items).
+**D08 — Plans without goals.** **APPROVED 16 Dec 2026** with the §3 wording (founder: "D08, approve"). Was: DOCUMENTED, TO CONFIRM (TD §3 "Advice, plan and goal"; open items).
 
 **D09 — Structured records after text expiry.** DOCUMENTED (TD §4 "What expires when"). Free text inside structured records is D36. **R3:** label retention clarified in SR-05.
 
-**D10 — Turning storage off or on.** OPEN for: (a) existing plans and goals; (b) queued check-ins; (c) default at sign-up; (d) whether turning off deletes anything; (e) whether storage-off context reads earlier stored records. **R3:** both directions and in-flight operations are now specified in SR-05 using these defaults: (a) plans paused; (b) check-ins held; (c) neither option preselected; (d) nothing deleted; (e) child profile only. The off→on persistence boundary is a specification rule, not part of D10: it follows from the TD's promise that session memory is never written. Carry-forward is D39.
+**D10 — Turning storage off or on.** **Narrowed 16 Dec 2026** by the founder's "storage required" decision (§2; `docs/spec-change-log.md`). For the pilot, storage must be on to use the app; turning it off offers deletion and stops the app until it is on again. What remains open is the exact flow and wording for turning storage off, and whether any data is kept if the parent does not choose deletion. The text below is the earlier position, kept for history. OPEN for: (a) existing plans and goals; (b) queued check-ins; (c) default at sign-up; (d) whether turning off deletes anything; (e) whether storage-off context reads earlier stored records. **R3:** both directions and in-flight operations are now specified in SR-05 using these defaults: (a) plans paused; (b) check-ins held; (c) neither option preselected; (d) nothing deleted; (e) child profile only. The off→on persistence boundary is a specification rule, not part of D10: it follows from the TD's promise that session memory is never written. Carry-forward is D39.
 
 **D12 — Confirmation of Talk corrections; automatic pause.** OPEN. The flows use the recommended behaviour as a conditional branch (F02-A07, F02-A09, F04-A12).
 
-**D13 — Continuity with storage off.** DOCUMENTED, TO CONFIRM (TD §4 open items). **R3:** session memory contents itemised in SR-05 and SR-20 §1.
+**D13 — Continuity with storage off.** **SUPERSEDED for the pilot, 16 Dec 2026:** the app has no storage-off mode, so there is no storage-off session memory (founder: "Yes, storage required"; `docs/spec-change-log.md`). Revisit only if storage-off returns after the pilot. Was: DOCUMENTED, TO CONFIRM (TD §4 open items). **R3:** session memory contents itemised in SR-05 and SR-20 §1.
 
 **D14 — Changed replies after verification.** OPEN. **R3:** the specification uses the stricter replacement path (SR-20 §4): code checks plus a fresh call D, otherwise unavailable. D14 asks whether to allow an exception; the recommendation is no exception. Affected: F02-X07, F02-X09, F02-X10, F03-S08.
 
@@ -223,7 +228,7 @@ Affected: F07-S07, F07-S09, F07-S10, F04-A17, F05-A03, SR-09 G2.
 
 **D31 — Child-level deletion.** OPEN.
 
-**D32 — Deletion records and backups.** OPEN. **R3:** the local queue's deletion check depends on it (F03 §8.1). **R5:** deletion records must be kept at least `P_SAFETY_QUEUE_MAX_AGE` (D48); the process checks this at startup.
+**D32 — Deletion records and backups.** **APPROVED by the founder 16 Dec 2026** with the §3 wording ("D32, approve"). Engineering-lead and legal confirmation are still required before launch. Deletion is never switched off: the founder's note about control concerns the storage switch (D10). Was: OPEN. **R3:** the local queue's deletion check depends on it (F03 §8.1). **R5:** deletion records must be kept at least `P_SAFETY_QUEUE_MAX_AGE` (D48); the process checks this at startup.
 
 **D33 — Sign-up attestations and consent items.** OPEN. No legal conclusion is drawn.
 
