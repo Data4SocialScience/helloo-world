@@ -3,6 +3,8 @@
 **Status: SIGNED. Development of the documented web-pilot MVP is approved (record 4 below). Stack and provider selection and production release are not approved.** Until signed, an agent may read this file but must not start a task.
 Approved by: Founder (approval given in the founder's own words in chat; recorded by the coding agent on the founder's instruction)  Date: 2026-11-22
 
+> **★ PURPOSE: WE ARE BUILDING A COMMERCIAL APP THAT MUST BE GENUINELY STRONG FOR PARENTS (founder record 10).** The pilot is the first step towards a commercial product, not a research demo or a one-off study. Judge every task, card and decision by whether it makes the app more useful and trustworthy for real parents. Do not deviate from this.
+
 **Scope of the first approval (2026-11-22, kept as history; widened by record 4).** It authorized T1 foundation work only. It did **not** approve D46–D49, any other open decision, any patch, any later task, or release.
 
 ### Founder records (2026-11-22)
@@ -118,6 +120,24 @@ The founder's words: "Yes, you can merge every without asking every time."
   - decisions and approvals still need the founder's own words.
 - **The coordinator reports every merge** (pull request, head commit, CI result, review verdict) in its log and its next status report.
 - **Every agent keeps a log** at `E:\parenting_companion_main_repo\coordination\logs\<role>.md`, outside this public repository. After each exchange with the founder or the coordinator, it records the date, what was asked, what it did, decisions in the founder's own words, and anything left open. The log is what lets a fresh session of the same role take over. Each role file says so.
+
+### Founder record 10 (2026-12-16): the app is a commercial product, strong for parents
+
+The founder's words: "we are developing an app. It has to be commercialized. It has to have a very strong, like it should be very strong for the parents. So record this commercial purpose in the app, so that the agents don't deviate from what we are actually building."
+
+- **Purpose.** Parvarish is being built as a commercial app. The web pilot is its first step. Every agent works towards a product that real parents will find useful, trustworthy and worth coming back to.
+- **What "strong for parents" means in practice:**
+  - a parent gets a practical, appropriate answer quickly, without a long interview;
+  - the advice is evidence-based and reviewed, and the app is safe for the family;
+  - the experience is polished enough that a parent would choose to keep using it.
+- **How agents apply it:**
+  - when two approaches both meet the rules, prefer the one that is more useful to parents;
+  - report work that would leave parents without a useful answer (for example, content that is held in most conversations) as a problem under §7, rather than treating it as acceptable;
+  - do not build research-only features, or drop parent-facing quality, unless the founder asks.
+- **Unchanged by this record:**
+  - safety, child protection, privacy and clinical review come first. Commercial goals never override §3, §8 or a reviewer's decision;
+  - stack and provider selection, pricing, the business model, release, deployment, purchases and accounts all still need the founder's separate decision;
+  - the licence is still an open decision (founder record 8). Do not add a licence file, open-source or otherwise, without the founder's decision.
 
 Project: **Parenting Companion (Parvarish)**, a web pilot for parents of children aged 5 to 15. Three destinations: Talk, Activities, Journey. The engine is a controlled workflow, not an autonomous agent. Advice comes only from reviewed content cards. **The model proposes; code enforces.**
 
