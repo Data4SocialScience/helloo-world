@@ -87,9 +87,11 @@ The question asked: "Approve S1–S4: GitHub, Supabase (database and sign-in), R
 
 **Not decided by this record:** P05; the turn-off flow under D10; S5 and D01; IR-04; IR-06; moving `P_MAX_BODY_BYTES` to T9; D15 and D17 (before T4); D33 and D40 (before T3); D46–D49; any deployment or purchase.
 
-### Founder record 8 (2026-12-16): the repository is public
+### Founder record 8 (2026-12-16): the repository is public until 31 December 2026
 
-The founder renamed the repository to `Data4SocialScience/helloo-world` and made it **public**, so that GitHub Actions runs without a paid minutes allowance. The coordinator explained what this exposes. The founder's words: "Keep it public".
+The founder renamed the repository to `Data4SocialScience/helloo-world` and made it **public**, so that GitHub Actions runs without a paid minutes allowance. The coordinator explained what this exposes. The founder's words: "Keep it public", then "i will make it private on 31st december again".
+
+- **It is temporary.** The founder plans to make the repository private again on **31 December 2026**. CI will stop then unless the GitHub Actions billing or spending limit is fixed first (organisation settings, Billing and plans). Everything pushed before that date stays in anyone's copy made while it was public.
 
 - **This replaces the "private repository" in S1 (founder record 6).** The rest of S1 is unchanged. The proposals keep their original wording as history.
 - **Rules that follow, for every agent:**
