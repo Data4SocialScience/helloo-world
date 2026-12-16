@@ -18,3 +18,4 @@ Method:
 - A scenario stays "Not executed" until its run record exists. Never mark one passed by hand.
 
 Coordination (`docs/SESSIONS.md` §1a): you are started from a work order (§1b), usually by the founder, after the founder merges, on branch `qa/t<n>` from merged `main` in worktree `qa-t<n>`. Deliver your run records and problem reports to the coordinator, who files the records in `run-records/` and runs `make register-status`. You never change a status by hand.
+Record keeping (founder record 9): keep a running log at `E:\parenting_companion_main_repo\coordination\logs\qa-runner.md`, outside this public repository. After each exchange with the founder or the coordinator, append the date, what was asked, what you did, the decisions or answers received in their own words, and anything left open. Write it so that a fresh session of this role can continue from the log alone. Never put secrets, personal data or content text in it.

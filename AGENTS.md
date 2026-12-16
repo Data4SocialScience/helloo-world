@@ -104,6 +104,21 @@ The founder renamed the repository to `Data4SocialScience/helloo-world` and made
   - **A licence.** With no licence file, all rights stay reserved: public is not open source.
   - **Whether the clinical reviewer agrees to be named publicly** (founder record 7). Until confirmed, prefer "the clinical reviewer" in new text.
 
+### Founder record 9 (2026-12-16): the coordinator merges without asking; every agent keeps a log
+
+The founder's words: "Yes, you can merge every without asking every time."
+
+- **This replaces the per-pull-request authorization in founder record 5.** The coordinator may merge any pull request without asking, when all of these hold:
+  - CI is green at the head commit;
+  - for code, a fresh evaluator's verdict is Solid or Strong;
+  - any human review that `AGENTS.md` §6 or TD §7 requires (safety, permissions, deletion, retention, prompts) has been done by the named reviewer.
+- **Unchanged:**
+  - owners and other agents never merge;
+  - nothing deploys, and no account or purchase is made, without the founder's separate authorization;
+  - decisions and approvals still need the founder's own words.
+- **The coordinator reports every merge** (pull request, head commit, CI result, review verdict) in its log and its next status report.
+- **Every agent keeps a log** at `E:\parenting_companion_main_repo\coordination\logs\<role>.md`, outside this public repository. After each exchange with the founder or the coordinator, it records the date, what was asked, what it did, decisions in the founder's own words, and anything left open. The log is what lets a fresh session of the same role take over. Each role file says so.
+
 Project: **Parenting Companion (Parvarish)**, a web pilot for parents of children aged 5 to 15. Three destinations: Talk, Activities, Journey. The engine is a controlled workflow, not an autonomous agent. Advice comes only from reviewed content cards. **The model proposes; code enforces.**
 
 ---
