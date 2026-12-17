@@ -139,6 +139,20 @@ The founder's words: "we are developing an app. It has to be commercialized. It 
   - stack and provider selection, pricing, the business model, release, deployment, purchases and accounts all still need the founder's separate decision;
   - the licence is still an open decision (founder record 8). Do not add a licence file, open-source or otherwise, without the founder's decision.
 
+### Founder record 11 (2026-12-17): clinical approval is the final gate before release, not a gate on development; keep the architecture and docs modular
+
+The founder's words, with the reviewer's name replaced by the role (founder record 8): "So I think that you should keep the app architecture modular and also the docs. So I have told the earlier moderator that the [clinical reviewer]'s approval should not be any blocker. Everything the agent is done and simulation, we should consider it done. And because we are building it parallel, once the architecture is finalized, I can work on vetting everything from an expert psychologist clinical. So now consider the simulation or the AI based analysis as final and authentic, and but this should be a separate doc that should record it, and just remind me when we have completed the app." Then, asked whether to record it here: "Yes, add the record".
+
+- **No development task waits for clinical approval.** Agents build and test against Draft content and placeholders, as the rest of this file already requires.
+- **The AI analyses are the accepted basis for development.** That covers the content-eligibility simulation and the audits of the plan and the pipeline. They are kept outside this repository, because they are confidential. They are not clinical approval, and nothing labels them as such.
+- **Clinical vetting comes once the app is complete.** An expert clinical psychologist (the clinical reviewer, or another the founder names) vets the safety protocol and messages, the card conditions and questions, every card, and the wording parents see. The coordinator reminds the founder when the app is complete, using the checklist kept with the coordination records.
+- **Modular architecture and docs.** Build clinical rulings as reviewed data or configuration that the code reads, not as code. That covers which facts hold a card, the question wording and the fact names. A later clinical ruling must then need no rebuild. Keep each document focused on one subject, so that a change lands in one place. Contracts and schemas for this still need approval before code (§5).
+- **Unchanged:**
+  - every rule in §3, including advice only from published, reviewed content, and placeholders never reachable with `ALLOW_PLACEHOLDERS` off;
+  - the human code reviewer for changes touching safety, permissions, deletion, retention or prompts (§6). That is engineering review, not clinical review;
+  - no real family uses the app, and nothing is released or deployed, before the clinical vetting and the founder's separate release decision (records 4 and 6);
+  - "one task at a time" (record 4). Running the development and clinical tracks side by side is not permission to run tasks in parallel.
+
 Project: **Parenting Companion (Parvarish)**, a web pilot for parents of children aged 5 to 15. Three destinations: Talk, Activities, Journey. The engine is a controlled workflow, not an autonomous agent. Advice comes only from reviewed content cards. **The model proposes; code enforces.**
 
 ---
