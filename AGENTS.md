@@ -153,6 +153,38 @@ The founder's words, with the reviewer's name replaced by the role (founder reco
   - no real family uses the app, and nothing is released or deployed, before the clinical vetting and the founder's separate release decision (records 4 and 6);
   - "one task at a time" (record 4). Running the development and clinical tracks side by side is not permission to run tasks in parallel.
 
+### Founder record 12 (2026-12-17): the coordinator coordinates; owners plan their own work
+
+The founder's words: "Actually, please record this that you are the coordinator, so define specific responsibility of the coordinator. I don't want the coordinator to involve in the development or other things. What I want, if if I want some front end changes, so you will actually give high level prompt, not specified to the micro level, to the front end and ask the front end to write the prompt for the agents. Similarly, if you want something changed in the back end, so technically you should ask the backend agent to come up with a good plan. I will share the plan with you once approved, then I will share that with the agent. But I have seen that if the coordinator decides what to give to the agents, front end and back end agents, the quality of the work it falls down." The coordinator proposed a refined version of this model. The founder's words: "Record the refined model".
+
+**Why:** an owner holds the code in its context, and the coordinator does not. When the coordinator decides the details, the owner builds the coordinator's guesses, and quality falls.
+
+**The loop for each task** (details in `docs/SESSIONS.md` §1a and §1b):
+1. **Task intent.** The coordinator writes a short task intent: the goal and why it matters to parents, the brief and the decisions that apply, the rules that cannot bend, what done looks like, and what is out of scope. It never says how to build anything.
+2. **Plan.** The owner plans in its own session. The plan names the subtasks, the files, the tests, the decisions it needs and the risks, plus the prompts for any agents the owner uses. The owner saves it at `E:\parenting_companion_main_repo\coordination\plans\T<n>-<role>.md`, outside this public repository, and stops with "plan ready".
+3. **Rules check.** The coordinator checks the plan once, against the brief, this file, the open decisions and the other owner's files. It reports "fits", or lists what is out of bounds. It does not redesign or rewrite the plan: the owner revises it.
+4. **Approval.** The founder approves the plan in the founder's own words, recorded in the plan file, and tells the owner to build.
+5. **Build.** The owner builds to the plan. A change of substance is written into the plan file and named in the pull request.
+6. **Review and merge.** A fresh evaluator reviews each pull request. The evaluator's findings go straight to the owner, with no new plan and no approval round. The coordinator merges under record 9.
+
+**Founder approval is needed only** for each task's plan, and for the contract and schema step (§5). It is not needed for fixes made from an evaluator's review.
+
+**What the coordinator does:**
+- writes task intents and work-order logistics: role, branch, worktree, start command and files owned;
+- checks plans against the rules, once;
+- checks commits, CI and review verdicts, and merges under record 9;
+- keeps the backlog of milestones and tasks (each task's subtasks come from the owner's approved plan), the decision list, the logs and the handover;
+- sends content batches to the academic-clinical-expert agent;
+- reports status, and reminds the founder when the app is complete (record 11).
+
+**What the coordinator never does:**
+- write product code or tests;
+- write technical plans, or the prompts for an owner's agents;
+- specify how something is implemented, or choose a technical design;
+- approve anything on the founder's behalf.
+
+**Unchanged:** owners and evaluators keep their scopes, the contract-first rule (§5), the human reviewer (§6), record 4's task order and record 9's merge conditions. Nothing is deployed or bought without the founder's separate authorization.
+
 Project: **Parenting Companion (Parvarish)**, a web pilot for parents of children aged 5 to 15. Three destinations: Talk, Activities, Journey. The engine is a controlled workflow, not an autonomous agent. Advice comes only from reviewed content cards. **The model proposes; code enforces.**
 
 ---

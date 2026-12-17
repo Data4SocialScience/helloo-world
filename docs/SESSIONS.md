@@ -23,19 +23,28 @@ No new role is added. Coordination is the **founder's** role, carried out on the
 
 **Operating model: hybrid (founder's decision, 2026-11-23).** The founder starts the owner sessions as visible Claude Code sessions, from **work orders** written by the coordinator (§1b). The coordinator writes the work orders, checks each result (commits, CI, reviews), posts reviews and keeps the records. Evaluators run in a fresh session: the founder may start one from a work order, or the coordinator may start one as a subagent. Use **one coordinator session per task**. A new task starts with a new coordinator session, which reads the open pull requests and their comments as the handover. This keeps every session's context small.
 
+**Updated by founder record 12 (2026-12-17): owners plan their own work.** For each task:
+1. The coordinator writes a **task intent** (§1b): what and why, never how.
+2. The owner writes the plan, including the prompts for any agents it uses, in `E:\parenting_companion_main_repo\coordination\plans\T<n>-<role>.md`.
+3. The coordinator checks the plan once against the rules and reports "fits" or what is out of bounds. It never redesigns the plan.
+4. The founder approves the plan in the founder's own words.
+5. The owner builds.
+
+The evaluator's findings go straight to the owner, with no new plan. The coordinator never writes product code, technical plans or implementation steps.
+
 ### What the coordinator does, and what stays with the founder
 
 | Job | Coordinator (main session) | Founder |
 |---|---|---|
 | Choose the next task | Proposes the next brief whose dependencies are done (Technical Design §7 order; `docs/spec/build-order.md`) | Issues the brief into `docs/briefs/` (founder record 4 approves MVP development; each brief is still issued one at a time) |
-| Launch the backend and frontend owners | Writes the work order (§1b): role, task, branch, worktree, start command, first message, files owned, what done looks like | Starts the session from the work order and tells the coordinator when it reports |
+| Launch the backend and frontend owners | Writes the work order (§1b): the logistics (role, branch, worktree, start command, files owned) and a **task intent** as the first message. Checks the owner's plan once against the rules (founder record 12) | Starts the session from the work order, approves the owner's plan in the founder's own words, and tells the coordinator "plan ready" and when the owner reports |
 | File ownership | Assigns it per task using the table below; never lets two sessions write the same file at once (`AGENTS.md` §7.4) | Resolves a conflict the coordinator cannot |
 | Independent review | For every pull request, writes the evaluator's work order or starts the evaluator as a subagent, always in a **fresh** session at the pull request's commit. Posts the review on the pull request, writes the owner's fix work order, and repeats until "Solid" or "Strong" | Starts the evaluator session when given a work order; reads the verdict; names the human reviewer for safety, permissions, deletion, retention or prompts |
 | QA evidence | After the founder merges, writes the test runner's work order; collects its run records into `run-records/` and runs `make register-status` | Starts the test-runner session |
 | Status report | After each step, reports: which agents ran, task and branch, commit, commands run with results, review findings, open problem reports | — |
 | Approvals, deployments, purchases | **Never.** Prepares the approval request and records the founder's words when given | Approves contracts, schemas, decisions and patches; authorises any deployment or purchase |
-| Merges | Asks for authorization for one pull request at a time. When asking, it states the head commit, the review verdict, the CI result and the human reviewer. After the founder authorizes **that pull request** in the founder's own words, it quotes those words in the pull request and merges it with a merge commit. It never merges on its own decision (`AGENTS.md` founder record 5) | Authorizes each merge, or merges it personally |
-| Product code | Does not write it once owners exist; it delegates. (Exception kept as history: the T1 backend part was written by the main session before this section existed and is independently reviewed) | — |
+| Merges | Merges without asking when founder record 9's conditions hold: CI green at the head commit, a fresh evaluator's Solid or Strong verdict for code, and any required human review done. Quotes record 9 on the pull request, merges with a merge commit and logs it. (Record 9 replaced record 5's per-pull-request authorization) | Sets the merge rules; may merge any pull request personally |
+| Product code and technical plans | Never writes product code, tests, technical plans or implementation steps, and never writes the prompts for an owner's agents (founder record 12). (Kept as history: the T1 backend part was written by the main session before this section existed, and is independently reviewed) | — |
 
 ### File ownership
 
@@ -87,12 +96,23 @@ Task:          T<n> <part>, brief docs/briefs/T<n>.md
 Branch:        t<n>/<short-name> (evaluator: pull request #<PR>, read-only)
 Start:         in a terminal opened in the parvarish folder:
                claude --worktree <name> --agent <role>
-First message: <exact text to paste>
+First message: the task intent (below), never implementation steps
+Plan:          E:\parenting_companion_main_repo\coordination\plans\T<n>-<role>.md, written by the owner
 Owns:          <files and folders this session may change; everything else is read-only>
 Done when:     <commit pushed, pull request opened or updated, CI result, report given>
 Then:          tell the coordinator "<task>-<n> done" (and paste the report if there is one)
 Do not:        merge, deploy, buy, or change files outside "Owns"
 ```
+
+**Task intent** (the first message, founder record 12). Short, in plain words:
+- **Goal:** what the task achieves, and why it matters to parents.
+- **Sources:** the brief, and the decisions and records that apply, by ID.
+- **Must hold:** the rules that cannot bend for this task.
+- **Done when:** the outcome and its evidence.
+- **Out of scope:** what not to do.
+- **First step:** "Write your plan to the plan file, then stop with 'plan ready'."
+
+It never names files to edit, functions, libraries or implementation steps. Those are the owner's plan. A **fix work order** after a review only points to the evaluator's findings on the pull request, and needs no new plan.
 
 Rules for work orders:
 - One work order per session, and a new session for each evaluator review.
@@ -113,6 +133,10 @@ Rules for work orders:
 You pick the task brief
    │
    ▼
+0. PLAN         Each owner writes its plan from the coordinator's task intent;
+                the coordinator checks it against the rules; you approve it (record 12)
+   │
+   ▼
 1. CONTRACT     Backend owner drafts only the contract and schema change → pull request
                 Backend evaluator reviews → you approve → merge
    │
@@ -126,8 +150,8 @@ You pick the task brief
                 Safety, permissions, deletion, retention or prompts → Claude project chat
    │
    ▼
-4. MERGE        You authorize this pull request; the coordinator merges it
-                (AGENTS.md founder record 5; owners never merge)
+4. MERGE        The coordinator merges under founder record 9 (CI green,
+                Solid or Strong verdict, required human review done); owners never merge
    │
    ▼
 5. INTEGRATE    Integration and test runner runs the task's scenarios on merged main
@@ -135,10 +159,10 @@ You pick the task brief
 ```
 
 Rules:
-- The coordinator (§1a) organises every step above and reports after each one. Approving and authorizing a merge are the founder's.
+- The coordinator (§1a) organises every step above and reports after each one. Approving plans, contracts, schemas and decisions is the founder's.
 - One owner per area. Two sessions never edit the same file at the same time (`AGENTS.md` §7.4).
 - `api/openapi.yaml` changes only in a contract pull request (step 1). If the frontend needs a change, the frontend owner writes a problem report and the backend owner makes it.
-- An evaluator's verdict is advice. Only you authorize a merge.
+- An evaluator's verdict is advice. Merges follow founder record 9; you set the merge rules.
 
 ## 4. Which roles each task needs
 
