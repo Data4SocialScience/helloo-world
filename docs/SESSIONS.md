@@ -2,18 +2,21 @@
 
 Status: DRAFT, coordination section added 2026-11-22 (§1a). Works with `AGENTS.md`, signed 2026-11-22 (founder record 4: MVP development approved; stack and release not approved). Commands are for PowerShell on Windows, run from the repository root `parvarish`.
 
-## 1. The six roles
+## 1. The roles
 
 | Role | Runs as | Writes | Never writes | Purpose |
 |---|---|---|---|---|
 | **You (founder)** | — | Approvals in `docs/spec/decisions.md` and the pull requests | — | Choose the task, approve contracts, schemas and reserved decisions, authorize each merge |
-| **Backend owner** | `claude --worktree be-<task> --agent backend-owner` | `backend/`, `api/openapi.yaml` (contract pull requests only), `prompts/`, `content/seed/`, `evalsets/` | `web/`, `docs/spec/` | Builds the API, database, safety route, jobs |
-| **Frontend owner** | `claude --worktree fe-<task> --agent frontend-owner` | `web/` | `backend/`, `api/`, `docs/spec/` | Builds the React client against the approved contract |
+| **Backend lead** (role file `backend-owner`) | `claude --worktree be-<task> --agent backend-owner` | `backend/`, `api/openapi.yaml` (contract pull requests only), `prompts/`, `content/seed/`, `evalsets/` | `web/`, `docs/spec/` | Plans each backend task; its database builder and API builder implement (record 13) |
+| **Frontend lead** (role file `frontend-owner`) | `claude --worktree fe-<task> --agent frontend-owner` | `web/` | `backend/`, `api/`, `docs/spec/` | Plans each frontend task; its frontend builder implements, against the approved contract (record 13) |
 | **Backend evaluator** | `claude --worktree "#<PR>" --agent backend-evaluator` | Nothing in the repository; writes its review in the pull request | Any file | Reviews backend pull requests against the brief, the specification and the blockers |
 | **Frontend evaluator** | `claude --worktree "#<PR>" --agent frontend-evaluator` | Nothing in the repository; writes its review in the pull request | Any file | Reviews frontend pull requests: contract, copy, accessibility, safety display rules |
+| **Database evaluator** | `claude --worktree "#<PR>" --agent database-evaluator` | Nothing in the repository; writes its review in the pull request | Any file | Also reviews any pull request touching migrations, roles, row-level security or Supabase configuration (record 13) |
 | **Integration and test runner** | `claude --worktree qa-<task> --agent qa-runner` | `e2e/`, run records | `backend/app/`, `web/src/`, `docs/spec/` | Runs the cross-stack scenarios (`verification.md` §3) and records results |
 
-Independent review sits outside Claude Code: bring each evaluator report and pull request to the Claude project chat for a specification review. Changes touching safety, permissions, deletion, retention or prompts **always** go there before you merge.
+**Founder record 13 (2026-12-18):** the organisation is one coordinator and three lanes (frontend, backend, content), each with a lead that plans, builders that implement, and fresh evaluators. Builders are subagents the lead starts from prompts in its plan. The content lead, its research and drafting agents, the academic-clinical-expert gate and the milestone auditor run from `E:\parenting_companion_main_repo\.claude\agents\`, outside this public repository. Every lead keeps a handover file at `E:\parenting_companion_main_repo\coordination\roles\<role>\HANDOVER.md`, updated at every stop. The full organisation and its flowchart: `coordination\AGENT-ORGANISATION.md`.
+
+Changes touching safety, permissions, deletion, retention or prompts **always** get a human review before merge (`AGENTS.md` §6).
 
 The two evaluator roles exist so that work is never graded by the session that wrote it. An evaluator always starts a **fresh session** and never reads the author's conversation.
 
@@ -61,7 +64,7 @@ The evaluator's findings go straight to the owner, with no new plan. The coordin
 | `AGENTS.md`, `docs/spec/decisions.md` approvals | Founder (the coordinator records the founder's own words on instruction) | |
 | `docs/spec/` | Nobody | Read-only (`AGENTS.md` §8, item 4) |
 
-**Supabase, if selected.** Its integration goes to the **backend owner**: connection settings, token verification, roles beside Supabase's own, and closing its automatic REST API. A separate specialist is proposed only if two or more tasks in a row are blocked on Supabase work the backend owner cannot finish within its task, or if the founder wants Supabase changes reviewed apart from backend code. Neither is true today.
+**Supabase.** Its integration is planned by the **backend lead**: connection settings, token verification, roles beside Supabase's own, and closing its automatic REST API. Since founder record 13, the lead's **database builder** implements migrations, roles, row-level security and Supabase configuration, and the **database evaluator** reviews them in addition to the backend evaluator.
 
 ### Worktrees and branches
 
@@ -81,6 +84,7 @@ Each worktree is removed after its pull request merges.
 ### How roles are started
 
 - **Founder-started session (the default for owners and the test runner):** open a terminal **in the `parvarish` folder**, so the roles load from `.claude/agents/`. Then run the command from the work order (§5).
+- **Handover (founder record 13):** a lead session starts by reading its role file, `coordination\roles\<role>\HANDOVER.md`, its plan and the end of its log, and updates the handover at every stop.
 - **Coordinator subagent (allowed for evaluators):** the coordinator starts a fresh agent whose first instruction is to read and follow the role file. It gives the agent only the brief, the worktree path and the commit, never the coordinator's conversation. A subagent stops if the app closes; the coordinator then resumes it from its saved transcript.
 
 Either way, the agent reports with: role, task, branch and commit, files changed, commands run with results, findings or problem reports. The founder passes an owner's report to the coordinator (paste it, or say "done"; the coordinator reads the commit and the pull request itself). The coordinator never relays a report as fact without checking the commit and CI.
@@ -141,13 +145,14 @@ You pick the task brief
                 Backend evaluator reviews → you approve → merge
    │
    ▼
-2. BUILD        Backend owner (be-<task>)  ──┐  in parallel, separate worktrees,
-                Frontend owner (fe-<task>) ──┘  both against the merged contract
+2. BUILD        Backend lead (be-<task>)  ──┐  in parallel, separate worktrees, both against
+                Frontend lead (fe-<task>) ──┘  the merged contract; each lead's builders implement
    │                                          (the frontend uses a mock built from the contract)
    ▼
 3. REVIEW       Each pull request → its evaluator, in a fresh session
                 Owner fixes → evaluator re-reviews, until "Solid" or "Strong"
-                Safety, permissions, deletion, retention or prompts → Claude project chat
+                Migrations, roles, RLS or Supabase config → also the database evaluator
+                Safety, permissions, deletion, retention or prompts → human review (AGENTS.md §6)
    │
    ▼
 4. MERGE        The coordinator merges under founder record 9 (CI green,
@@ -180,6 +185,8 @@ Rules:
 | T11 Journey; T13 deletion; T14 settings | Yes | Yes | Both | Yes |
 | T12 evaluation gates | Yes | No | Backend | Yes |
 
+The database evaluator joins the backend evaluator on any task whose pull request touches migrations, roles, row-level security or Supabase configuration: T2 always, and T3, T4, T10, T11 and T13 where they do.
+
 Spikes, such as IR-06, run as a separate backend-owner session on `spike/ir-06` and never merge.
 
 ## 5. Starting each session
@@ -192,6 +199,7 @@ Replace `<task>` with the task ID, for example `t3`, and `<PR>` with the pull-re
 | Frontend owner | `claude --worktree fe-<task> --agent frontend-owner` | `Work on the frontend part of docs/briefs/T<n>.md against the merged contract.` |
 | Backend evaluator | `claude --worktree "#<PR>" --agent backend-evaluator` | `Review pull request <PR>.` |
 | Frontend evaluator | `claude --worktree "#<PR>" --agent frontend-evaluator` | `Review pull request <PR>.` |
+| Database evaluator | `claude --worktree "#<PR>" --agent database-evaluator` | `Review pull request <PR>.` |
 | Test runner | `claude --worktree qa-<task> --agent qa-runner` | `Run the scenarios for T<n> on main and record the results.` |
 
 When a session ends, Claude Code asks whether to keep the worktree. Keep it while its pull request is open, and remove it after merging.
