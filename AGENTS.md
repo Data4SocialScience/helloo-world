@@ -185,6 +185,26 @@ The founder's words: "Actually, please record this that you are the coordinator,
 
 **Unchanged:** owners and evaluators keep their scopes, the contract-first rule (§5), the human reviewer (§6), record 4's task order and record 9's merge conditions. Nothing is deployed or bought without the founder's separate authorization.
 
+### Founder record 13 (2026-12-18): one coordinator, three lanes, independent checks, a handover file for every lead
+
+The founder's words: "I think we need one coordinator, which is you. The coordinator is only responsible to give top level demands, instructions. It cannot, should not make specific plans. So then we would have a front end. In the front end, you can say manager or coordinator, which will make a plan, and a front end agent will develop that plan, and it will review it. Then comes the backend agent, which is like superbase agent. That is only working with the SQL and the superbase thing. It will make the plan, and again there will be an agent that will implement the changes. [...] So then there would be a psychological and sociological agent, or we can call it the clinical expert agent, and it will make a plan. Then other agent will do the research and implement it. And also, I think we need an evaluator, which does the check things occasionally and come back with its own report. [...] Every agent should maintain its own uh, docs, so that if we initiate a handover of a front-end agent when its context uploads, so it should be a very quick thing". The coordinator proposed a refined version in `E:\parenting_companion_main_repo\coordination\AGENT-ORGANISATION.md`. The founder's words: "Record it".
+
+**Why:** planning stays with the agent that holds the work in its context (record 12); small builders keep quality high; no agent checks its own work; and a new session of any lead can restart in minutes.
+
+**The structure** (the full organisation, with its flowchart, is in `coordination\AGENT-ORGANISATION.md`, outside this public repository):
+1. **Coordinator.** Unchanged from record 12: task intents only, one rules check per plan, merges under record 9.
+2. **Three lanes, each with a lead, builders and fresh evaluators.**
+   - **Frontend lane.** The frontend lead (role file `frontend-owner`) plans; a frontend builder implements; the frontend evaluator reviews.
+   - **Backend lane.** The backend lead (role file `backend-owner`) plans the whole backend task and owns the contract. Two builders implement: a **database builder** that changes only migrations, database roles, row-level security and Supabase configuration, and an **API builder** for the rest. They never edit the same files at once. The backend evaluator reviews every backend pull request; the **database evaluator** also reviews any pull request that touches migrations, roles, row-level security or Supabase configuration.
+   - **Content lane.** The content lead, a clinical expert agent, plans content batches and runs a research agent and a drafting agent. A **fresh** academic-clinical-expert agent gates each batch into the content pack as Draft. The content lead never gates its own batches, and no agent gives clinical approval. Content roles live outside this public repository.
+3. **Builders** are subagents started by their lead from prompts the lead writes in its plan (record 12). They implement only their part, report to the lead, and keep no state.
+4. **Milestone auditor.** At each milestone exit, or when the founder asks, an independent agent reviews the plan, the product, the risks and the market, and changes nothing. Its report stays outside this repository and is listed in `coordination\REVIEWS.md`.
+5. **Handover files.** Each lead keeps `E:\parenting_companion_main_repo\coordination\roles\<role>\HANDOVER.md` with six headings: now; plan; decisions; next three actions; traps; last updated. It is updated at every stop (plan ready, pull request opened, each round of fixes, task done), and a stop is not complete until it is updated. A new session of the role reads its role file, that file, its plan and the end of its log, then continues. Builders and evaluators start fresh by design.
+
+**Founder approval is still needed** for each task's plan and for the contract and schema step (§5), as in record 12.
+
+**Unchanged:** record 4's one task at a time; the human reviewer for safety, permissions, deletion, retention and prompts (§6); record 9's merge conditions; record 11's clinical vetting before any family use or release; nothing is deployed or bought without the founder's separate authorization. The role files `backend-owner` and `frontend-owner` keep their names so that running work is not disrupted.
+
 Project: **Parenting Companion (Parvarish)**, a web pilot for parents of children aged 5 to 15. Three destinations: Talk, Activities, Journey. The engine is a controlled workflow, not an autonomous agent. Advice comes only from reviewed content cards. **The model proposes; code enforces.**
 
 ---
