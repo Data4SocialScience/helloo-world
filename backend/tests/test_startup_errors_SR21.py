@@ -57,6 +57,18 @@ def test_SR21_usage_error_is_a_code_record_and_exits_usage(tmp_path: Path) -> No
     ), records
 
 
+@pytest.mark.parametrize("option", ["--a", "--acc", "-h", "--help"])
+def test_F03_AC47_SR21_abbreviations_and_help_are_usage_errors(option: str) -> None:
+    # An accepted abbreviation would reach configuration validation (exit 78)
+    # instead of recording a reset on a real volume.
+    result = run_to_exit({}, args=[option])
+    assert result.returncode == EXIT_USAGE, result.stderr
+    assert result.stdout == ""
+    records = assert_codes_only(result.stderr)
+    assert [r["code"] for r in records] == ["usage_invalid", "startup_refused"]
+    assert records[-1]["reason"] == "usage_invalid"
+
+
 class _FakeVolume:
     boot_number = 1
     reset_accepted = False

@@ -61,12 +61,23 @@ pull request; to be settled before T6).
 | `shutdown_incomplete` | The drain stopped with requests still in flight, or requests were cancelled when `P_DRAIN_TIMEOUT_S` ran out. No marker is written, so the next start logs `unclean_restart` | If it recurs, the host's stop delay or `P_DRAIN_TIMEOUT_S` is too short (proposal P4) |
 | `admission_lock_held` | Another process holds `admission.lock` on the same disk (F03-AC45). Nothing was admitted or changed | Make sure only one instance runs (`numInstances: 1`) and that deploys stop the old instance first |
 | `queue_volume_reset` | `admission.lock` or `boot_counter` is missing | See the section above |
-| `queue_volume_unavailable` | The disk cannot be used. `reason` says why: `not_a_directory`, `volume_not_owned_by_service_user`, `volume_not_writable`, `boot_counter_invalid` (not a number from 1 to 2^63 - 2 in at most 32 bytes: corrupt or oversized), `lock_file_unopenable`, `lock_failed`, `volume_write_failed`. Nothing was admitted | See "The disk must belong to the service user". For `boot_counter_invalid`, the counter cannot be trusted: treat it as a replaced disk, record it, remove `boot_counter` and follow the reset steps above |
+| `queue_volume_unavailable` | The disk cannot be used. Nothing was admitted | Check `reason`. For `boot_counter_unreadable` or `boot_counter_invalid`, see below. For `not_a_directory`, `volume_not_owned_by_service_user`, `volume_not_writable`, `lock_file_unopenable`, `lock_failed` or `volume_write_failed`, check the mount, ownership and permissions on the host |
 | `listen_failed` | The port could not be bound | Check `PORT` and `BIND_HOST`, and that nothing else uses the port |
-| `usage_invalid` | An unknown or malformed command-line argument. The argument is not logged | Check the start command: only `python -m app`, plus `--accept-queue-volume-reset` once for a reset |
+| `usage_invalid` | An unknown or malformed command-line argument, including abbreviations, `-h` and `--help`. The argument is not logged | Use `python -m app`. Only for a reset, add the full `--accept-queue-volume-reset` option once |
 | `startup_failed` | An unexpected error after the configuration check and before `startup_complete`. Only the exception type is logged (`exception`), never a traceback | Report it with the exception type and the boot number; it is a defect |
 | `process_failed` | An unexpected error after `startup_complete`. No clean-shutdown marker is written, so the next start logs `unclean_restart` | As for `startup_failed` |
 | `library_log` | A warning or error from uvicorn or starlette, as codes only (logger name, level, exception type) | Look at `logger` and `exception` |
+
+### Boot counter failures
+
+- `boot_counter_unreadable` means a permission or I/O error prevented the
+  service from checking or reading the counter. Fix access or storage on the
+  host, then retry normally. **Do not remove the counter or record a reset.**
+  The next start needs the original counter to detect an unclean restart.
+- `boot_counter_invalid` means the counter was read but was corrupt or
+  oversized. It must hold a decimal number from 1 to 2^63 - 2 in at most
+  32 bytes. Treat this as a replaced disk, record it, remove `boot_counter`
+  and follow the reset steps above.
 
 ## Exit codes
 
@@ -77,7 +88,7 @@ pull request; to be settled before T6).
 | 69 | The port could not be bound, or the app failed its own start-up |
 | 70 | Unexpected error after the configuration check (`startup_failed` or `process_failed`) |
 | 73 | Queue volume reset refused: the operator option is needed |
-| 74 | Queue volume unusable (not a directory, not owned by or not writable by the service user, corrupt or oversized counter, write failure) |
+| 74 | Queue volume unusable (directory, ownership, permission, lock or I/O failure, unreadable, corrupt or oversized counter) |
 | 75 | Admission lock held by another process |
 | 78 | Configuration invalid |
 

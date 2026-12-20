@@ -65,13 +65,9 @@ class _Progress:
 
 def main(argv: list[str] | None = None) -> int:
     route_library_logs()
-    parser = _Parser(prog="python -m app")
-    parser.add_argument(
-        "--accept-queue-volume-reset",
-        action="store_true",
-        help="Record that the queue volume was replaced or is new (F03-X19). "
-        "Unconfirmed entries on a lost volume are a permanent loss.",
-    )
+    # F03-X19 requires the full reset option. Keep all usage errors code-only (SR-21).
+    parser = _Parser(prog="python -m app", allow_abbrev=False, add_help=False)
+    parser.add_argument("--accept-queue-volume-reset", action="store_true")
     try:
         args = parser.parse_args(argv)
     except _UsageError:

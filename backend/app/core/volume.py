@@ -18,10 +18,10 @@ At start, before any request is admitted:
    unless the operator gives the explicit reset option. A first start on an
    empty volume is treated the same way, so the reset is always recorded.
    With the option and no lock file, the lock file is created, then locked.
-3. The previous boot counter is read. It must be a decimal number from 1 to
-   2**63 - 2 in at most 32 bytes; anything else (corrupt, oversized) is
-   refused with `queue_volume_unavailable` (`boot_counter_invalid`) before
-   anything on the volume changes.
+3. The previous boot counter must be a decimal number from 1 to 2**63 - 2
+   in at most 32 bytes. Invalid contents (`boot_counter_invalid`) and I/O
+   errors (`boot_counter_unreadable`) both cause `queue_volume_unavailable`
+   before anything on the volume changes.
 4. The previous process drained only if the clean-shutdown marker exists and
    names the previous boot number. Otherwise: `unclean_restart` (F03-X17).
    A marker naming an earlier boot is stale (independent T1 review, F5).
@@ -47,7 +47,7 @@ from pathlib import Path
 LOCK_FILE = "admission.lock"
 BOOT_COUNTER_FILE = "boot_counter"
 CLEAN_SHUTDOWN_FILE = "clean_shutdown"
-_REQUIRED = (LOCK_FILE, BOOT_COUNTER_FILE)
+_REQUIRED = {LOCK_FILE: "lock_file_unopenable", BOOT_COUNTER_FILE: "boot_counter_unreadable"}
 _PRIVATE = 0o600
 # The counter and the marker hold one decimal number. Read at most this many
 # bytes, so an oversized file is refused without being read in full.
@@ -122,14 +122,23 @@ def _lock(fd: int) -> None:
         raise VolumeUnavailable("lock_failed") from exc
 
 
+def _missing_files(path: Path) -> list[str]:
+    """Only confirmed absence can justify a reset (F03-X19)."""
+    missing = []
+    for name, reason in _REQUIRED.items():
+        try:
+            (path / name).stat()
+        except FileNotFoundError:
+            missing.append(name)
+        except OSError as exc:
+            raise VolumeUnavailable(reason) from exc
+    return missing
+
+
 def _read_number(path: Path) -> int | None:
-    """The boot number in the counter or marker file; None if the file is
-    missing, unreadable, oversized, not a decimal number, or out of range."""
-    try:
-        with path.open("rb") as file:
-            data = file.read(_MAX_NUMBER_BYTES + 1)
-    except OSError:
-        return None
+    """Return None for invalid contents. The caller handles I/O errors."""
+    with path.open("rb") as file:
+        data = file.read(_MAX_NUMBER_BYTES + 1)
     if len(data) > _MAX_NUMBER_BYTES:
         return None
     text = data.strip()
@@ -177,7 +186,7 @@ class QueueVolume:
         if lock_fd is not None:
             _lock(lock_fd)
         try:
-            missing = [name for name in _REQUIRED if not (path / name).exists()]
+            missing = _missing_files(path)
             if missing and not accept_reset:
                 # Refused before anything is written to the volume.
                 raise VolumeResetRefused(missing)
@@ -206,13 +215,20 @@ class QueueVolume:
                 boot = 1
                 unclean = False
             else:
-                previous = _read_number(path / BOOT_COUNTER_FILE)
+                try:
+                    previous = _read_number(path / BOOT_COUNTER_FILE)
+                except OSError as exc:
+                    raise VolumeUnavailable("boot_counter_unreadable") from exc
                 if previous is None:
                     raise VolumeUnavailable("boot_counter_invalid")
                 boot = previous + 1
                 # Clean only if the marker names the previous boot: a marker
                 # left by an earlier boot is stale (F5).
-                unclean = _read_number(marker) != previous
+                try:
+                    unclean = _read_number(marker) != previous
+                except OSError:
+                    # A missing or unreadable marker cannot prove a clean drain.
+                    unclean = True
             os.fchmod(lock_fd, _PRIVATE)
             # Remove the marker, durably, before the new counter is written:
             # a start that fails in between must not look clean next time.

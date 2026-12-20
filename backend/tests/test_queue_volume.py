@@ -182,6 +182,20 @@ def test_IR07_missing_marker_raises_unclean_restart(tmp_path: Path) -> None:
         assert after.terminate() == 0
 
 
+def test_IR07_unreadable_marker_raises_unclean_restart(tmp_path: Path) -> None:
+    queue = _initialised_volume(tmp_path)
+    marker = queue / "clean_shutdown"
+    marker.chmod(0o000)
+    after = _app(tmp_path, queue, "after").start()
+    try:
+        assert after.wait_healthy_or_exit(), after.codes()
+        assert "unclean_restart" in after.codes()
+        assert not marker.exists()
+    finally:
+        assert after.terminate() == 0
+    assert marker.read_bytes() == (queue / "boot_counter").read_bytes()
+
+
 def test_lock_and_counter_files_are_private_to_the_service_user(tmp_path: Path) -> None:
     """F03 section 8.1: written and readable only by the service user."""
     queue = _initialised_volume(tmp_path)
@@ -322,6 +336,54 @@ def test_IR07_corrupt_boot_counter_exits_volume_unavailable_as_codes_only(
     # Refused before anything on the volume changed.
     assert (queue / "boot_counter").read_bytes() == content
     assert (queue / "clean_shutdown").read_bytes() == marker
+
+
+def test_IR07_unreadable_boot_counter_refuses_start_without_reset(tmp_path: Path) -> None:
+    queue = _initialised_volume(tmp_path)
+    counter = queue / "boot_counter"
+    before = {p.name: p.read_bytes() for p in queue.iterdir()}
+    counter.chmod(0o000)
+    try:
+        refused = _app(tmp_path, queue, "refused").start()
+        assert refused.wait_healthy_or_exit() is False
+        assert refused.wait_exit() == EXIT_VOLUME_UNAVAILABLE
+        _assert_refused_without_admitting(refused)
+        records = assert_codes_only(refused.log_path.read_text(encoding="utf-8"))
+        assert [(r["code"], r.get("reason")) for r in records] == [
+            ("queue_volume_unavailable", "boot_counter_unreadable"),
+            ("startup_refused", "queue_volume_unavailable"),
+        ]
+    finally:
+        counter.chmod(0o600)
+    assert {p.name: p.read_bytes() for p in queue.iterdir()} == before
+
+
+def test_IR07_boot_counter_stat_error_is_unreadable_and_releases_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import errno
+    import os
+
+    from app.core.volume import QueueVolume, VolumeUnavailable
+
+    queue = _initialised_volume(tmp_path)
+    before = _volume_state(queue)
+    counter = queue / "boot_counter"
+    stat = Path.stat
+
+    def fail_counter_stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if path == counter:
+            raise OSError(errno.EIO, "synthetic I/O failure")
+        return stat(path, follow_symlinks=follow_symlinks)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", fail_counter_stat)
+        with pytest.raises(VolumeUnavailable) as raised:
+            QueueVolume.open(queue, accept_reset=False)
+        assert raised.value.reason == "boot_counter_unreadable"
+    assert _volume_state(queue) == before
+    retry = QueueVolume.open(queue, accept_reset=False)
+    retry.close()
 
 
 # --- Independent T1 review, F4: the volume must be writable by the service user

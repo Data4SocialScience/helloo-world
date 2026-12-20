@@ -154,14 +154,19 @@ READONLY="$WORK/readonly"
 mkdir -m 500 "$READONLY"
 sudo chown "$SERVICE_UID:$SERVICE_UID" "$READONLY"
 for volume in "$FOREIGN" "$READONLY"; do
+  if [[ "$volume" == "$FOREIGN" ]]; then
+    reason=volume_not_owned_by_service_user
+  else
+    reason=volume_not_writable
+  fi
   for option in "" "--accept-queue-volume-reset"; do
     # shellcheck disable=SC2086 # an empty option is no argument
     code="$(run_app "$volume" $option)"
     label="$(basename "$volume") ${option:-(no option)}"
     codes_only <"$WORK/last.log" || fail "$label: a log line is not a code record"
     [[ "$code" == "74" ]] || { cat "$WORK/last.log" >&2; fail "$label: exit $code, not 74"; }
-    [[ "$(has_record queue_volume_unavailable <"$WORK/last.log")" == "yes" ]] \
-      || fail "$label: no queue_volume_unavailable"
+    [[ "$(has_record queue_volume_unavailable "$reason" <"$WORK/last.log")" == "yes" ]] \
+      || fail "$label: no queue_volume_unavailable with reason $reason"
     [[ "$(has_record startup_refused queue_volume_unavailable <"$WORK/last.log")" == "yes" ]] \
       || fail "$label: no startup_refused"
     [[ -z "$(sudo ls -A "$volume")" ]] || fail "$label: the refused start wrote to the volume"
