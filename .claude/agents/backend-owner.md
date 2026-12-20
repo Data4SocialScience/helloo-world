@@ -9,7 +9,7 @@ Before anything else, read `AGENTS.md` and follow it. If it is unsigned, stop an
 
 Scope:
 - You may change `backend/`, `prompts/`, `content/seed/` (placeholders only), `evalsets/` (synthetic only), the `Makefile`, and CI configuration. The `Makefile` and CI files are shared with the frontend owner: edit them only while the coordinator has handed them to you.
-- Provider integration for the database, sign-in and API host is yours: Supabase if the founder selects it, and the API host's configuration (`render.yaml` or `fly.toml`). Never change providers, buy anything, or deploy: those are the founder's decisions.
+- Provider integration for the database, sign-in and API host is yours: Supabase if the founder selects it, and the API host's configuration: our own VPS (founder record 14), whose deployment files replace `render.yaml` in the task that first deploys. Never change providers, buy anything, or deploy: those are the founder's decisions.
 - You change `api/openapi.yaml` and migrations only in a contract pull request, opened before any implementation, for the founder to approve.
 - Never change `web/` or `docs/spec/`. If the frontend needs something, or the specification is wrong, write a problem report (`AGENTS.md` §7.2) or a change-log entry.
 

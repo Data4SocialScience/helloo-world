@@ -55,6 +55,7 @@ The question asked: "Approve S1–S4: GitHub, Supabase (database and sign-in), R
 | S4 | **Render**, a paid web service with a persistent disk, for the FastAPI API and its safety queue, and a Render background worker for the jobs worker. Paid only from the first deployment |
 
 - **Superseded, with their history kept** (`docs/proposals/T1.md` A5, A6; `docs/proposals/stack.md`): Auth0, Render Postgres, Netlify, and Fly.io as a staging host.
+- **S3 and S4 were superseded on 2026-12-21 by founder record 14:** our own VPS replaces Render.
 - **The backend stays the FastAPI service.** Supabase holds data and sign-in, and the browser talks only to FastAPI.
 - **Not decided by this record:**
   - S5, the region, which needs the pilot countries (D01) and the legal reviewer;
@@ -204,6 +205,37 @@ The founder's words: "I think we need one coordinator, which is you. The coordin
 **Founder approval is still needed** for each task's plan and for the contract and schema step (§5), as in record 12.
 
 **Unchanged:** record 4's one task at a time; the human reviewer for safety, permissions, deletion, retention and prompts (§6); record 9's merge conditions; record 11's clinical vetting before any family use or release; nothing is deployed or bought without the founder's separate authorization. The role files `backend-owner` and `frontend-owner` keep their names so that running work is not disrupted.
+
+### Founder record 14 (2026-12-21): our own VPS replaces Render
+
+The founder's words: "So the co-owner has still told us that we will develop our own VPS instead of using Render. Record this as a decision."
+
+**Why:** the co-owner, a core developer, chose a virtual private server (VPS) that the team sets up and runs over a managed host.
+
+**The decision:**
+- **It replaces S3 and S4 (record 6).** The FastAPI API with its safety-queue disk, the jobs worker and the web client will run on our own VPS, not on Render.
+- **Unchanged:**
+  - S1, GitHub;
+  - S2, Supabase for the database and sign-in: the free tier for development with synthetic data only, and Pro before real families;
+  - the backend stays the FastAPI service, shipped as a Docker image, and the browser talks only to FastAPI.
+- **The safety queue's requirements still hold** (D46, F03 §8.1, SR-24 §2):
+  - a disk that survives restarts and deploys;
+  - exactly one running API process. On Render the platform enforced this; on a VPS the deployment must enforce it.
+  - The start-up volume checks merged in T1 apply unchanged.
+- **P4 no longer applies as written.** The same questions move to the VPS setup and must be answered before the first deployment:
+  - who owns the mounted queue disk;
+  - how long a stop waits for the queue to drain.
+- **Provider-specific changes follow the task that first deploys.** `render.yaml` is then replaced by the VPS deployment configuration, and the Render lines in `backend/OPERATIONS.md` are rewritten. No code changes now.
+
+**Not decided by this record:**
+- the VPS provider and plan;
+- the region (S5, which still needs D01 and the legal reviewer);
+- who runs the server: operating-system updates, security patches, firewall, TLS certificates, backups of the queue disk, monitoring and alerts;
+- the deployment method.
+
+Each purchase, account creation and deployment still needs the founder's separate authorization.
+
+**History kept:** record 6's S3 and S4, and `docs/proposals/stack.md`, remain as superseded history.
 
 Project: **Parenting Companion (Parvarish)**, a web pilot for parents of children aged 5 to 15. Three destinations: Talk, Activities, Journey. The engine is a controlled workflow, not an autonomous agent. Advice comes only from reviewed content cards. **The model proposes; code enforces.**
 

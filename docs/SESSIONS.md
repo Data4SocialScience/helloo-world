@@ -55,7 +55,7 @@ The evaluator's findings go straight to the owner, with no new plan. The coordin
 |---|---|---|
 | `backend/`, `prompts/`, `content/seed/`, `evalsets/` | Backend owner | |
 | `api/openapi.yaml`, `backend/migrations/` | Backend owner, **contract pull request only** | Founder approves before code |
-| Provider integration for the database, sign-in and API host (Supabase, if chosen; `render.yaml` or `fly.toml`) | Backend owner | A separate specialist is proposed only if the work outgrows one owner (see below) |
+| Provider integration for the database, sign-in and API host (Supabase; the VPS deployment configuration, founder record 14, which replaces `render.yaml` when the first deploy is built) | Backend owner | A separate specialist is proposed only if the work outgrows one owner (see below) |
 | `web/`; web hosting configuration (`netlify.toml`, if chosen) | Frontend owner | |
 | `Makefile`, `.github/workflows/` | Shared: the backend owner by default; the frontend owner adds the web targets and the web CI job | The coordinator hands the file to one owner at a time |
 | `e2e/`, `run-records/` | Test runner | Run records are evidence; nobody edits them by hand |
