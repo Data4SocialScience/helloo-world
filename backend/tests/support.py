@@ -22,6 +22,7 @@ CONTRACT = REPO / "api" / "openapi.yaml"
 # Exit codes the process uses (app/__main__.py).
 EXIT_USAGE = 64
 EXIT_UNAVAILABLE = 69
+EXIT_SOFTWARE = 70
 EXIT_VOLUME_UNAVAILABLE = 74
 EXIT_VOLUME_RESET = 73
 EXIT_LOCK_HELD = 75
@@ -76,6 +77,22 @@ def log_events(stderr: str) -> list[dict[str, Any]]:
             except json.JSONDecodeError:
                 continue
     return events
+
+
+def assert_codes_only(stderr: str) -> list[dict[str, Any]]:
+    """Every non-empty stderr line is one JSON log record with a code (SR-21):
+    no traceback, usage text or other free text. Returns the records."""
+    records: list[dict[str, Any]] = []
+    for line in stderr.splitlines():
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            raise AssertionError(f"not a log record: {line[:200]!r}") from None
+        assert isinstance(record, dict) and isinstance(record.get("code"), str), line
+        records.append(record)
+    return records
 
 
 def port_open(port: int) -> bool:

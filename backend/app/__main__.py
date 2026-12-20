@@ -7,10 +7,17 @@ is bound. On a drain (SIGTERM), `run()` returns normally and the
 clean-shutdown marker is written last, only if the drain completed with
 nothing cancelled (IR-07).
 
+Every failure leaves only code records on stderr (SR-21): a usage error
+does not print argparse's usage text, and an unexpected error after the
+configuration check is logged as its exception type, never a traceback
+(independent T1 review, F7).
+
 Exit codes (backend/OPERATIONS.md):
   0   drained and stopped
-  64  usage: the reset option given on an intact volume
+  64  usage: an unknown or malformed argument (argparse's own exit code 2 is
+      never used), or the reset option given on an intact volume
   69  the port could not be bound (or the app failed its start-up)
+  70  unexpected error after the configuration check
   73  queue volume reset refused: the operator option is needed
   74  queue volume unusable
   75  admission lock held by another process
@@ -23,29 +30,50 @@ import argparse
 import os
 import sys
 from pathlib import Path
+from typing import NoReturn
 
-from app.core.config import ConfigError, load_settings
+from app.core.config import ConfigError, Settings, load_settings
 from app.core.log import log_event, route_library_logs
 
 EXIT_OK = 0
 EXIT_USAGE = 64
 EXIT_UNAVAILABLE = 69
+EXIT_SOFTWARE = 70
 EXIT_VOLUME_RESET = 73
 EXIT_VOLUME_UNAVAILABLE = 74
 EXIT_LOCK_HELD = 75
 EXIT_CONFIG = 78
 
 
+class _UsageError(Exception):
+    pass
+
+
+class _Parser(argparse.ArgumentParser):
+    """argparse prints its usage text, which repeats the arguments, and exits
+    2. Raise instead, so main() logs a code and exits 64."""
+
+    def error(self, message: str) -> NoReturn:
+        raise _UsageError()
+
+
+class _Progress:
+    """Whether start-up completed, for the code of an unexpected error."""
+
+    started = False
+
+
 def main(argv: list[str] | None = None) -> int:
     route_library_logs()
-    parser = argparse.ArgumentParser(prog="python -m app")
-    parser.add_argument(
-        "--accept-queue-volume-reset",
-        action="store_true",
-        help="Record that the queue volume was replaced or is new (F03-X19). "
-        "Unconfirmed entries on a lost volume are a permanent loss.",
-    )
-    args = parser.parse_args(argv)
+    # F03-X19 requires the full reset option. Keep all usage errors code-only (SR-21).
+    parser = _Parser(prog="python -m app", allow_abbrev=False, add_help=False)
+    parser.add_argument("--accept-queue-volume-reset", action="store_true")
+    try:
+        args = parser.parse_args(argv)
+    except _UsageError:
+        log_event("usage_invalid", "error")
+        log_event("startup_refused", "error", reason="usage_invalid")
+        return EXIT_USAGE
 
     try:
         settings = load_settings(os.environ)
@@ -65,6 +93,21 @@ def main(argv: list[str] | None = None) -> int:
         log_event("startup_refused", "error", reason="config_invalid")
         return EXIT_CONFIG
 
+    progress = _Progress()
+    try:
+        return _run(settings, args.accept_queue_volume_reset, progress)
+    except Exception as error:  # noqa: BLE001 - a traceback could print free text
+        if progress.started:
+            log_event("process_failed", "error", exception=type(error).__name__)
+        else:
+            log_event("startup_failed", "error", exception=type(error).__name__)
+            log_event("startup_refused", "error", reason="startup_failed")
+        return EXIT_SOFTWARE
+
+
+def _run(settings: Settings, accept_reset: bool, progress: _Progress) -> int:
+    """Everything after the configuration check. An exception escaping here is
+    logged by main() as a code; exits are returned as codes."""
     # Imported only after validation: the volume layer needs fcntl (Linux).
     from app.core.volume import (
         AdmissionLockHeld,
@@ -75,9 +118,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     try:
-        volume = QueueVolume.open(
-            Path(settings.queue_volume_path), accept_reset=args.accept_queue_volume_reset
-        )
+        volume = QueueVolume.open(Path(settings.queue_volume_path), accept_reset=accept_reset)
     except VolumeResetRefused as error:
         log_event("queue_volume_reset", "error", missing=",".join(error.missing))
         log_event("startup_refused", "error", reason="queue_volume_reset")
@@ -100,17 +141,27 @@ def main(argv: list[str] | None = None) -> int:
     if volume.unclean_restart:
         log_event("unclean_restart", "error", boot=volume.boot_number)
 
-    from app.api import InFlight, create_app
-    from app.server import build_server, drain_completed
+    def on_started() -> None:
+        progress.started = True
+        log_event("startup_complete", boot=volume.boot_number)
 
-    app = InFlight(create_app())
-    server = build_server(
-        app,
-        host=settings.bind_host,
-        port=settings.port,
-        drain_timeout_s=settings.drain_timeout_s,
-        on_started=lambda: log_event("startup_complete", boot=volume.boot_number),
-    )
+    try:
+        from app.api import InFlight, create_app
+        from app.server import build_server, drain_completed
+
+        app = InFlight(create_app())
+        server = build_server(
+            app,
+            host=settings.bind_host,
+            port=settings.port,
+            drain_timeout_s=settings.drain_timeout_s,
+            on_started=on_started,
+        )
+    except BaseException:
+        # No clean-shutdown marker; main() logs the error as a code.
+        volume.close()
+        raise
+
     try:
         server.run()
     except SystemExit:

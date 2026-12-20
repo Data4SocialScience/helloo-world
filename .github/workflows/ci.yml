@@ -21,7 +21,7 @@ jobs:
       TESTED_SHA: ${{ github.sha }}
       RUN_OPERATOR: github-actions
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install uv (approved tooling, pinned)
         run: pipx install uv==0.12.17
@@ -40,7 +40,7 @@ jobs:
 
       - name: Upload run records (IR-12)
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: run-records
           path: run-records/out/
@@ -49,6 +49,22 @@ jobs:
       - name: make db-down
         if: always()
         run: make db-down
+
+  # Builds the production image from backend/Dockerfile and smoke-tests it
+  # (independent T1 review, F4): no test hooks or dev packages in the image;
+  # starts as uid 10001 with the test configuration; an unwritable or foreign
+  # queue volume exits 74 (queue_volume_unavailable). Nothing is pushed.
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build backend/Dockerfile
+        run: docker build --file backend/Dockerfile --tag parvarish-api:ci .
+
+      - name: Smoke-test the image
+        run: bash backend/scripts/smoke_image.sh parvarish-api:ci
 
   web:
     runs-on: ubuntu-24.04

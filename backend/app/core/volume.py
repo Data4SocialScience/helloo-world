@@ -2,6 +2,12 @@
 
 At start, before any request is admitted:
 
+0. The volume folder must be owned by, and writable by, the service user.
+   A host's disk mounted over the image's folder hides that folder and may
+   carry its own owner, so this is checked rather than assumed. If not, the
+   start is refused with `queue_volume_unavailable` before anything else,
+   so an operator is never told to record a reset for a disk the service
+   cannot use (independent T1 review, F4).
 1. If `admission.lock` exists, it is opened (never created) and an exclusive
    non-blocking `flock` is taken on it first, held for the life of the
    process. Not obtained: refuse with `admission_lock_held`, admit nothing,
@@ -12,11 +18,18 @@ At start, before any request is admitted:
    unless the operator gives the explicit reset option. A first start on an
    empty volume is treated the same way, so the reset is always recorded.
    With the option and no lock file, the lock file is created, then locked.
-3. The boot counter is incremented, written and flushed once.
-4. The clean-shutdown marker is removed. If it was absent, the previous
-   process did not drain: `unclean_restart` (F03-X17).
+3. The previous boot counter must be a decimal number from 1 to 2**63 - 2
+   in at most 32 bytes. Invalid contents (`boot_counter_invalid`) and I/O
+   errors (`boot_counter_unreadable`) both cause `queue_volume_unavailable`
+   before anything on the volume changes.
+4. The previous process drained only if the clean-shutdown marker exists and
+   names the previous boot number. Otherwise: `unclean_restart` (F03-X17).
+   A marker naming an earlier boot is stale (independent T1 review, F5).
+5. The marker is removed and the removal flushed, and only then is the new
+   boot counter written and flushed, once. A start that fails between the
+   two therefore leaves no marker, and the next start is unclean (F5).
 
-On drain, the clean-shutdown marker is written last.
+On drain, the clean-shutdown marker is written last, naming this boot.
 
 DECISION_PENDING: D46 (single admitting process; built for T1 under the brief,
 not approved).
@@ -34,8 +47,12 @@ from pathlib import Path
 LOCK_FILE = "admission.lock"
 BOOT_COUNTER_FILE = "boot_counter"
 CLEAN_SHUTDOWN_FILE = "clean_shutdown"
-_REQUIRED = (LOCK_FILE, BOOT_COUNTER_FILE)
+_REQUIRED = {LOCK_FILE: "lock_file_unopenable", BOOT_COUNTER_FILE: "boot_counter_unreadable"}
 _PRIVATE = 0o600
+# The counter and the marker hold one decimal number. Read at most this many
+# bytes, so an oversized file is refused without being read in full.
+_MAX_NUMBER_BYTES = 32
+_MAX_BOOT = 2**63 - 1
 
 
 class VolumeError(Exception):
@@ -105,14 +122,46 @@ def _lock(fd: int) -> None:
         raise VolumeUnavailable("lock_failed") from exc
 
 
-def _read_boot_counter(path: Path) -> int | None:
+def _missing_files(path: Path) -> list[str]:
+    """Only confirmed absence can justify a reset (F03-X19)."""
+    missing = []
+    for name, reason in _REQUIRED.items():
+        try:
+            (path / name).stat()
+        except FileNotFoundError:
+            missing.append(name)
+        except OSError as exc:
+            raise VolumeUnavailable(reason) from exc
+    return missing
+
+
+def _read_number(path: Path) -> int | None:
+    """Return None for invalid contents. The caller handles I/O errors."""
+    with path.open("rb") as file:
+        data = file.read(_MAX_NUMBER_BYTES + 1)
+    if len(data) > _MAX_NUMBER_BYTES:
+        return None
+    text = data.strip()
+    # bytes.isdigit() is true for ASCII digits only.
+    if not text.isdigit():
+        return None
+    value = int(text)
+    if not 1 <= value < _MAX_BOOT:
+        return None
+    return value
+
+
+def _check_service_user_access(path: Path) -> None:
+    """The folder is owned by this process's user and it may write there."""
     try:
-        text = path.read_text(encoding="ascii").strip()
-    except (OSError, UnicodeDecodeError):
-        return None
-    if not text.isdigit() or int(text) < 1:
-        return None
-    return int(text)
+        owner = path.stat().st_uid
+    except OSError as exc:
+        raise VolumeUnavailable("not_a_directory") from exc
+    if owner != os.geteuid():
+        raise VolumeUnavailable("volume_not_owned_by_service_user")
+    effective = os.access in os.supports_effective_ids
+    if not os.access(path, os.R_OK | os.W_OK | os.X_OK, effective_ids=effective):
+        raise VolumeUnavailable("volume_not_writable")
 
 
 @dataclass
@@ -127,6 +176,7 @@ class QueueVolume:
     def open(cls, path: Path, accept_reset: bool) -> QueueVolume:
         if not path.is_dir():
             raise VolumeUnavailable("not_a_directory")
+        _check_service_user_access(path)
 
         # If the lock file exists, take the lock before looking at anything
         # else: another process may hold it while it records its own reset
@@ -136,7 +186,7 @@ class QueueVolume:
         if lock_fd is not None:
             _lock(lock_fd)
         try:
-            missing = [name for name in _REQUIRED if not (path / name).exists()]
+            missing = _missing_files(path)
             if missing and not accept_reset:
                 # Refused before anything is written to the volume.
                 raise VolumeResetRefused(missing)
@@ -165,16 +215,27 @@ class QueueVolume:
                 boot = 1
                 unclean = False
             else:
-                previous = _read_boot_counter(path / BOOT_COUNTER_FILE)
+                try:
+                    previous = _read_number(path / BOOT_COUNTER_FILE)
+                except OSError as exc:
+                    raise VolumeUnavailable("boot_counter_unreadable") from exc
                 if previous is None:
                     raise VolumeUnavailable("boot_counter_invalid")
                 boot = previous + 1
-                unclean = not marker.exists()
+                # Clean only if the marker names the previous boot: a marker
+                # left by an earlier boot is stale (F5).
+                try:
+                    unclean = _read_number(marker) != previous
+                except OSError:
+                    # A missing or unreadable marker cannot prove a clean drain.
+                    unclean = True
             os.fchmod(lock_fd, _PRIVATE)
-            _write_durably(path / BOOT_COUNTER_FILE, f"{boot}\n")
+            # Remove the marker, durably, before the new counter is written:
+            # a start that fails in between must not look clean next time.
             if marker.exists():
                 marker.unlink()
                 _fsync_dir(path)
+            _write_durably(path / BOOT_COUNTER_FILE, f"{boot}\n")
         except OSError as exc:
             os.close(lock_fd)
             raise VolumeUnavailable("volume_write_failed") from exc

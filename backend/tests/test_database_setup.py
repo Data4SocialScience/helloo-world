@@ -62,3 +62,101 @@ def test_postgres_major_version_matches_the_host_choice() -> None:
     with psycopg.connect(_url()) as conn:
         version = conn.info.server_version
     assert version // 10000 == 17
+
+
+# --- Independent T1 review, F9: the runner's apply path, and the role check ---
+
+
+def _non_migrator_url() -> str:
+    url = os.environ.get("NON_MIGRATOR_DATABASE_URL")
+    assert url, "NON_MIGRATOR_DATABASE_URL is not set; run through `make test`"
+    return url
+
+
+def _probe_migration(directory: Path) -> tuple[str, str]:
+    """A temporary migration creating a uniquely named table. Returns the
+    file name (the version recorded) and the table name."""
+    import uuid
+
+    table = f"t1_probe_{uuid.uuid4().hex[:12]}"
+    name = f"9001_{table}.sql"
+    directory.mkdir(exist_ok=True)
+    (directory / name).write_text(
+        f"CREATE TABLE app.{table} (id integer PRIMARY KEY);\n", encoding="utf-8"
+    )
+    return name, table
+
+
+def _state(version: str, table: str) -> tuple[bool, bool, str | None]:
+    """(bookkeeping table exists, version recorded, owner of the probe table)."""
+    import psycopg
+
+    with psycopg.connect(_url(), autocommit=True) as conn:
+        row = conn.execute("SELECT to_regclass('app.schema_migrations')").fetchone()
+        bookkeeping = row is not None and row[0] is not None
+        recorded = False
+        if bookkeeping:
+            recorded = (
+                conn.execute(
+                    "SELECT 1 FROM app.schema_migrations WHERE version = %s", (version,)
+                ).fetchone()
+                is not None
+            )
+        owner = conn.execute(
+            "SELECT tableowner FROM pg_tables WHERE schemaname = 'app' AND tablename = %s",
+            (table,),
+        ).fetchone()
+    return bookkeeping, recorded, (str(owner[0]) if owner else None)
+
+
+def _clean_up(version: str, table: str, bookkeeping_before: bool) -> None:
+    import psycopg
+    from psycopg import sql
+
+    with psycopg.connect(_url(), autocommit=True) as conn:
+        conn.execute(sql.SQL("DROP TABLE IF EXISTS app.{}").format(sql.Identifier(table)))
+        if conn.execute("SELECT to_regclass('app.schema_migrations')").fetchone() != (None,):
+            if bookkeeping_before:
+                conn.execute("DELETE FROM app.schema_migrations WHERE version = %s", (version,))
+            else:
+                conn.execute("DROP TABLE app.schema_migrations")
+
+
+def test_P6_migrate_applies_a_temporary_migration_as_migrator(tmp_path: Path) -> None:
+    migrations = tmp_path / "migrations"
+    version, table = _probe_migration(migrations)
+    bookkeeping_before, _, _ = _state(version, table)
+    try:
+        first = _migrate(migrations)
+        assert first.returncode == 0, first.stderr
+        assert f"applied {version}" in first.stdout
+        bookkeeping, recorded, owner = _state(version, table)
+        assert bookkeeping and recorded
+        assert owner == "migrator", "the migration ran as the migrator role"
+
+        again = _migrate(migrations)
+        assert again.returncode == 0, again.stderr
+        assert "applied" not in again.stdout, "an applied migration is not applied twice"
+    finally:
+        _clean_up(version, table, bookkeeping_before)
+
+
+def test_P6_migrate_refuses_a_connection_not_made_as_migrator(tmp_path: Path) -> None:
+    migrations = tmp_path / "migrations"
+    version, table = _probe_migration(migrations)
+    bookkeeping_before, _, _ = _state(version, table)
+    try:
+        result = subprocess.run(
+            [sys.executable, "scripts/migrate.py", "--migrations", str(migrations)],
+            cwd=BACKEND,
+            env={**os.environ, "MIGRATOR_DATABASE_URL": _non_migrator_url()},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 1, result.stdout
+        assert "migrations run only as 'migrator'" in result.stderr
+        assert "applied" not in result.stdout
+        assert _state(version, table) == (bookkeeping_before, False, None), "nothing applied"
+    finally:
+        _clean_up(version, table, bookkeeping_before)

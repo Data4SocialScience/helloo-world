@@ -21,7 +21,9 @@ from tests.support import (
     EXIT_UNAVAILABLE,
     EXIT_USAGE,
     EXIT_VOLUME_RESET,
+    EXIT_VOLUME_UNAVAILABLE,
     AppProcess,
+    assert_codes_only,
     base_env,
     port_open,
 )
@@ -180,6 +182,20 @@ def test_IR07_missing_marker_raises_unclean_restart(tmp_path: Path) -> None:
         assert after.terminate() == 0
 
 
+def test_IR07_unreadable_marker_raises_unclean_restart(tmp_path: Path) -> None:
+    queue = _initialised_volume(tmp_path)
+    marker = queue / "clean_shutdown"
+    marker.chmod(0o000)
+    after = _app(tmp_path, queue, "after").start()
+    try:
+        assert after.wait_healthy_or_exit(), after.codes()
+        assert "unclean_restart" in after.codes()
+        assert not marker.exists()
+    finally:
+        assert after.terminate() == 0
+    assert marker.read_bytes() == (queue / "boot_counter").read_bytes()
+
+
 def test_lock_and_counter_files_are_private_to_the_service_user(tmp_path: Path) -> None:
     """F03 section 8.1: written and readable only by the service user."""
     queue = _initialised_volume(tmp_path)
@@ -239,3 +255,190 @@ def test_port_in_use_exits_unavailable_without_starting(tmp_path: Path) -> None:
         assert "unclean_restart" in after.codes()
     finally:
         assert after.terminate() == 0
+
+
+# --- Independent T1 review, F5: a stale clean-shutdown marker -----------------
+
+
+def test_IR07_marker_from_an_earlier_boot_counts_as_unclean(tmp_path: Path) -> None:
+    """A marker names the boot that drained. If boot 2 wrote its counter and
+    then died before removing boot 1's marker, the marker left on the volume
+    is boot 1's: boot 2 did not drain, so the next start is unclean."""
+    queue = _initialised_volume(tmp_path)
+    assert (queue / "clean_shutdown").read_text(encoding="utf-8").strip() == "1"
+    (queue / "boot_counter").write_text("2\n", encoding="utf-8")
+
+    after = _app(tmp_path, queue, "after").start()
+    try:
+        assert after.wait_healthy_or_exit(), after.codes()
+        assert "unclean_restart" in after.codes()
+    finally:
+        assert after.terminate() == 0
+
+
+def test_IR07_marker_is_removed_before_the_boot_counter_is_written(tmp_path: Path) -> None:
+    """The start fails while writing the new boot counter (its temporary file
+    cannot be created). The old marker must already be gone, so the next start
+    does not take the failed start for a clean shutdown."""
+    queue = _initialised_volume(tmp_path)
+    blocker = queue / "boot_counter.tmp"
+    blocker.mkdir()
+
+    failed = _app(tmp_path, queue, "failed").start()
+    assert failed.wait_healthy_or_exit() is False
+    assert failed.wait_exit() == EXIT_VOLUME_UNAVAILABLE
+    _assert_refused_without_admitting(failed)
+    assert not (queue / "clean_shutdown").exists(), "marker removed before the counter write"
+
+    blocker.rmdir()
+    after = _app(tmp_path, queue, "after").start()
+    try:
+        assert after.wait_healthy_or_exit(), after.codes()
+        assert "unclean_restart" in after.codes()
+    finally:
+        assert after.terminate() == 0
+
+
+# --- Independent T1 review, F7: a corrupt or oversized boot counter ----------
+
+CORRUPT_COUNTERS: list[tuple[str, bytes]] = [
+    ("text", b"garbage\n"),
+    ("empty", b""),
+    ("zero", b"0\n"),
+    ("negative", b"-3\n"),
+    ("binary", b"\xff\xfe\x00"),
+    # More digits than int() accepts by default (4300): used to raise ValueError
+    ("oversized", b"9" * 5000 + b"\n"),
+    # Parses, but no real counter gets there; refused rather than carried on
+    ("beyond_64_bit", b"9" * 30 + b"\n"),
+]
+
+
+@pytest.mark.parametrize(
+    ("case", "content"), CORRUPT_COUNTERS, ids=[c for c, _ in CORRUPT_COUNTERS]
+)
+def test_IR07_corrupt_boot_counter_exits_volume_unavailable_as_codes_only(
+    tmp_path: Path, case: str, content: bytes
+) -> None:
+    queue = _initialised_volume(tmp_path)
+    (queue / "boot_counter").write_bytes(content)
+    marker = (queue / "clean_shutdown").read_bytes()
+
+    refused = _app(tmp_path, queue, "refused").start()
+    assert refused.wait_healthy_or_exit() is False
+    assert refused.wait_exit() == EXIT_VOLUME_UNAVAILABLE
+    records = assert_codes_only(refused.log_path.read_text(encoding="utf-8", errors="replace"))
+    assert any(
+        r["code"] == "queue_volume_unavailable" and r.get("reason") == "boot_counter_invalid"
+        for r in records
+    ), records
+    _assert_refused_without_admitting(refused)
+    # Refused before anything on the volume changed.
+    assert (queue / "boot_counter").read_bytes() == content
+    assert (queue / "clean_shutdown").read_bytes() == marker
+
+
+def test_IR07_unreadable_boot_counter_refuses_start_without_reset(tmp_path: Path) -> None:
+    queue = _initialised_volume(tmp_path)
+    counter = queue / "boot_counter"
+    before = {p.name: p.read_bytes() for p in queue.iterdir()}
+    counter.chmod(0o000)
+    try:
+        refused = _app(tmp_path, queue, "refused").start()
+        assert refused.wait_healthy_or_exit() is False
+        assert refused.wait_exit() == EXIT_VOLUME_UNAVAILABLE
+        _assert_refused_without_admitting(refused)
+        records = assert_codes_only(refused.log_path.read_text(encoding="utf-8"))
+        assert [(r["code"], r.get("reason")) for r in records] == [
+            ("queue_volume_unavailable", "boot_counter_unreadable"),
+            ("startup_refused", "queue_volume_unavailable"),
+        ]
+    finally:
+        counter.chmod(0o600)
+    assert {p.name: p.read_bytes() for p in queue.iterdir()} == before
+
+
+def test_IR07_boot_counter_stat_error_is_unreadable_and_releases_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import errno
+    import os
+
+    from app.core.volume import QueueVolume, VolumeUnavailable
+
+    queue = _initialised_volume(tmp_path)
+    before = _volume_state(queue)
+    counter = queue / "boot_counter"
+    stat = Path.stat
+
+    def fail_counter_stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        if path == counter:
+            raise OSError(errno.EIO, "synthetic I/O failure")
+        return stat(path, follow_symlinks=follow_symlinks)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "stat", fail_counter_stat)
+        with pytest.raises(VolumeUnavailable) as raised:
+            QueueVolume.open(queue, accept_reset=False)
+        assert raised.value.reason == "boot_counter_unreadable"
+    assert _volume_state(queue) == before
+    retry = QueueVolume.open(queue, accept_reset=False)
+    retry.close()
+
+
+# --- Independent T1 review, F4: the volume must be writable by the service user
+
+
+@pytest.mark.parametrize("initialised", [False, True], ids=["empty", "initialised"])
+@pytest.mark.parametrize("option", [[], [RESET]], ids=["plain", "reset_option"])
+def test_IR02_unwritable_volume_exits_volume_unavailable(
+    tmp_path: Path, initialised: bool, option: list[str]
+) -> None:
+    """A mounted disk hides the image's own folder, so the service user may not
+    be able to write to it. That is reported as an unusable volume, before the
+    reset check, so an operator is never told to record a reset instead."""
+    if initialised:
+        queue = _initialised_volume(tmp_path)
+    else:
+        queue = tmp_path / "queue"
+        queue.mkdir()
+    before = sorted(p.name for p in queue.iterdir())
+    queue.chmod(0o500)
+    try:
+        refused = _app(tmp_path, queue, "refused", option).start()
+        assert refused.wait_healthy_or_exit() is False
+        assert refused.wait_exit() == EXIT_VOLUME_UNAVAILABLE
+        records = assert_codes_only(refused.log_path.read_text(encoding="utf-8"))
+        assert any(
+            r["code"] == "queue_volume_unavailable" and r.get("reason") == "volume_not_writable"
+            for r in records
+        ), records
+        _assert_refused_without_admitting(refused)
+        assert sorted(p.name for p in queue.iterdir()) == before
+    finally:
+        queue.chmod(0o700)
+
+
+@pytest.mark.parametrize("option", [False, True], ids=["plain", "reset_option"])
+def test_IR02_volume_not_owned_by_the_service_user_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, option: bool
+) -> None:
+    """Ownership cannot be changed without root in CI, so the process's user id
+    is made to differ from the directory owner's instead. The Docker smoke test
+    (backend/scripts/smoke_image.sh) checks the real case with uid 10001."""
+    import os
+
+    from app.core import volume
+
+    queue = tmp_path / "queue"
+    queue.mkdir(mode=0o700)
+    # Read before patching: volume.os is the os module itself, so the patch
+    # below replaces os.geteuid everywhere for the rest of this test.
+    real = os.geteuid()
+    assert queue.stat().st_uid == real, "the folder belongs to the test's own user"
+    other = real + 1
+    monkeypatch.setattr(volume.os, "geteuid", lambda: other)
+    with pytest.raises(volume.VolumeUnavailable) as raised:
+        volume.QueueVolume.open(queue, accept_reset=option)
+    assert raised.value.reason == "volume_not_owned_by_service_user"
+    assert list(queue.iterdir()) == []
