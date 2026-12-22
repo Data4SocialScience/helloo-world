@@ -113,7 +113,7 @@ The founder's words: "Yes, you can merge every without asking every time."
 
 - **This replaces the per-pull-request authorization in founder record 5.** The coordinator may merge any pull request without asking, when all of these hold:
   - CI is green at the head commit;
-  - for code, a fresh evaluator's verdict is Solid or Strong;
+  - for code, a fresh evaluator's verdict is Solid or Strong (narrowed on 2026-12-21 by founder record 15: tier 3 changes and a task's last pull request);
   - any human review that `AGENTS.md` §6 or TD §7 requires (safety, permissions, deletion, retention, prompts) has been done by the named reviewer.
 - **Unchanged:**
   - owners and other agents never merge;
@@ -166,7 +166,7 @@ The founder's words: "Actually, please record this that you are the coordinator,
 3. **Rules check.** The coordinator checks the plan once, against the brief, this file, the open decisions and the other owner's files. It reports "fits", or lists what is out of bounds. It does not redesign or rewrite the plan: the owner revises it.
 4. **Approval.** The founder approves the plan in the founder's own words, recorded in the plan file, and tells the owner to build.
 5. **Build.** The owner builds to the plan. A change of substance is written into the plan file and named in the pull request.
-6. **Review and merge.** A fresh evaluator reviews each pull request. The evaluator's findings go straight to the owner, with no new plan and no approval round. The coordinator merges under record 9.
+6. **Review and merge.** A fresh evaluator reviews each pull request (since founder record 15: only tier 3 changes, plus one review of each task's combined work at its end). The evaluator's findings go straight to the owner, with no new plan and no approval round. The coordinator merges under record 9.
 
 **Founder approval is needed only** for each task's plan, and for the contract and schema step (§5). It is not needed for fixes made from an evaluator's review.
 
@@ -196,7 +196,7 @@ The founder's words: "I think we need one coordinator, which is you. The coordin
 1. **Coordinator.** Unchanged from record 12: task intents only, one rules check per plan, merges under record 9.
 2. **Three lanes, each with a lead, builders and fresh evaluators.**
    - **Frontend lane.** The frontend lead (role file `frontend-owner`) plans; a frontend builder implements; the frontend evaluator reviews.
-   - **Backend lane.** The backend lead (role file `backend-owner`) plans the whole backend task and owns the contract. Two builders implement: a **database builder** that changes only migrations, database roles, row-level security and Supabase configuration, and an **API builder** for the rest. They never edit the same files at once. The backend evaluator reviews every backend pull request; the **database evaluator** also reviews any pull request that touches migrations, roles, row-level security or Supabase configuration.
+   - **Backend lane.** The backend lead (role file `backend-owner`) plans the whole backend task and owns the contract. Two builders implement: a **database builder** that changes only migrations, database roles, row-level security and Supabase configuration, and an **API builder** for the rest. They never edit the same files at once. The backend evaluator reviews every backend pull request; the **database evaluator** also reviews any pull request that touches migrations, roles, row-level security or Supabase configuration. (Since founder record 15: one evaluator per review, chosen by the work, at the tiers that record sets.)
    - **Content lane.** The content lead, a clinical expert agent, plans content batches and runs a research agent and a drafting agent. A **fresh** academic-clinical-expert agent gates each batch into the content pack as Draft. The content lead never gates its own batches, and no agent gives clinical approval. Content roles live outside this public repository.
 3. **Builders** are subagents started by their lead from prompts the lead writes in its plan (record 12). They implement only their part, report to the lead, and keep no state.
 4. **Milestone auditor.** At each milestone exit, or when the founder asks, an independent agent reviews the plan, the product, the risks and the market, and changes nothing. Its report stays outside this repository and is listed in `coordination\REVIEWS.md`.
@@ -236,6 +236,26 @@ The founder's words: "So the co-owner has still told us that we will develop our
 Each purchase, account creation and deployment still needs the founder's separate authorization.
 
 **History kept:** record 6's S3 and S4, and `docs/proposals/stack.md`, remain as superseded history.
+
+### Founder record 15 (2026-12-21): evaluate by risk, not after every small piece
+
+The founder's words: "I don't want to be evaluated after every small task because this will waste my token. The evaluation should come only after uh, major work completion." The coordinator proposed the four tiers below. The founder's words: "So correct. So yes, recorded."
+
+**Why:** each evaluation costs the founder tokens, and the founder runs every evaluation (`coordination\AGENT-PROTOCOL.md` §6). Nothing is deployed and no family uses the app before clinical vetting (record 11), so most small changes carry little risk. Changes that could expose one family's records or weaken safety still need a review before they merge.
+
+**The tiers:**
+1. **No evaluator.** CI green at the head commit and the coordinator's check are enough for:
+   - documents, plans and non-executable design contracts;
+   - configuration pins and one-line fixes;
+   - fixes made from an earlier review's findings: the coordinator checks them against the findings list;
+   - content fixes after a gate: the coordinator checks them against the expert's issue list.
+2. **One evaluation at the end of each task.** When a task's last pull request is ready, one fresh evaluator reviews the task's combined work since the task began: the database evaluator for database work, otherwise the backend or frontend evaluator. One evaluator, not one per pull request and not two. Earlier pull requests of the task may merge under tier 1. The task is not done until the verdict is Solid or Strong; fixes to work already merged come in a fix pull request before the task closes.
+3. **Always evaluated before merging, whatever the size:** changes to family isolation, row-level security, roles, grants or permissions; deletion and retention; the safety route; the model's prompts. One fresh evaluator, chosen as in tier 2. The human review in §6 is still required.
+4. **Unchanged:** one academic-clinical-expert gate per content batch; the milestone auditor at milestone exits; the founder runs every evaluation from the coordinator's prompts; the §6 human review; the contract and schema approval (§5); nothing deploys without the founder's separate authorization.
+
+**Record 9 is narrowed accordingly.** Its condition "for code, a fresh evaluator's verdict is Solid or Strong" now applies to tier 3 changes and to a task's last pull request (tier 2). Its other conditions are unchanged.
+
+**Applied now:** T2's PR A (the brief and schema contract) is a non-executable design, tier 1: it needs the co-owner's SQL and row-level security review and the founder's approval of the contract (§5), but no evaluator. T2's PR B (migrations, roles and row-level security) is tier 3: the database evaluator reviews it.
 
 Project: **Parenting Companion (Parvarish)**, a web pilot for parents of children aged 5 to 15. Three destinations: Talk, Activities, Journey. The engine is a controlled workflow, not an autonomous agent. Advice comes only from reviewed content cards. **The model proposes; code enforces.**
 

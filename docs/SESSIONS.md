@@ -42,11 +42,11 @@ The evaluator's findings go straight to the owner, with no new plan. The coordin
 | Choose the next task | Proposes the next brief whose dependencies are done (Technical Design §7 order; `docs/spec/build-order.md`) | Issues the brief into `docs/briefs/` (founder record 4 approves MVP development; each brief is still issued one at a time) |
 | Launch the backend and frontend owners | Writes the work order (§1b): the logistics (role, branch, worktree, start command, files owned) and a **task intent** as the first message. Checks the owner's plan once against the rules (founder record 12) | Starts the session from the work order, approves the owner's plan in the founder's own words, and tells the coordinator "plan ready" and when the owner reports |
 | File ownership | Assigns it per task using the table below; never lets two sessions write the same file at once (`AGENTS.md` §7.4) | Resolves a conflict the coordinator cannot |
-| Independent review | For every pull request, writes the evaluator's work order or starts the evaluator as a subagent, always in a **fresh** session at the pull request's commit. Posts the review on the pull request, writes the owner's fix work order, and repeats until "Solid" or "Strong" | Starts the evaluator session when given a work order; reads the verdict; names the human reviewer for safety, permissions, deletion, retention or prompts |
+| Independent review | At the tiers in founder record 15 (tier 3 changes, and each task's combined work at its end), writes the evaluator's work order or starts the evaluator as a subagent, always in a **fresh** session at the pull request's commit. Posts the review on the pull request, writes the owner's fix work order, and repeats until "Solid" or "Strong" | Starts the evaluator session when given a work order; reads the verdict; names the human reviewer for safety, permissions, deletion, retention or prompts |
 | QA evidence | After the founder merges, writes the test runner's work order; collects its run records into `run-records/` and runs `make register-status` | Starts the test-runner session |
 | Status report | After each step, reports: which agents ran, task and branch, commit, commands run with results, review findings, open problem reports | — |
 | Approvals, deployments, purchases | **Never.** Prepares the approval request and records the founder's words when given | Approves contracts, schemas, decisions and patches; authorises any deployment or purchase |
-| Merges | Merges without asking when founder record 9's conditions hold: CI green at the head commit, a fresh evaluator's Solid or Strong verdict for code, and any required human review done. Quotes record 9 on the pull request, merges with a merge commit and logs it. (Record 9 replaced record 5's per-pull-request authorization) | Sets the merge rules; may merge any pull request personally |
+| Merges | Merges without asking when founder record 9's conditions hold: CI green at the head commit, a fresh evaluator's Solid or Strong verdict where founder record 15 requires one, and any required human review done. Quotes record 9 on the pull request, merges with a merge commit and logs it. (Record 9 replaced record 5's per-pull-request authorization) | Sets the merge rules; may merge any pull request personally |
 | Product code and technical plans | Never writes product code, tests, technical plans or implementation steps, and never writes the prompts for an owner's agents (founder record 12). (Kept as history: the T1 backend part was written by the main session before this section existed, and is independently reviewed) | — |
 
 ### File ownership
@@ -149,9 +149,10 @@ You pick the task brief
                 Frontend lead (fe-<task>) ──┘  the merged contract; each lead's builders implement
    │                                          (the frontend uses a mock built from the contract)
    ▼
-3. REVIEW       Each pull request → its evaluator, in a fresh session
-                Owner fixes → evaluator re-reviews, until "Solid" or "Strong"
-                Migrations, roles, RLS or Supabase config → also the database evaluator
+3. REVIEW       By risk (founder record 15), one fresh evaluator each time:
+                tier 3 changes before merging; each task's combined work at its end
+                Owner fixes → coordinator checks them against the findings
+                Migrations, roles, RLS or Supabase config → the database evaluator
                 Safety, permissions, deletion, retention or prompts → human review (AGENTS.md §6)
    │
    ▼
