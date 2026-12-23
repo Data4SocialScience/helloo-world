@@ -36,7 +36,7 @@ def _migrate(migrations: Path) -> subprocess.CompletedProcess[str]:
 
 
 def test_migrate_runs_as_migrator_and_applies_nothing_in_T1(tmp_path: Path) -> None:
-    result = _migrate(BACKEND / "migrations")
+    result = _migrate(tmp_path)
     assert result.returncode == 0, result.stderr
     assert "no migrations" in result.stdout
 
@@ -160,3 +160,32 @@ def test_P6_migrate_refuses_a_connection_not_made_as_migrator(tmp_path: Path) ->
         assert _state(version, table) == (bookkeeping_before, False, None), "nothing applied"
     finally:
         _clean_up(version, table, bookkeeping_before)
+
+
+def test_T2_01_real_migrations_installed_exactly_once() -> None:
+    import psycopg
+
+    folder = BACKEND / "migrations"
+    expected = sorted(p.name for p in folder.glob("*.sql"))
+    assert expected and expected[0].startswith("0001_")
+    with psycopg.connect(_url(), autocommit=True) as conn:
+        query = "SELECT version, applied_at FROM app.schema_migrations ORDER BY version"
+        before = conn.execute(query).fetchall()
+        assert [row[0] for row in before] == expected
+        result = _migrate(folder)
+        assert result.returncode == 0 and "applied" not in result.stdout
+        assert conn.execute(query).fetchall() == before
+
+
+def test_T2_01_failed_version_rolls_back_objects_and_bookkeeping(tmp_path: Path) -> None:
+    version, table = _probe_migration(tmp_path)
+    before = _state(version, table)
+    assert before == (True, False, None)
+    with (tmp_path / version).open("a", encoding="utf-8") as script:
+        script.write("SELECT 1 / 0;\n")
+    try:
+        result = _migrate(tmp_path)
+        assert result.returncode != 0 and "DivisionByZero" in result.stderr
+        assert _state(version, table) == before
+    finally:
+        _clean_up(version, table, before[0])
