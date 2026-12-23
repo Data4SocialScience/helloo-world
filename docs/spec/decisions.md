@@ -143,6 +143,7 @@ This table is the only authority on launching without a decision. A decision eit
 | D47 | **Blocks** | — (an accepted loss of safety records needs explicit approval) |
 | D48 | **Blocks** | — (retention of safety records and its loss need explicit approval) |
 | D49 | **Blocks** | — (the plan guarantee is weaker than the one stated in R4) |
+| D51 | **Blocks** | — |
 
 ## 3b. Safety-ordering decisions D46–D49, side by side (R6)
 
@@ -333,6 +334,8 @@ Until D43 is decided: no automatic hold; reports go to the queue; a reviewer can
 - Affected: SR-09 G3; F04-S04, §5.1, A24, A28, A30; F04-AC41, AC48–AC54. Blocks: Launch.
 
 **D45 — Accessibility target.** NEW, OPEN (C38). Recommendation: WCAG 2.2 level AA as the target, verified before launch. No conformance claim until verified. Affected: SR-23.
+
+**D51 — Answered questions.** Approved in principle, 21 December 2026 (§2). Record the answer including declined. Reuse only for the same family, child, incident, fact and question version while current. Declined supplies no fact. Expiry, replacement, repeat questions and safety exceptions remain open for founder approval before implementation. Affects DR-27, F02-A10, F03-S10 and F03-A05.
 
 ## 5. Closed decisions
 
