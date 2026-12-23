@@ -2,7 +2,9 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from queue import Queue
 from threading import Barrier
+from time import monotonic
 from uuid import uuid4
 
 import psycopg
@@ -302,6 +304,71 @@ def test_T2_06_cancelled_job_is_terminal(leased):
         ).fetchall()
 
 
+@pytest.mark.parametrize("cancel_first", [True, False])
+def test_T2_06_cancellation_serializes_with_completion(cancel_first):
+    """Prove overlap on the job row. Release the winner only after observing the lock wait."""
+    s = sample()
+    queue(s)
+    ready = Queue()
+
+    def stop(db):
+        return db.execute(
+            """UPDATE family.job SET state='cancelled',cancelled_at=now(),
+                   lease_token=NULL,lease_until=NULL WHERE id=%s AND state='running'""",
+            (s.job,),
+        ).rowcount
+
+    def complete(db):
+        with s.effect(db):
+            s.label(db, s.derived_label)
+
+    def contend():
+        with scoped(WORKER if cancel_first else APP, s.family) as db:
+            db.execute("SET LOCAL lock_timeout='20s'")
+            ready.put(db.info.backend_pid)
+            if cancel_first:
+                complete(db)
+                return None
+            return stop(db)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with scoped(APP if cancel_first else WORKER, s.family) as holder:
+            if cancel_first:
+                assert stop(holder) == 1
+            else:
+                complete(holder)
+            blocked = pool.submit(contend)
+            pid = ready.get(timeout=10)
+            deadline = monotonic() + 10
+            while (
+                holder.info.backend_pid
+                not in holder.execute("SELECT pg_blocking_pids(%s)", (pid,)).fetchone()[0]
+            ):
+                if blocked.done():
+                    blocked.result()
+                    pytest.fail("Contender finished without serializing on the job")
+                if monotonic() >= deadline:
+                    pytest.fail("Did not observe a lock wait on the winning transaction")
+
+        if cancel_first:
+            with pytest.raises(INVALID):
+                blocked.result(timeout=10)
+        else:
+            assert blocked.result(timeout=10) == 0
+
+    with scoped(APP, s.family) as db:
+        assert db.execute("SELECT state FROM family.job").fetchall() == [
+            ("cancelled" if cancel_first else "done",)
+        ]
+        effects = db.execute("SELECT job FROM family.job_effect").fetchall()
+        labels = db.execute("SELECT id FROM family.derived_label").fetchall()
+        assert effects == ([] if cancel_first else [(s.job,)])
+        assert labels == ([] if cancel_first else [(s.derived_label,)])
+        assert db.execute(
+            "SELECT source FROM family.dependency WHERE derived=%s", (s.derived_label,)
+        ).fetchall() == ([] if cancel_first else [(s.moment,)])
+
+
 def test_T2_06_worker_needs_fresh_source_and_matching_lease():
     s = sample()
     queue(s)
@@ -431,12 +498,99 @@ def test_T2_08_reports_are_isolated_and_history_append_only():
                     db.execute(sql.SQL("SELECT * FROM ops.{}").format(sql.Identifier(table)))
 
 
-def test_T2_09_purge_preserves_ledger_and_identifier_free_report():
+def test_T2_08_amendment_keeps_one_link_and_immutable_history():
+    s = sample(content=True)
+    with scoped(APP, s.family) as db:
+        s.report(db)
+    with scoped(APP, s.family) as db:
+        assert (
+            db.execute(
+                "UPDATE ops.adverse_report SET severity='S1' WHERE id=%s AND severity='S2'",
+                (s.report_id,),
+            ).rowcount
+            == 1
+        )
+        insert(
+            db,
+            "ops.severity_history",
+            report=s.report_id,
+            sequence=2,
+            actor_kind="parent",
+            occurred_at=NOW + timedelta(minutes=1),
+            severity="S1",
+        )
+    with scoped(APP, s.family) as db:
+        assert db.execute("SELECT card,adverse_report_id FROM family.exclusion").fetchall() == [
+            (s.card, s.report_id)
+        ]
+        assert db.execute("SELECT id,severity FROM ops.adverse_report").fetchall() == [
+            (s.report_id, "S1")
+        ]
+        assert db.execute("""SELECT report,sequence,severity FROM ops.severity_history
+                           ORDER BY sequence""").fetchall() == [
+            (s.report_id, 1, "S2"),
+            (s.report_id, 2, "S1"),
+        ]
+
+
+@pytest.fixture
+def purge_role():
+    """A disposable role for testing cascade ordering only. No production ACL changes."""
+    with connect() as admin:
+        assert (admin.info.host, admin.info.port, admin.info.dbname, admin.info.user) == (
+            "127.0.0.1",
+            55432,
+            "parvarish_test",
+            "postgres",
+        )
+        assert (
+            admin.execute("""SELECT rolcanlogin,rolsuper,rolbypassrls,
+                 has_schema_privilege(oid,'family','USAGE')
+                 FROM pg_roles WHERE rolname='t2_purge'""").fetchone()
+            == (False,) * 4
+        )
+        with admin.transaction():
+            admin.execute("GRANT USAGE ON SCHEMA family TO t2_purge")
+            for table in ("family", "exclusion"):
+                admin.execute(
+                    sql.SQL("GRANT SELECT (family_id), DELETE ON family.{} TO t2_purge").format(
+                        sql.Identifier(table)
+                    )
+                )
+                admin.execute(
+                    sql.SQL(
+                        """CREATE POLICY t2_purge_scoped ON family.{} TO t2_purge
+                       USING (family_id = nullif(current_setting('app.family_id',true),'')::uuid)"""
+                    ).format(sql.Identifier(table))
+                )
+        try:
+            yield "t2_purge"
+        finally:
+            with admin.transaction():
+                for table in ("family", "exclusion"):
+                    admin.execute(
+                        sql.SQL("DROP POLICY t2_purge_scoped ON family.{}").format(
+                            sql.Identifier(table)
+                        )
+                    )
+                    admin.execute(
+                        sql.SQL(
+                            "REVOKE SELECT (family_id), DELETE ON family.{} FROM t2_purge"
+                        ).format(sql.Identifier(table))
+                    )
+                admin.execute("REVOKE USAGE ON SCHEMA family FROM t2_purge")
+
+
+def test_T2_09_purge_preserves_ledger_and_identifier_free_report(purge_role):
     a, b = Sample().populate(), Sample().populate()
     for role in (APP, WORKER):
         with scoped(role, a.family) as db, rejected(db, DENIED):
             db.execute("DELETE FROM family.family")
-    with scoped("t2_purge", a.family) as db:
+    with scoped(APP, a.family) as db:
+        request = db.execute("SELECT * FROM ops.deletion_request").fetchall()
+        tombstone = db.execute("SELECT * FROM ops.tombstone").fetchall()
+        assert len(request) == len(tombstone) == 1
+    with scoped(purge_role, a.family) as db:
         assert db.execute("DELETE FROM family.exclusion").rowcount == 1
         assert db.execute("DELETE FROM family.family").rowcount == 1
     with scoped(APP, a.family) as db:
@@ -450,6 +604,8 @@ def test_T2_09_purge_preserves_ledger_and_identifier_free_report():
             a.subject,
         )
         assert db.execute("SELECT client_message_id FROM ops.tombstone").fetchone()[0]
+        assert db.execute("SELECT * FROM ops.deletion_request").fetchall() == request
+        assert db.execute("SELECT * FROM ops.tombstone").fetchall() == tombstone
     with scoped(APP, b.family) as db:
         assert db.execute("SELECT adverse_report_id FROM family.exclusion").fetchall() == [
             (b.report_id,)
@@ -465,6 +621,31 @@ def test_T2_09_purge_preserves_ledger_and_identifier_free_report():
             """SELECT sequence,severity FROM ops.severity_history WHERE report=%s""", (a.report_id,)
         ).fetchall() == [(1, "S2")]
         for table, expected in [
+            (
+                "deletion_request",
+                {
+                    "id",
+                    "family_id",
+                    "sign_in_subject",
+                    "state",
+                    "provider_step",
+                    "requested_at",
+                    "completed_at",
+                    "retain_until",
+                },
+            ),
+            (
+                "tombstone",
+                {
+                    "id",
+                    "family_id",
+                    "record_kind",
+                    "record_id",
+                    "client_message_id",
+                    "deleted_at",
+                    "retain_until",
+                },
+            ),
             ("adverse_report", {"id", "card", "severity", "created_at"}),
             ("severity_history", {"report", "sequence", "actor_kind", "occurred_at", "severity"}),
         ]:
