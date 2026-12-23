@@ -1,6 +1,6 @@
 # T2 schema contract · version 1
 
-**Draft for founder approval.** The [brief](../../docs/briefs/T2.md) defines acceptance. This proposal covers the first migration and the transaction boundary. It contains no executable SQL. Approving it would settle the proposed structure, grants, restore boundary and answer lifecycle below. It would grant no authority to create infrastructure or release the app.
+**Design approved in PR A. Migration sign-off pending.** The [brief](../../docs/briefs/T2.md) defines acceptance. This proposal covers the first migration and the transaction boundary. It contains no executable SQL. Approval grants no authority to create infrastructure or release the app.
 
 ## What a parent can rely on
 
@@ -8,7 +8,7 @@ Each account has one caregiver and one family. Every family link includes the ow
 
 ## Relationship diagram
 
-The diagram groups the major ownership and evidence paths. The field catalog below is the exhaustive T2-01 table inventory. The diagram is selective. Adverse-report edges are provisional pending founder decision. Every family edge carries family_id. Dotted edges to ops denote identifiers that survive deletion, without reverse access to family data.
+The diagram groups the major ownership and evidence paths. The field catalog below is the exhaustive T2-01 table inventory. The diagram is selective. Every family edge carries family_id. Dotted edges to ops denote identifiers that survive deletion, without reverse access to family data.
 
 ```mermaid
 erDiagram
@@ -64,7 +64,7 @@ erDiagram
   REPLY ||--o{ REPLY_BLOCK : contains
   CARD ||--o{ EXCLUSION : restricts
   ADVERSE_REPORT ||--o{ SEVERITY_HISTORY : records
-  ADVERSE_REPORT ||..o| EXCLUSION : proposed
+  ADVERSE_REPORT ||..o| EXCLUSION : links
   FAMILY ||..o{ TOMBSTONE : survives
   FAMILY ||..o| DELETION_REQUEST : survives
 ```
@@ -77,7 +77,7 @@ T2-01/02 cover the entire catalog. T2-03–05 cover identity through dependency,
 - All fields required unless suffixed ? or described as conditional. IDs, tokens, staff and references are UUID. A table name used as a field denotes a foreign key to that table. Family references always include family_id. Matching parent and child, conversation, card, source kind and version are enforced with composite candidate keys and references or deferred integrity checks. Never accept unverified IDs in arrays or generic payloads.
 - Times and expiries are timestamptz, dates are date, versions and counters bigint, month/year/positions/slots and offsets integer, flags boolean, hashes bytea, wording text. Codes are constrained text from the named source's finite set or a versioned reviewed lookup, never arbitrary prose. A list denotes a typed array of the named scalar with validated elements. Versions start at one, counts and offsets at zero or above. No defaults for policy values or unknown facts.
 - Keys are immutable. Every direct family root FK cascades on root deletion. Owned detail joins may cascade with their parent. For all remaining intra-family links use deferrable NO ACTION checked at commit, including cyclic registry and current-version links. Explicitly unlink optional relationships before deleting a single record. Check final surviving rows, never intermediate cascade order. A missing parent for any surviving detail fails. Content and ops never cascade from family removal. Retain referenced content versions.
-- Whole-family purge order (T2-09, T13 execution). Fence new work and durably record the D32 request and required tombstones first. Lock the family, cancel active jobs, remove family exclusions and any approved family-side report links, then delete the root in one scoped transaction. Validate zero surviving family rows at commit. Mandatory membership checks apply only to surviving roots. Verify the independent deletion evidence before provider completion. No ops report has a foreign key to the family root. Report retention remains pending below.
+- Whole-family purge order (T2-09, T13 execution). Fence new work and durably record the D32 request and required tombstones first. Lock the family, cancel active jobs, remove family exclusions and their family-side report links, then delete the root in one scoped transaction. Validate zero surviving family rows at commit. Mandatory membership checks apply only to surviving roots. Verify the independent deletion evidence before provider completion. No ops report has a foreign key to the family root. Leave the identifier-free report and all severity history intact.
 
 ## Family · identity and evidence
 
@@ -122,7 +122,7 @@ Lock the expected current version on change. Reject stale writers, advance exact
 
 **D51 / DR-27, approved in principle on 21 Dec.** Reuse is bounded by the exact family, child, incident, fact and question version while current. Declined is an explicit response supplying no fact. Silence creates no answer. For free-text replies use only a reviewed option supported by a span, otherwise keep the fact unknown. A fixed choice references the reviewed option or the decline marker. A textual answer requires the validated message span for a known value. No answer prose is copied. Ambiguity needs confirmation under F02-A10.
 
-**Proposed for approval, no default.**
+**Answer lifecycle in the approved design.**
 
 1. Reuse only in the originating open conversation and incident with the same reviewed question identity and version. Set valid_until to the source text expiry. Stop earlier at incident or conversation close, source correction/deletion, loss of consent, question withdrawal or replacement. Check live conditions on every read, even before cleanup. Missing or uncertain identity means no reuse. At expiry set invalidated_at and reason_code, erase value_code (including declined), span_start and span_end and scrub those fields from revisions. Retain only family_id, id, child, incident, fact, question_version, optional prompt reference, source_message and source_version references, answered_at, prompted, version, valid_until, invalidated_at and reason_code. These fields support provenance and duplicate suppression only. The separate prompt outcome cannot supply a fact. Delete linked evidence with the source or family.
 2. An explicit new or corrected response from the parent replaces the prior response atomically under version check. Lock the current scope and verify its expected version. Invalidate the prior row first, advancing its version, then insert a new row with a fresh record ID, initial version and its own source. Reuse the original prompt reference only when applicable. A parent correction needs no new prompt. Roll back both changes on conflict. Invalidate derivatives of the old record. Prior values expire at their original deadline even if already invalidated. Never reactivate a stale row or promote a decline to a fact.
@@ -160,7 +160,7 @@ Scheduling, provider effects and choice of job key under C36/P04 or new types un
 | safety_trigger | K(conversation,event,trigger_code), links context to provenance safety_event, affected_person and currency codes, child?, unresolved flag. |
 | event_target | K(resolution_event,concern_event), both safety_event references, distinct and appropriate kinds. Only named concerns resolved. |
 | question_target | K(prompt,concern_event,trigger_code), require the open question and corresponding safety_trigger. |
-| exclusion | card U across versions, reinstating_decision_id? and reinstated_at? paired. DR-24 report link and verification pending founder decision. |
+| exclusion | card U across versions, reinstating_decision_id? and reinstated_at? paired. Required immutable adverse_report_id. Deferred composite reference (adverse_report_id, card) to ops.adverse_report. One family/card contribution even after amendment or reinstatement. |
 
 SR-17 §7 and F03 §8.1 require both client_message_hash and response_key for retryable client-message safety responses, including replay. Both are absent for non-response events such as resolutions. Enforce the pair by kind and a partial unique key (family_id, client_message_hash, response_key) wherever the pair is present. This hash never derives from message text. A repeated detection with a fresh event ID and order key still records only one response. Replay of the original event ID remains a no-op.
 
@@ -194,27 +194,18 @@ Asset metadata follows SR-18 for every reviewed item, including templates and ru
 | Table | Contract |
 | --- | --- |
 | gap_log | K(event_type,age_band,intent), codes only. One distinct combination, no identifiers or text. |
-| adverse_report | **Pending founder decision.** Candidate fields are opaque report ID, card, severity code and creation time. No FK to family.family. |
-| severity_history | **Pending founder decision.** Candidate history keyed by report and sequence with actor kind, escalation time and severity. No family reference. |
+| adverse_report | Opaque random id, card referencing content.card, severity code, created_at. U(id,card). No family, account, child or message identifier and no text. |
+| severity_history | K(report,sequence), report references adverse_report, actor_kind code, occurred_at and severity code. Append only. No family identifier or text. |
 | tombstone | family_id, record_kind, record_id, client_message_id? required only for messages, deleted_at, retain_until. U(family_id,record_kind,record_id), unique message client ID within family. |
 | deletion_request | family_id U, sign_in_subject UUID, state and provider_step codes, requested_at, completed_at?, retain_until. Index pending state and retention deadlines. |
 
-Operational rows carry only identifiers and required status, timing or classification metadata. No aliases, narrative, hashes of text or family payloads. Protect every ops table containing family_id with the same forced policies as family. Only the two deletion records may retain family identifiers after deletion. Do not implement the proposed adverse tables, grants or link until the founder resolves this conflict. No staff projection pending D27. DR-05 output projections require a later approved contract.
+Operational rows carry only identifiers and required status, timing or classification metadata. No aliases, narrative, hashes of text or family payloads. Protect every ops table containing family_id with the same forced policies as family. Only the two deletion records may retain family identifiers after deletion. No staff projection pending D27. DR-05 output projections require a later approved contract.
 
-### Problem report · adverse reports after account deletion
+### Adverse reports after account deletion · option 1 approved 23 Dec
 
-- Task and branch — T2, t2/schema-contract. Type C, reserved decision under §7.1.
-- Where — F06 §7, D27, CR-13, DR-24, D43 and TD §4.
-- What I was doing — defining the exclusion link, escalation history and purge order.
-- What blocks me — F06 leaves reports intact without family identifiers or text. Staff views must reveal neither. DR-24 links an exclusion to a report and D43 proposes counting distinct reporting families. Deleting reports could erase safety evidence. Keeping a family identifier would break the deletion rule.
-- What I tried — traced duplicate reports, amendments, distinct counts and deletion against these rules. An identifier-free report alone cannot identify a returning family.
-- Option 1 — keep the unique family/card link in the protected family exclusion only. Atomically create or amend its opaque ops report and severity history. Verify the card and original link on amendment. Delete the link before root removal, preserve the family-free report and history. Count at most one contribution per linked family/card at intake. After erasure a new account cannot be matched to a former one. Decide whether that limitation is acceptable.
-- Option 2 — erase the link and report together. This requires an explicit F06 change and a decision about lost evidence and effects on safety holds.
-- Recommendation — option 1 preserves history without retaining a family identifier in ops. Keep D27 staff access and D43 automatic holds separately gated.
-- Blocks — adverse schema, retention, grants, counting and their tests. Independent design checks can continue.
-- Decision needed from — founder before contract approval, with privacy and clinical input for retention and hold rules. No option is selected here.
+The only family link lives in family.exclusion under forced RLS. In one transaction create the link with a fresh opaque ID, insert its matching ops report and append severity history. Reject adoption of an existing report, including a previously detached one. Amend through the same link and count one contribution per family and card while linked. Never put a family identifier or narrative into either ops table. On account deletion remove the link with the family and preserve both operational tables unchanged. After erasure a new account cannot be matched to the old one. This authorizes neither D27 staff access nor D43 thresholds.
 
-**D32 / DR-06 placement proposed for approval.** Keep the current ops ledger on the original database outside the restore target. Always restore family data to a separate isolated target, never roll back the live ledger. Freeze writes, establish a complete current ledger checkpoint and reconcile all IDs including message client IDs and outstanding provider steps. Copy the ledger forward under restricted operator control, reapply deletions and verify absence before cutover. If the original is lost, require an independently durable current copy with verified completeness. Without that evidence keep traffic closed. An old snapshot cannot certify itself. No second service is authorized here. Establish independent recovery arrangements and operator evidence before claiming hosted protection.
+**D32 / DR-06 placement in the approved design.** Keep the current ops ledger on the original database outside the restore target. Always restore family data to a separate isolated target, never roll back the live ledger. Freeze writes, establish a complete current ledger checkpoint and reconcile all IDs including message client IDs and outstanding provider steps. Copy the ledger forward under restricted operator control, reapply deletions and verify absence before cutover. If the original is lost, require an independently durable current copy with verified completeness. Without that evidence keep traffic closed. An old snapshot cannot certify itself. No second service is authorized here. Establish independent recovery arrangements and operator evidence before claiming hosted protection.
 
 Retain deletion IDs at least through the oldest recoverable backup horizon and maximum safety queue age, and through outstanding provider work. Never purge with unknown bounds. Set explicit legal and engineering deadlines before enabling cleanup. No arbitrary durations for D06, D36 or backup deletion. T2 tests two independent synthetic states, including unavailable and stale evidence. T13 owns the full restore drill.
 
@@ -225,7 +216,7 @@ A separately authorized administrator provisions the four roles, private namespa
 | Identity | Family | Content | Ops and bookkeeping |
 | --- | --- | --- | --- |
 | migrator | Owns schema and tables. FORCE applies, no row policy for ordinary owner queries. | Owns schema and tables. | Owns ops and app. Only migration runner uses ledger of applied files. |
-| app_runtime | Scoped read and insert via records except job_effect (read only). Scoped updates of mutable fields only. Delete only released slots and owned detail links during correction. No direct mutation of job effects, identity bindings, immutable history or terminal jobs. | Read approved serving metadata, versions, conditions, claims, examples, embeddings, question/options, templates, rules, contacts and bundles. Historical cited versions readable for history. No writes. | Insert gap codes via one restricted function. Scoped read/insert of deletion requests and tombstones. No adverse-report grants pending decision. No bookkeeping access. |
+| app_runtime | Scoped read and insert via records except job_effect (read only). Scoped updates of mutable fields only. Delete only released slots and owned detail links during correction. No direct mutation of job effects, identity bindings, immutable history or terminal jobs. | Read approved serving metadata, versions, conditions, claims, examples, embeddings, question/options, templates, rules, contacts and bundles. Historical cited versions readable for history. No writes. | Insert gap codes via one restricted function. Scoped read/insert of deletion requests and tombstones. Forced RLS via the current family exclusion only. Read and insert matching reports and history, update report severity only. No report deletion, history mutation or relinking. No bookkeeping access. |
 | worker_runtime | Scoped reads limited to the verification columns below plus scheduling times, attempt counters, plan and check-in states, goal criteria versions and observation slots. Update job leases and worker transitions (never cancel), expiry fields including answer scrubbing, insert job effects and rebuilt labels with their registry, version and dependency rows, remove expired revisions. | None. | Scoped read of tombstones and requests, update provider step, state and completion time only. No bookkeeping access. |
 | staff_runtime | No usage or grants, even with family scope. | Via content_admin only, read and create versioned content and append audit evidence. Update draft fields and approved lifecycle/hold fields only. No deletion or audit mutation. | None. |
 | PUBLIC, anon, authenticated, service_role | No application grants | No application grants | No application grants |
@@ -241,7 +232,7 @@ Every application trigger and constraint function, including deferred checks, ru
 
 | Caller | Verification reads |
 | --- | --- |
-| app_runtime | Family and row IDs, account and caregiver bindings, child, reporter and participant links, conversation, incident and prompt links, message text length and expiry, consent state, answer and safety references, record kind/current version, version and dependency endpoints, job state, lease, sources, effect keys and tombstone IDs. For content links read asset version, approval and withdrawal state, card, claim, fact and option keys. |
+| app_runtime | Family and row IDs, account and caregiver bindings, child, reporter and participant links, conversation, incident and prompt links, message text length and expiry, consent state, answer and safety references, record kind/current version, version and dependency endpoints, job state, lease, sources, effect keys, linked report IDs, cards, severity and history sequence, and tombstone IDs. For content links read asset version, approval and withdrawal state, card, claim, fact and option keys. |
 | worker_runtime | Family and row IDs, child ID, moment message and reporter IDs, conversation ID and close time, message conversation, version and expiry, field offsets, reply and block keys, answer ID, source version, expiry and invalidation times, consent state, record kind/current version and rebuild flag, record_version keys, revision deadlines, dependency endpoints, label and moment links, job and effect keys, kind, lease, state, source versions, deletion request state and tombstone IDs. For new labels verify the moment link and registered version against the scoped source set. No reads of aliases, answer values or message wording for checks. |
 | staff_runtime | Content keys, versions, contributor and reviewer IDs, lifecycle, approval, hash, placeholder, claim, question and option fields only for content checks. No family checks or grants. |
 
