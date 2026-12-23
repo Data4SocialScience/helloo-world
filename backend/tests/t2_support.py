@@ -13,8 +13,10 @@ from psycopg.conninfo import conninfo_to_dict
 APP = "app_runtime"
 WORKER = "worker_runtime"
 STAFF = "staff_runtime"
-NOW = datetime.now(UTC) - timedelta(days=1)
-END = NOW + timedelta(days=30)
+# Fixed historical admission time. Regular fixtures stay live on every future run.
+NOW = datetime(2024, 1, 1, tzinfo=UTC)
+END = datetime.now(UTC) + timedelta(days=30)
+REVISION_EXPIRY = END
 DIGEST = bytes(range(32))
 MARKER = "PLACEHOLDER_UNREVIEWED"
 
@@ -50,6 +52,11 @@ def transaction(db, role, family=None):
     with db.transaction():
         db.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(role)))
         assert db.execute("SELECT current_user").fetchone() == (role,)
+        if role == APP:
+            db.execute(
+                "SELECT set_config('app.revision_expires_at', %s, true)",
+                (REVISION_EXPIRY.isoformat(),),
+            )
         if family is not None:
             db.execute("SELECT set_config('app.family_id', %s, true)", (str(family),))
         yield db
@@ -206,7 +213,7 @@ class Sample:
             conversation=self.conversation,
             client_message_id=client,
             text_hash=DIGEST,
-            text="a🟦b",
+            text="a\U0001f7e6b",
             received_at=NOW,
             expires_at=END,
             storage_mode_at_admission="on",

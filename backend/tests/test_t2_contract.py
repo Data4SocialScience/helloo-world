@@ -88,7 +88,7 @@ def test_T2_04_spans_and_unknown():
             db.execute("""SELECT substr(m.text,f.span_start+1,f.span_end-f.span_start)
             FROM family.extracted_field f JOIN family.message m
             ON (f.family_id,f.message)=(m.family_id,m.id) WHERE f.state='sourced'""").fetchone()
-            == ("ðŸŸ¦",)
+            == ("\U0001f7e6",)
         )
         assert db.execute("""SELECT value_code,span_start,span_end FROM family.extracted_field
                                WHERE state='unknown'""").fetchone() == (None, None, None)
@@ -520,6 +520,52 @@ def test_T2_09_id_only_retention_and_stale_snapshot():
         with pytest.raises(ValueError, match="unverified_checkpoint"):
             reconcile(unavailable, ledger)
     assert reconcile(ledger, [(a.family, END)]) == {b.family}
+
+
+def test_T2_10_parent_replacement_is_atomic():
+    s = sample(content=True)
+    fresh, replacement = uuid4(), uuid4()
+    with scoped(APP, s.family) as db:
+        s.clarification(db)
+        s.add_message(db, fresh, uuid4())
+
+    def supersede(db):
+        return db.execute(
+            """UPDATE family.answered_question SET invalidated_at=%s,
+               reason_code='replaced',version=version+1
+               WHERE id=%s AND version=1 AND invalidated_at IS NULL""",
+            (NOW + timedelta(minutes=1), s.answered_question),
+        ).rowcount
+
+    with pytest.raises(INVALID), scoped(APP, s.family) as db:
+        assert supersede(db) == 1
+        s.add_answer(db, replacement, fresh, prompt=None, prompted=False, question_version=uuid4())
+
+    with scoped(APP, s.family) as db:
+        assert db.execute(
+            "SELECT id,version,value_code,invalidated_at FROM family.answered_question"
+        ).fetchall() == [(s.answered_question, 1, "declined", None)]
+        assert supersede(db) == 1
+        s.add_answer(
+            db,
+            replacement,
+            fresh,
+            prompt=None,
+            prompted=False,
+            value_code="yes",
+            answered_at=NOW + timedelta(minutes=1),
+        )
+
+    with scoped(APP, s.family) as db:
+        assert supersede(db) == 0
+        assert db.execute("""SELECT id,version,reason_code FROM family.answered_question
+                           WHERE invalidated_at IS NOT NULL""").fetchall() == [
+            (s.answered_question, 2, "replaced")
+        ]
+        assert db.execute("""SELECT id,version,value_code,prompt,prompted,source_message
+                FROM family.answered_question WHERE invalidated_at IS NULL""").fetchall() == [
+            (replacement, 1, "yes", None, False, fresh)
+        ]
 
 
 def test_T2_10_question_scope_and_correction():
