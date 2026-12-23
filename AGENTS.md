@@ -114,7 +114,7 @@ The founder's words: "Yes, you can merge every without asking every time."
 - **This replaces the per-pull-request authorization in founder record 5.** The coordinator may merge any pull request without asking, when all of these hold:
   - CI is green at the head commit;
   - for code, a fresh evaluator's verdict is Solid or Strong (narrowed on 2026-12-21 by founder record 15: tier 3 changes and a task's last pull request);
-  - any human review that `AGENTS.md` §6 or TD §7 requires (safety, permissions, deletion, retention, prompts) has been done by the named reviewer.
+  - any human review that `AGENTS.md` §6 or TD §7 requires (safety, permissions, deletion, retention, prompts) has been done by the named reviewer. (Since founder record 16, 2026-12-23: these human reviews are deferred to the end-to-end audit before launch and no longer block a merge.)
 - **Unchanged:**
   - owners and other agents never merge;
   - nothing deploys, and no account or purchase is made, without the founder's separate authorization;
@@ -255,7 +255,19 @@ The founder's words: "I don't want to be evaluated after every small task becaus
 
 **Record 9 is narrowed accordingly.** Its condition "for code, a fresh evaluator's verdict is Solid or Strong" now applies to tier 3 changes and to a task's last pull request (tier 2). Its other conditions are unchanged.
 
-**Applied now:** T2's PR A (the brief and schema contract) is a non-executable design, tier 1: it needs the co-owner's SQL and row-level security review and the founder's approval of the contract (§5), but no evaluator. T2's PR B (migrations, roles and row-level security) is tier 3: the database evaluator reviews it.
+**Applied now:** T2's PR A (the brief and schema contract) is a non-executable design, tier 1: it needs the founder's approval of the contract (§5), but no evaluator (the co-owner's review moved to the pre-launch audit by founder record 16). T2's PR B (migrations, roles and row-level security) is tier 3: the database evaluator reviews it.
+
+### Founder record 16 (2026-12-23): human reviews move to one end-to-end audit before launch
+
+The founder's words: "So you are the coordinator when you seem right. Please merge it. I have talked to my co-owner. We will review at the end when the final app draft is ready. Before launch, we'll do a complete end-to-end audit with the help of the experts. So just focus on quick merging and the right development of the app."
+
+**Why:** the founder wants development to move quickly. Nothing is deployed and no family uses the app before clinical vetting (record 11), so the person-led reviews can be done once, on the final app draft, instead of on every pull request.
+
+**The decision:**
+- **The human reviews in §6 and TD §7** (the co-owner's SQL and row-level security review, and review of changes touching safety, permissions, deletion, retention or prompts) **are deferred** to one complete end-to-end audit of the final app draft, with experts, before launch. They no longer block a merge.
+- **The coordinator merges** when CI is green and, where founder record 15 requires one, a fresh evaluator's verdict is Solid or Strong. Record 9's human-review condition is replaced by this record.
+- **Every pull request that would have needed a human review is listed** in a pre-launch review register kept by the coordinator (outside this repository), so the audit covers each one.
+- **Unchanged:** the evaluator tiers (record 15); founder approval of each task's plan and of contract and schema steps (§5); nothing deploys, and no account or purchase is made, without the founder's separate authorization; no family use or release before the end-to-end audit and clinical vetting (record 11).
 
 Project: **Parenting Companion (Parvarish)**, a web pilot for parents of children aged 5 to 15. Three destinations: Talk, Activities, Journey. The engine is a controlled workflow, not an autonomous agent. Advice comes only from reviewed content cards. **The model proposes; code enforces.**
 
@@ -403,7 +415,7 @@ T1 defines these Makefile targets. Later tasks may add to them but never change 
 
 **Exception — defaults that §2 explicitly permits.** Where §2 tells you what to build while a decision is open, building it is not deciding it, and you do not stop for it. That covers exactly two cases: a **permitted default** listed in `decisions.md` §3a, built exactly as worded and nothing more permissive; and a **default branch** given in `decisions.md` §7 for a decision that blocks release, built with a `DECISION_PENDING: Dnn` marker and listed in the pull request. This exception never approves the decision, never widens the default, and never covers an open item that has no such default.
 
-A person reviews every change touching safety, permissions, deletion, retention or prompts before it merges. You write those changes; you never approve them.
+A person reviews every change touching safety, permissions, deletion, retention or prompts. Since founder record 16 (2026-12-23), that review happens in one end-to-end audit of the final app draft before launch, not before each merge. You write those changes; you never approve them.
 
 ---
 
