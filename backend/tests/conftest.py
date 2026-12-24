@@ -24,8 +24,9 @@ be the one full run, defined by what is allowed rather than what is forbidden
   report that did not pass), so -x, --maxfail or a stop part-way writes none.
 A teardown that does not pass makes its test "not passed" (finding M3). A
 record therefore never claims a scenario whose tests did not all run and
-pass. A scenario marked `partial=True` is recorded with "complete": false and
-changes no register status (scripts/register_status.py).
+pass. A scenario marked `partial=True` is recorded with "complete": false; a
+passing partial record changes no register status, but a failing one still
+marks its criteria failed (scripts/register_status.py).
 """
 
 from __future__ import annotations

@@ -218,3 +218,80 @@ def test_IR12_every_register_criterion_is_shown_with_its_evidence(
     assert sorted(set(criteria) - set(rows)) == []
     assert "| unmapped |" in rows["F07-AC02"]
     assert "| missing |" in rows["F03-AC44"]
+
+
+# --- Edge cases of the fixed rules -----------------------------------------
+
+
+def test_IR12_a_failure_in_the_bound_build_wins_over_a_later_rerun_pass() -> None:
+    from scripts.register_status import statuses
+
+    out = statuses(
+        [
+            _record("TS-06", "fail", "2026-12-24T10:00:00Z"),
+            _record("TS-06", "pass", "2026-12-24T11:00:00Z"),
+        ],
+        TABLE,
+    )
+    assert _status(out, "F03-AC30") == "executed-failed"
+
+
+def test_IR12_a_failing_partial_record_is_still_a_failure() -> None:
+    from scripts.register_status import statuses
+
+    out = statuses([_record("TS-06", "fail", "2026-12-24T10:00:00Z", complete=False)], TABLE)
+    assert _status(out, "F03-AC30") == "executed-failed"
+
+
+def test_IR12_evidence_labels_partial_other_build_and_missing() -> None:
+    from scripts.register_status import evidence
+
+    records = [
+        _record("TS-06", "pass", "2026-12-24T10:00:00Z", complete=False),
+        _record("TS-07", "pass", "2026-12-23T10:00:00Z", build_id=BUILD_B),
+    ]
+    out = evidence(records, TABLE, ["F03-AC30", "F03-AC31", "F03-AC39", "F07-AC02"])
+    assert {c: e.evidence for c, e in out.items()} == {
+        "F03-AC30": "partial",
+        "F03-AC31": "mixed-builds",
+        "F03-AC39": "other-build",
+        "F07-AC02": "unmapped",
+    }
+    assert all(e.status is None for e in out.values())
+
+
+def test_IR12_build_option_binds_an_older_build() -> None:
+    from scripts.register_status import statuses
+
+    records = [
+        _record("TS-06", "pass", "2026-12-23T10:00:00Z", build_id=BUILD_A),
+        _record("TS-06", "fail", "2026-12-24T10:00:00Z", build_id=BUILD_B),
+    ]
+    assert _status(statuses(records, TABLE), "F03-AC30") == "executed-failed"
+    out = statuses(records, TABLE, build_id=BUILD_A)
+    assert _status(out, "F03-AC30") == "executed-passed"
+    assert out["F03-AC30"]["build_id"] == BUILD_A
+
+
+def test_IR12_output_names_the_bound_build_and_lists_other_builds(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    text = _generate(
+        monkeypatch,
+        tmp_path,
+        [
+            _record("TS-06", "pass", "2026-12-23T10:00:00Z", build_id=BUILD_A),
+            _record("TS-07", "pass", "2026-12-24T10:00:00Z", build_id=BUILD_B),
+        ],
+    )
+    assert f"Bound build: `{BUILD_B}`, configuration `{CONFIG}`; 1 records counted." in text
+    assert f"- `{BUILD_A}`, configuration `{CONFIG}`: 1 records" in text
+
+
+def test_IR12_committed_records_with_no_commit_yet_are_empty(tmp_path: Path) -> None:
+    from scripts.register_status import committed_records
+
+    _write(tmp_path / "run-records" / "TS-06_a.json", _record("TS-06", "pass", "2026-12-24"))
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "add", "-f", "run-records")
+    assert committed_records(tmp_path) == []
