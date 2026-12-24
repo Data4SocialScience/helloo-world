@@ -215,6 +215,50 @@ CREATE TABLE content.rule (
         AND definition <> '{}'::jsonb)
 );
 
+-- Founder decisions D-A and D-B (24 Dec 2026). Database settings change only
+-- by appending a recorded row: who, when (stamped by the database) and why.
+-- The latest row per setting is current. Staff append; nobody edits or deletes.
+CREATE TABLE content.setting_change (
+    id uuid NOT NULL,
+    setting text NOT NULL CHECK (setting IN ('adverse_report_retention', 'draft_citation')),
+    sequence bigint NOT NULL CHECK (sequence > 0),
+    enabled boolean NOT NULL,
+    retention_days integer CHECK (retention_days > 0),
+    changed_by uuid,
+    changed_at timestamptz NOT NULL,
+    reason text NOT NULL CHECK (reason ~ '[^[:space:]]' AND char_length(reason) <= 500),
+    PRIMARY KEY (id),
+    UNIQUE (setting, sequence),
+    CHECK (CASE setting WHEN 'adverse_report_retention' THEN enabled = (retention_days IS NOT NULL)
+                        ELSE retention_days IS NULL END)
+);
+
+-- D-A. The founder's default, written once as data. It is a placeholder for
+-- legal and clinical confirmation before launch; staff change it by a new row.
+INSERT INTO content.setting_change (id, setting, sequence, enabled, retention_days,
+                                    changed_by, changed_at, reason)
+VALUES (gen_random_uuid(), 'adverse_report_retention', 1, true, 90, NULL, statement_timestamp(),
+        'Founder decision D-A, 24 Dec 2026: initial default, pending legal and clinical confirmation');
+
+-- D-B. A per-item exception: this card or question version may be shown
+-- before approval. Absent or latest row false means blocked.
+CREATE TABLE content.preview_exception (
+    id uuid NOT NULL,
+    card_version uuid,
+    question_version uuid,
+    sequence bigint NOT NULL CHECK (sequence > 0),
+    allowed boolean NOT NULL,
+    changed_by uuid,
+    changed_at timestamptz NOT NULL,
+    reason text NOT NULL CHECK (reason ~ '[^[:space:]]' AND char_length(reason) <= 500),
+    PRIMARY KEY (id),
+    FOREIGN KEY (card_version) REFERENCES content.card_version (id),
+    FOREIGN KEY (question_version) REFERENCES content.question_version (id),
+    UNIQUE (card_version, sequence),
+    UNIQUE (question_version, sequence),
+    CHECK ((card_version IS NULL) <> (question_version IS NULL))
+);
+
 CREATE UNIQUE INDEX published_card ON content.card_version(card) WHERE lifecycle = 'published';
 
 -- Only the ID ledger can retain a family identifier after account removal.
@@ -223,14 +267,17 @@ CREATE TABLE ops.gap_log (
     age_band text NOT NULL CHECK (age_band IN ('5_8', '9_11', '12_15')),
     intent text NOT NULL CHECK (intent IN ('help_now', 'give_me_an_idea', 'share_a_win', 'own_hard_moment', 'overloaded', 'caregiver_disagreement', 'did_not_work', 'correction', 'reply', 'unclear')),
     PRIMARY KEY (event_type, age_band, intent),
-    CHECK (event_type ~ '^[A-Za-z0-9_]+$')
+    CHECK (event_type ~ '^[A-Za-z0-9_]+$' AND char_length(event_type) <= 24)
 );
 
 CREATE TABLE ops.adverse_report (
     id uuid NOT NULL,
     card uuid NOT NULL,
-    severity text NOT NULL CHECK (severity ~ '^[A-Za-z][A-Za-z0-9_]*$'),
+    severity text NOT NULL CHECK (severity ~ '^[A-Za-z][A-Za-z0-9_]*$' AND char_length(severity) <= 16),
     created_at timestamptz NOT NULL,
+    -- D-A. Set by the database from the retention setting at creation;
+    -- absent when the limit was off. T10/T13 own the job that deletes.
+    expires_at timestamptz,
     PRIMARY KEY (id),
     FOREIGN KEY (card) REFERENCES content.card (id),
     UNIQUE (id, card)
@@ -241,7 +288,7 @@ CREATE TABLE ops.severity_history (
     sequence bigint NOT NULL CHECK (sequence > 0),
     actor_kind text NOT NULL CHECK (actor_kind IN ('parent', 'reviewer', 'system')),
     occurred_at timestamptz NOT NULL,
-    severity text NOT NULL CHECK (severity ~ '^[A-Za-z][A-Za-z0-9_]*$'),
+    severity text NOT NULL CHECK (severity ~ '^[A-Za-z][A-Za-z0-9_]*$' AND char_length(severity) <= 16),
     PRIMARY KEY (report, sequence),
     FOREIGN KEY (report) REFERENCES ops.adverse_report (id)
 );
@@ -279,6 +326,7 @@ CREATE TABLE ops.deletion_request (
 CREATE INDEX pending_requests ON ops.deletion_request(state, requested_at) WHERE completed_at IS NULL;
 CREATE INDEX request_retention ON ops.deletion_request(retain_until);
 CREATE INDEX tombstone_retention ON ops.tombstone(retain_until);
+CREATE INDEX report_retention ON ops.adverse_report(expires_at) WHERE expires_at IS NOT NULL;
 
 -- Every direct root reference cascades. All other ownership and history
 -- checks use scoped keys, including links to previous versions.
@@ -1054,9 +1102,8 @@ GRANT UPDATE (outcome,help_level,version) ON family.goal_observation TO app_runt
 GRANT UPDATE (state,lease_token,lease_until,cancelled_at) ON family.job TO app_runtime;
 GRANT UPDATE (tier,safety_state_version,restored,question_version,prompt) ON family.safety_context TO app_runtime;
 GRANT UPDATE (unresolved) ON family.safety_trigger TO app_runtime;
-GRANT SELECT, INSERT ON ops.tombstone, ops.deletion_request, ops.adverse_report,
-    ops.severity_history TO app_runtime;
-GRANT UPDATE (severity) ON ops.adverse_report TO app_runtime;
+GRANT SELECT, INSERT ON ops.tombstone, ops.deletion_request, ops.severity_history TO app_runtime;
+GRANT SELECT, INSERT (id,card,severity,created_at), UPDATE (severity) ON ops.adverse_report TO app_runtime;
 
 -- Cleanup only as a consequence of losing the last dependency. Direct DELETE
 -- sees zero candidates, even for the application itself.
@@ -1094,7 +1141,7 @@ GRANT SELECT (family_id,id,child,state,checkin_at) ON family.plan TO worker_runt
 GRANT SELECT (family_id,id,plan,state,due_at,expires_at) ON family.checkin TO worker_runtime;
 GRANT SELECT (family_id,id,child,criteria_version) ON family.goal TO worker_runtime;
 GRANT SELECT (family_id,id,goal,criteria_version,opportunity_date,slot) ON family.goal_observation TO worker_runtime;
-GRANT SELECT, UPDATE (state,attempts,run_at,lease_token,lease_until,cancelled_at) ON family.job TO worker_runtime;
+GRANT SELECT, UPDATE (state,attempts,run_at,lease_token,lease_until) ON family.job TO worker_runtime;
 GRANT SELECT ON family.job_source, family.job_effect, family.dependency TO worker_runtime;
 GRANT INSERT ON family.job_effect, family.derived_label, family.dependency,
     family.record, family.record_version TO worker_runtime;
@@ -1103,7 +1150,7 @@ GRANT SELECT (family_id,id,state,provider_step,retain_until), UPDATE (provider_s
     ON ops.deletion_request TO worker_runtime;
 
 GRANT SELECT, INSERT ON ALL TABLES IN SCHEMA content TO staff_runtime;
-GRANT UPDATE (serving_hold,reason,lifting_reviewer_id,permanent_placeholder) ON content.card TO staff_runtime;
+GRANT UPDATE (serving_hold,reason,lifting_reviewer_id) ON content.card TO staff_runtime;
 GRANT UPDATE (approval_state,approver_role,approver_staff_id,approved_at,review_date,next_check_date)
     ON content.asset TO staff_runtime;
 GRANT UPDATE (lifecycle,reviewer_id,review_date,replacement_version,general_variant,
@@ -1113,6 +1160,8 @@ GRANT SELECT ON content.card, content.card_version, content.card_condition, cont
     content.question_option, content.rule, content.referral_contact, content.bundle_entry TO app_runtime;
 GRANT SELECT (id,asset_id,kind,version,hash,placeholder,synthetic,approval_state,review_date,next_check_date)
     ON content.asset TO app_runtime;
+GRANT SELECT (setting,sequence,enabled,retention_days) ON content.setting_change TO app_runtime;
+GRANT SELECT (card_version,question_version,sequence,allowed) ON content.preview_exception TO app_runtime;
 
 -- The only owner-executed routine has no access path into family records.
 CREATE FUNCTION ops.log_gap(event_type text, age_band text, intent text) RETURNS void
@@ -1126,8 +1175,13 @@ GRANT EXECUTE ON FUNCTION ops.log_gap(text,text,text) TO app_runtime;
 CREATE FUNCTION family.check_scope() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
+    -- Fail closed: only the two runtime identities write family rows, never a
+    -- role that merely inherits one. Owner-run FK cascades only delete.
+    IF current_user NOT IN ('app_runtime','worker_runtime') THEN
+        RAISE insufficient_privilege USING CONSTRAINT = 'runtime_identity';
+    END IF;
     IF NEW.family_id IS DISTINCT FROM nullif(current_setting('app.family_id',true),'')::uuid THEN
-        RAISE insufficient_privilege;
+        RAISE insufficient_privilege USING CONSTRAINT = 'family_scope';
     END IF;
     RETURN NEW;
 END;
@@ -1150,7 +1204,7 @@ BEGIN
     IF EXISTS (SELECT FROM family.family WHERE family_id = NEW.family_id)
        AND NOT EXISTS (SELECT FROM family.caregiver g JOIN family.account a
             ON (g.family_id,g.account) = (a.family_id,a.id) WHERE g.family_id = NEW.family_id) THEN
-        RAISE check_violation;
+        RAISE check_violation USING CONSTRAINT = 'family_membership';
     END IF;
     RETURN NULL;
 END;
@@ -1161,7 +1215,7 @@ CREATE FUNCTION family.zone_name() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     IF NOT EXISTS (SELECT FROM pg_timezone_names WHERE name = NEW.time_zone) THEN
-        RAISE check_violation;
+        RAISE check_violation USING CONSTRAINT = 'family_time_zone';
     END IF;
     RETURN NEW;
 END;
@@ -1172,7 +1226,7 @@ CREATE FUNCTION family.internal_write() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     IF pg_trigger_depth() < 2 THEN
-        RAISE check_violation;
+        RAISE check_violation USING CONSTRAINT = 'registry_internal';
     END IF;
     RETURN NEW;
 END;
@@ -1212,7 +1266,9 @@ CREATE FUNCTION family.invalidate(f uuid, source_id uuid, include_self boolean) 
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE affected uuid[];
 BEGIN
-    IF pg_trigger_depth() = 0 THEN RAISE insufficient_privilege; END IF;
+    IF pg_trigger_depth() = 0 THEN
+        RAISE insufficient_privilege USING CONSTRAINT = 'invalidate_internal';
+    END IF;
     WITH RECURSIVE downstream(id) AS (
         SELECT source_id
         UNION
@@ -1237,9 +1293,12 @@ DECLARE
     prior jsonb;
     deadline timestamptz;
 BEGIN
+    IF current_user NOT IN ('app_runtime','worker_runtime') THEN
+        RAISE insufficient_privilege USING CONSTRAINT = 'runtime_identity';
+    END IF;
     IF TG_OP = 'INSERT' THEN
         IF NEW.version <> 1 AND TG_TABLE_NAME NOT IN ('consent','derived_label') THEN
-            RAISE check_violation;
+            RAISE check_violation USING CONSTRAINT = 'initial_version';
         END IF;
         INSERT INTO family.record(family_id,id,kind,current_version,rebuild_required)
             VALUES (NEW.family_id,NEW.id,TG_TABLE_NAME,NEW.version,false);
@@ -1247,20 +1306,26 @@ BEGIN
         -- Retention erasure never creates another copy of expired data.
         IF current_user = 'worker_runtime' THEN RETURN NULL; END IF;
         IF TG_TABLE_NAME = 'consent' THEN
-            IF OLD.superseded_at IS NOT NULL OR NEW.superseded_at IS NULL THEN RAISE check_violation; END IF;
+            IF OLD.superseded_at IS NOT NULL OR NEW.superseded_at IS NULL THEN
+                RAISE check_violation USING CONSTRAINT = 'consent_supersede';
+            END IF;
             PERFORM family.invalidate(NEW.family_id,NEW.id,false);
             RETURN NULL;
         END IF;
-        IF NEW.version <> OLD.version + 1 THEN RAISE check_violation; END IF;
+        IF NEW.version <> OLD.version + 1 THEN
+            RAISE check_violation USING CONSTRAINT = 'version_step';
+        END IF;
         UPDATE family.record SET current_version = NEW.version
             WHERE family_id = NEW.family_id AND id = NEW.id
               AND kind = TG_TABLE_NAME AND current_version = OLD.version;
-        IF NOT FOUND THEN RAISE check_violation; END IF;
+        IF NOT FOUND THEN RAISE check_violation USING CONSTRAINT = 'stale_version'; END IF;
         prior := to_jsonb(OLD) - ARRAY['family_id','id','version','text','text_hash',
                                       'span_start','span_end','value_code'];
         deadline := nullif(current_setting('app.revision_expires_at',true),'')::timestamptz;
         IF TG_TABLE_NAME = 'answered_question' THEN
-            IF deadline IS NULL THEN RAISE check_violation; END IF;
+            IF deadline IS NULL THEN
+                RAISE check_violation USING CONSTRAINT = 'revision_deadline';
+            END IF;
             deadline := least(deadline,OLD.valid_until);
         END IF;
         INSERT INTO family.revision(family_id,record,version,prior_values,expires_at)
@@ -1309,7 +1374,7 @@ BEGIN
        OR NOT EXISTS (SELECT FROM family.record WHERE family_id = NEW.family_id
                       AND id = NEW.derived AND kind IN ('moment','derived_label','reply',
                                                         'goal_observation','answered_question')) THEN
-        RAISE check_violation;
+        RAISE check_violation USING CONSTRAINT = 'dependency_source';
     END IF;
     IF EXISTS (
         WITH RECURSIVE ancestors(id) AS (
@@ -1319,7 +1384,7 @@ BEGIN
                 ON d.family_id = NEW.family_id AND d.derived = a.id
         )
         SELECT FROM ancestors WHERE id = NEW.derived
-    ) THEN RAISE check_violation; END IF;
+    ) THEN RAISE check_violation USING CONSTRAINT = 'dependency_cycle'; END IF;
     RETURN NEW;
 END;
 $$;
@@ -1341,7 +1406,7 @@ BEGIN
     END CASE;
     IF NOT EXISTS (SELECT FROM family.dependency d
           WHERE d.family_id = NEW.family_id AND d.derived = NEW.id AND d.source = required_source) THEN
-        RAISE check_violation;
+        RAISE check_violation USING CONSTRAINT = 'derived_source';
     END IF;
     RETURN NULL;
 END;
@@ -1363,8 +1428,12 @@ DECLARE
     target uuid := OLD.derived;
     k text;
 BEGIN
-    -- FK cascades on a purge do not constitute an application correction.
-    IF current_user <> 'app_runtime' THEN RETURN NULL; END IF;
+    -- The one named exception: FK cascades run as the table owner (a purge, or
+    -- a registry row removed below). They are not an application correction.
+    IF current_user = 'migrator' THEN RETURN NULL; END IF;
+    IF current_user <> 'app_runtime' THEN
+        RAISE insufficient_privilege USING CONSTRAINT = 'runtime_identity';
+    END IF;
     SELECT kind INTO k FROM family.record WHERE family_id = f AND id = target FOR UPDATE;
     IF NOT FOUND THEN RETURN NULL; END IF;
     PERFORM family.invalidate(f,target,true);
@@ -1372,7 +1441,7 @@ BEGIN
         RETURN NULL;
     END IF;
     IF k NOT IN ('derived_label','reply','goal_observation','answered_question','moment') THEN
-        RAISE check_violation;
+        RAISE check_violation USING CONSTRAINT = 'unlink_kind';
     END IF;
     IF k = 'reply' THEN
         UPDATE family.goal SET source_reply = NULL, version = version + 1
@@ -1395,7 +1464,14 @@ DECLARE
     f uuid := coalesce(NEW.family_id,OLD.family_id);
     parent_id uuid := coalesce(NEW.moment,OLD.moment);
 BEGIN
-    IF current_user <> 'app_runtime' THEN RETURN NULL; END IF;
+    -- Worker expiry and owner-run cascades change no detail the parent gave.
+    IF current_user = 'worker_runtime' OR (current_user = 'migrator' AND TG_OP = 'DELETE') THEN
+        RETURN NULL;
+    END IF;
+    IF current_user <> 'app_runtime' THEN
+        RAISE insufficient_privilege USING CONSTRAINT = 'runtime_identity';
+    END IF;
+    -- Savepoints are unsupported here: xmin is the top-level transaction's.
     IF TG_OP = 'INSERT' AND EXISTS (
         SELECT FROM family.moment m WHERE m.family_id = f AND m.id = parent_id
           AND m.xmin = pg_current_xact_id()::xid AND m.version = 1
@@ -1412,13 +1488,19 @@ CREATE FUNCTION family.admission() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     IF NOT EXISTS (SELECT FROM family.conversation WHERE family_id = NEW.family_id
-            AND id = NEW.conversation AND closed_at IS NULL FOR SHARE)
-        OR NOT EXISTS (SELECT FROM family.consent WHERE family_id = NEW.family_id
-            AND id = NEW.consent AND storage_on AND superseded_at IS NULL FOR SHARE)
-        OR EXISTS (SELECT FROM ops.tombstone WHERE family_id = NEW.family_id
-            AND (record_id = NEW.id OR client_message_id = NEW.client_message_id))
-        OR NEW.text IS NULL THEN
-        RAISE check_violation;
+            AND id = NEW.conversation AND closed_at IS NULL FOR SHARE) THEN
+        RAISE check_violation USING CONSTRAINT = 'conversation_closed';
+    END IF;
+    IF NOT EXISTS (SELECT FROM family.consent WHERE family_id = NEW.family_id
+            AND id = NEW.consent AND storage_on AND superseded_at IS NULL FOR SHARE) THEN
+        RAISE check_violation USING CONSTRAINT = 'consent_inactive';
+    END IF;
+    IF EXISTS (SELECT FROM ops.tombstone WHERE family_id = NEW.family_id
+            AND (record_id = NEW.id OR client_message_id = NEW.client_message_id)) THEN
+        RAISE check_violation USING CONSTRAINT = 'message_tombstoned';
+    END IF;
+    IF NEW.text IS NULL THEN
+        RAISE check_violation USING CONSTRAINT = 'message_text_required';
     END IF;
     RETURN NEW;
 END;
@@ -1428,13 +1510,18 @@ CREATE TRIGGER admission BEFORE INSERT ON family.message
 CREATE FUNCTION family.field_span() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
+    IF current_user NOT IN ('app_runtime','worker_runtime') THEN
+        RAISE insufficient_privilege USING CONSTRAINT = 'runtime_identity';
+    END IF;
     IF NEW.state = 'sourced' AND current_user = 'app_runtime' THEN
         IF NOT EXISTS (
             SELECT FROM family.message m WHERE m.family_id = NEW.family_id AND m.id = NEW.message
                 AND char_length(m.text) >= NEW.span_end FOR SHARE
-        ) THEN RAISE check_violation; END IF;
+        ) THEN RAISE check_violation USING CONSTRAINT = 'span_source'; END IF;
     END IF;
-    IF NEW.state = 'expired' AND current_user <> 'worker_runtime' THEN RAISE check_violation; END IF;
+    IF NEW.state = 'expired' AND current_user <> 'worker_runtime' THEN
+        RAISE check_violation USING CONSTRAINT = 'field_expiry';
+    END IF;
     RETURN NEW;
 END;
 $$;
@@ -1443,10 +1530,13 @@ CREATE TRIGGER field_span BEFORE INSERT OR UPDATE ON family.extracted_field
 CREATE FUNCTION family.answer_scope() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
+    IF current_user NOT IN ('app_runtime','worker_runtime') THEN
+        RAISE insufficient_privilege USING CONSTRAINT = 'runtime_identity';
+    END IF;
     IF TG_OP = 'UPDATE' THEN
         IF current_user = 'app_runtime' AND (OLD.invalidated_at IS NOT NULL OR
             NEW.invalidated_at IS NULL OR NEW.reason_code = 'expired') THEN
-            RAISE check_violation;
+            RAISE check_violation USING CONSTRAINT = 'answer_update';
         END IF;
         RETURN NEW;
     END IF;
@@ -1462,11 +1552,11 @@ BEGIN
               SELECT FROM family.prompt p WHERE p.family_id = m.family_id AND p.id = NEW.prompt
                   AND p.kind = 'clarification' AND p.conversation = m.conversation))
         FOR SHARE OF m,i,c
-    ) THEN RAISE check_violation; END IF;
+    ) THEN RAISE check_violation USING CONSTRAINT = 'answer_scope'; END IF;
     IF NEW.value_code <> 'declined' AND NOT EXISTS (
         SELECT FROM content.question_option WHERE question_version = NEW.question_version
             AND option_code = NEW.value_code
-    ) THEN RAISE check_violation; END IF;
+    ) THEN RAISE check_violation USING CONSTRAINT = 'answer_option'; END IF;
     RETURN NEW;
 END;
 $$;
@@ -1477,7 +1567,7 @@ LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     IF NOT EXISTS (SELECT FROM family.record WHERE family_id = NEW.family_id
         AND id = NEW.record AND current_version = NEW.version AND NOT rebuild_required FOR SHARE)
-    THEN RAISE check_violation; END IF;
+    THEN RAISE check_violation USING CONSTRAINT = 'context_version'; END IF;
     RETURN NEW;
 END;
 $$;
@@ -1490,18 +1580,28 @@ CREATE FUNCTION family.job_transition() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     IF TG_OP = 'INSERT' THEN
-        IF NEW.state <> 'queued' OR NEW.attempts <> 0 THEN RAISE check_violation; END IF;
+        IF current_user <> 'app_runtime' THEN
+            RAISE insufficient_privilege USING CONSTRAINT = 'runtime_identity';
+        END IF;
+        IF NEW.state <> 'queued' OR NEW.attempts <> 0 THEN
+            RAISE check_violation USING CONSTRAINT = 'job_insert';
+        END IF;
         RETURN NEW;
     END IF;
-    IF OLD.state NOT IN ('queued','running') THEN RAISE check_violation; END IF;
+    IF current_user NOT IN ('app_runtime','worker_runtime') THEN
+        RAISE insufficient_privilege USING CONSTRAINT = 'runtime_identity';
+    END IF;
+    IF OLD.state NOT IN ('queued','running') THEN
+        RAISE check_violation USING CONSTRAINT = 'job_terminal';
+    END IF;
     IF current_user = 'app_runtime' THEN
-        IF NEW.state <> 'cancelled' THEN RAISE check_violation; END IF;
+        IF NEW.state <> 'cancelled' THEN RAISE check_violation USING CONSTRAINT = 'job_app_cancel'; END IF;
     ELSIF NEW.state = 'running' THEN
         IF (OLD.state = 'running' AND OLD.lease_until > clock_timestamp())
            OR NEW.lease_until <= clock_timestamp() OR NEW.attempts <> OLD.attempts + 1
            OR OLD.attempts > OLD.retry_limit OR NEW.lease_token = OLD.lease_token
            OR EXISTS (SELECT FROM family.job_effect WHERE family_id = OLD.family_id AND job = OLD.id)
-        THEN RAISE check_violation; END IF;
+        THEN RAISE check_violation USING CONSTRAINT = 'job_claim'; END IF;
     ELSE
         IF OLD.state <> 'running' OR NEW.state NOT IN ('queued','failed','done')
            OR NEW.attempts <> OLD.attempts
@@ -1511,7 +1611,7 @@ BEGIN
            OR (NEW.state = 'queued' AND NEW.attempts > OLD.retry_limit)
            OR (NEW.state = 'done') <> EXISTS (
                 SELECT FROM family.job_effect WHERE family_id = OLD.family_id AND job = OLD.id)
-        THEN RAISE check_violation; END IF;
+        THEN RAISE check_violation USING CONSTRAINT = 'job_finish'; END IF;
     END IF;
     RETURN NEW;
 END;
@@ -1523,16 +1623,22 @@ LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     status text;
 BEGIN
-    IF current_user <> 'app_runtime' THEN RETURN OLD; END IF;
+    -- Owner-run cascade on a purge: the named exception.
+    IF current_user = 'migrator' AND TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+    IF current_user <> 'app_runtime' THEN
+        RAISE insufficient_privilege USING CONSTRAINT = 'runtime_identity';
+    END IF;
     SELECT state INTO status FROM family.job WHERE family_id = coalesce(NEW.family_id,OLD.family_id)
         AND id = coalesce(NEW.job,OLD.job) FOR UPDATE;
     IF TG_OP = 'DELETE' THEN
-        IF status IS NULL OR status NOT IN ('cancelled','done') THEN RAISE check_violation; END IF;
+        IF status IS NULL OR status NOT IN ('cancelled','done') THEN
+            RAISE check_violation USING CONSTRAINT = 'job_source_delete';
+        END IF;
         RETURN OLD;
     END IF;
     IF status IS DISTINCT FROM 'queued' OR NOT EXISTS (SELECT FROM family.record
         WHERE family_id = NEW.family_id AND id = NEW.record AND current_version = NEW.version
-        AND NOT rebuild_required) THEN RAISE check_violation; END IF;
+        AND NOT rebuild_required) THEN RAISE check_violation USING CONSTRAINT = 'job_source_insert'; END IF;
     RETURN NEW;
 END;
 $$;
@@ -1542,18 +1648,23 @@ CREATE FUNCTION family.verify_effect() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     IF NEW.state <> 'done' THEN RETURN NULL; END IF;
-    IF OLD.lease_until <= clock_timestamp()
-        OR NOT EXISTS (SELECT FROM family.job_effect WHERE family_id = NEW.family_id AND job = NEW.id)
+    IF OLD.lease_until <= clock_timestamp() THEN
+        RAISE check_violation USING CONSTRAINT = 'effect_lease';
+    END IF;
+    IF NOT EXISTS (SELECT FROM family.job_effect WHERE family_id = NEW.family_id AND job = NEW.id)
         OR NOT EXISTS (SELECT FROM family.job_source WHERE family_id = NEW.family_id AND job = NEW.id)
-        OR EXISTS (
-            SELECT FROM family.job_source s LEFT JOIN family.record r
-                ON (r.family_id,r.id,r.current_version) = (s.family_id,s.record,s.version)
-            WHERE s.family_id = NEW.family_id AND s.job = NEW.id AND
-                (r.id IS NULL OR r.rebuild_required OR EXISTS (
-                    SELECT FROM ops.tombstone t WHERE t.family_id = s.family_id AND t.record_id = s.record))
-        ) OR EXISTS (SELECT FROM ops.tombstone WHERE family_id = NEW.family_id
-                     AND record_id IN (NEW.family_id,NEW.id))
-    THEN RAISE check_violation; END IF;
+    THEN RAISE check_violation USING CONSTRAINT = 'effect_missing'; END IF;
+    -- A source may go stale without cancelling the job, for example a tombstone.
+    IF EXISTS (
+        SELECT FROM family.job_source s LEFT JOIN family.record r
+            ON (r.family_id,r.id,r.current_version) = (s.family_id,s.record,s.version)
+        WHERE s.family_id = NEW.family_id AND s.job = NEW.id AND
+            (r.id IS NULL OR r.rebuild_required OR EXISTS (
+                SELECT FROM ops.tombstone t WHERE t.family_id = s.family_id AND t.record_id = s.record))
+    ) THEN RAISE check_violation USING CONSTRAINT = 'effect_source'; END IF;
+    IF EXISTS (SELECT FROM ops.tombstone WHERE family_id = NEW.family_id
+               AND record_id IN (NEW.family_id,NEW.id))
+    THEN RAISE check_violation USING CONSTRAINT = 'effect_tombstone'; END IF;
     RETURN NULL;
 END;
 $$;
@@ -1563,7 +1674,7 @@ CREATE FUNCTION family.effect_done() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     IF NOT EXISTS (SELECT FROM family.job WHERE family_id = NEW.family_id AND id = NEW.job
-                   AND state = 'done') THEN RAISE check_violation; END IF;
+                   AND state = 'done') THEN RAISE check_violation USING CONSTRAINT = 'effect_done'; END IF;
     RETURN NULL;
 END;
 $$;
@@ -1576,76 +1687,102 @@ DECLARE
     bound_job uuid;
     token uuid;
     work text;
+    status text;
+    held uuid;
+    held_until timestamptz;
     target uuid;
     pinned bigint;
 BEGIN
-    IF current_user <> 'worker_runtime' THEN
+    -- The application's own writes and owner-run delete cascades carry no
+    -- job binding. Every other identity is refused (fail closed).
+    IF current_user = 'app_runtime' OR (current_user = 'migrator' AND TG_OP = 'DELETE') THEN
         IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
         RETURN NEW;
     END IF;
+    IF current_user <> 'worker_runtime' THEN
+        RAISE insufficient_privilege USING CONSTRAINT = 'runtime_identity';
+    END IF;
     bound_job := nullif(current_setting('app.job_id',true),'')::uuid;
     token := nullif(current_setting('app.lease_token',true),'')::uuid;
-    SELECT kind INTO work FROM family.job
-        WHERE family_id = f AND id = bound_job AND state = 'running'
-          AND lease_token = token AND lease_until > clock_timestamp() FOR UPDATE;
-    IF NOT FOUND THEN RAISE check_violation; END IF;
+    SELECT kind, state, lease_token, lease_until INTO work, status, held, held_until
+        FROM family.job WHERE family_id = f AND id = bound_job FOR UPDATE;
+    IF NOT FOUND THEN RAISE check_violation USING CONSTRAINT = 'worker_lease'; END IF;
+    IF status = 'cancelled' THEN RAISE check_violation USING CONSTRAINT = 'job_cancelled'; END IF;
+    IF status <> 'running' OR held IS DISTINCT FROM token OR held_until <= clock_timestamp() THEN
+        RAISE check_violation USING CONSTRAINT = 'worker_lease';
+    END IF;
     IF TG_TABLE_NAME = 'job_effect' THEN
-        IF NEW.job IS DISTINCT FROM bound_job THEN RAISE check_violation; END IF;
+        IF NEW.job IS DISTINCT FROM bound_job THEN
+            RAISE check_violation USING CONSTRAINT = 'worker_effect';
+        END IF;
         RETURN NEW;
     END IF;
     IF NOT EXISTS (SELECT FROM family.job_effect WHERE family_id = f AND job = bound_job)
-    THEN RAISE check_violation; END IF;
+    THEN RAISE check_violation USING CONSTRAINT = 'worker_effect'; END IF;
 
     IF work = 'rebuild' THEN
         CASE TG_TABLE_NAME
             WHEN 'derived_label' THEN
-                IF NEW.parent_override THEN RAISE check_violation; END IF;
+                IF NEW.parent_override THEN RAISE check_violation USING CONSTRAINT = 'worker_target'; END IF;
                 target := NEW.moment;
             WHEN 'dependency' THEN
+                -- Savepoints are unsupported here: xmin is the top-level transaction's.
                 IF NOT EXISTS (SELECT FROM family.record r
                     WHERE r.family_id = f AND r.id = NEW.derived AND r.kind = 'derived_label'
                       AND r.xmin = pg_current_xact_id()::xid)
-                THEN RAISE check_violation; END IF;
+                THEN RAISE check_violation USING CONSTRAINT = 'worker_target'; END IF;
                 target := NEW.source;
                 pinned := NEW.source_version;
             WHEN 'record','record_version' THEN
                 -- Only track_version can create these rows, from the checked label.
-                IF pg_trigger_depth() < 2 THEN RAISE check_violation; END IF;
+                IF pg_trigger_depth() < 2 THEN RAISE check_violation USING CONSTRAINT = 'worker_target'; END IF;
                 RETURN NEW;
-            ELSE RAISE check_violation;
+            ELSE RAISE check_violation USING CONSTRAINT = 'worker_kind';
         END CASE;
     ELSIF work = 'expiry' THEN
         CASE TG_TABLE_NAME
             WHEN 'message' THEN
                 IF NEW.text IS NOT NULL OR NEW.text_hash IS NOT NULL OR OLD.expires_at > now()
-                THEN RAISE check_violation; END IF;
+                THEN RAISE check_violation USING CONSTRAINT = 'worker_target'; END IF;
                 target := OLD.id;
             WHEN 'extracted_field' THEN
                 IF NEW.state IS DISTINCT FROM 'expired' OR OLD.state NOT IN ('sourced','expired')
-                THEN RAISE check_violation; END IF;
+                THEN RAISE check_violation USING CONSTRAINT = 'worker_target'; END IF;
                 target := OLD.message;
             WHEN 'reply_block' THEN
-                IF NEW.wording IS NOT NULL THEN RAISE check_violation; END IF;
-                SELECT message INTO target FROM family.reply
-                    WHERE family_id = f AND id = OLD.reply AND expires_at <= now();
+                IF NEW.wording IS NOT NULL THEN RAISE check_violation USING CONSTRAINT = 'worker_target'; END IF;
+                -- Reply wording shares its message's raw-text retention, so the
+                -- message's expiry clears it whatever the reply's own deadline.
+                SELECT r.message INTO target FROM family.reply r JOIN family.message m
+                    ON (m.family_id,m.id) = (r.family_id,r.message)
+                    WHERE r.family_id = f AND r.id = OLD.reply
+                      AND (r.expires_at <= now() OR m.expires_at <= now());
             WHEN 'answered_question' THEN
-                IF NEW.reason_code IS DISTINCT FROM 'expired' OR OLD.valid_until > now()
-                   OR NEW.invalidated_at IS NULL OR NEW.invalidated_at < OLD.valid_until
-                THEN RAISE check_violation; END IF;
+                IF NEW.value_code IS NOT NULL OR NEW.span_start IS NOT NULL OR NEW.span_end IS NOT NULL
+                   OR OLD.valid_until > now()
+                THEN RAISE check_violation USING CONSTRAINT = 'worker_target'; END IF;
+                IF OLD.invalidated_at IS NULL THEN
+                    IF NEW.reason_code IS DISTINCT FROM 'expired' OR NEW.invalidated_at IS NULL
+                       OR NEW.invalidated_at < OLD.valid_until
+                    THEN RAISE check_violation USING CONSTRAINT = 'worker_target'; END IF;
+                -- An answer that already ended keeps why and when it ended.
+                ELSIF (NEW.invalidated_at,NEW.reason_code) IS DISTINCT FROM (OLD.invalidated_at,OLD.reason_code)
+                THEN RAISE check_violation USING CONSTRAINT = 'worker_target';
+                END IF;
                 target := OLD.source_message;
             WHEN 'revision' THEN
-                IF OLD.expires_at > now() THEN RAISE check_violation; END IF;
+                IF OLD.expires_at > now() THEN RAISE check_violation USING CONSTRAINT = 'worker_target'; END IF;
                 target := OLD.record;
-            ELSE RAISE check_violation;
+            ELSE RAISE check_violation USING CONSTRAINT = 'worker_kind';
         END CASE;
         IF TG_TABLE_NAME NOT IN ('revision','reply_block') AND NOT EXISTS (
             SELECT FROM family.message WHERE family_id = f AND id = target AND expires_at <= now()
-        ) THEN RAISE check_violation; END IF;
-    ELSE RAISE check_violation;
+        ) THEN RAISE check_violation USING CONSTRAINT = 'worker_target'; END IF;
+    ELSE RAISE check_violation USING CONSTRAINT = 'worker_kind';
     END IF;
     IF NOT EXISTS (SELECT FROM family.job_source WHERE family_id = f AND job = bound_job
                    AND record = target AND (pinned IS NULL OR version = pinned))
-    THEN RAISE check_violation; END IF;
+    THEN RAISE check_violation USING CONSTRAINT = 'worker_target'; END IF;
     IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
     RETURN NEW;
 END;
@@ -1686,7 +1823,7 @@ BEGIN
         SELECT card_version FROM family.reply_card WHERE family_id = NEW.family_id AND reply = NEW.source_reply
         EXCEPT
         SELECT card_version FROM family.plan_card WHERE family_id = NEW.family_id AND plan = NEW.id
-    ) THEN RAISE check_violation; END IF;
+    ) THEN RAISE check_violation USING CONSTRAINT = 'plan_origin'; END IF;
     RETURN NULL;
 END;
 $$;
@@ -1696,15 +1833,18 @@ CREATE FUNCTION family.goal_criteria() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     IF TG_OP = 'INSERT' THEN
-        IF NEW.criteria_version <> 1 THEN RAISE check_violation; END IF;
+        IF NEW.criteria_version <> 1 THEN RAISE check_violation USING CONSTRAINT = 'goal_criteria'; END IF;
     ELSIF (OLD.criteria_text,OLD.behaviour_text,OLD.counting_mode,OLD.opportunity_slots,OLD.help_relevant)
         IS DISTINCT FROM
         (NEW.criteria_text,NEW.behaviour_text,NEW.counting_mode,NEW.opportunity_slots,NEW.help_relevant) THEN
-        IF NEW.criteria_version <> OLD.criteria_version + 1 THEN RAISE check_violation; END IF;
-    ELSIF NEW.criteria_version <> OLD.criteria_version THEN RAISE check_violation;
+        IF NEW.criteria_version <> OLD.criteria_version + 1 THEN
+            RAISE check_violation USING CONSTRAINT = 'goal_criteria';
+        END IF;
+    ELSIF NEW.criteria_version <> OLD.criteria_version THEN
+        RAISE check_violation USING CONSTRAINT = 'goal_criteria';
     END IF;
     IF cardinality(NEW.opportunity_slots) <> (SELECT count(DISTINCT n) FROM unnest(NEW.opportunity_slots) n)
-    THEN RAISE check_violation; END IF;
+    THEN RAISE check_violation USING CONSTRAINT = 'goal_slots'; END IF;
     RETURN NEW;
 END;
 $$;
@@ -1720,7 +1860,7 @@ BEGIN
           AND g.id = NEW.goal AND g.criteria_version = NEW.criteria_version
           AND NEW.slot = ANY(g.opportunity_slots) AND (NEW.help_level IS NULL OR g.help_relevant)
         FOR SHARE OF g,p,c
-    ) THEN RAISE check_violation; END IF;
+    ) THEN RAISE check_violation USING CONSTRAINT = 'observation_slot'; END IF;
     RETURN NEW;
 END;
 $$;
@@ -1732,9 +1872,11 @@ BEGIN
     IF NEW.reply IS NOT NULL AND NOT EXISTS (
         SELECT FROM family.reply r JOIN family.message m ON (r.family_id,r.message) = (m.family_id,m.id)
         WHERE r.family_id = NEW.family_id AND r.id = NEW.reply AND m.conversation = NEW.conversation
-    ) THEN RAISE check_violation; END IF;
+    ) THEN RAISE check_violation USING CONSTRAINT = 'prompt_origin'; END IF;
     IF NEW.plan IS NOT NULL AND NOT EXISTS (SELECT FROM family.plan WHERE family_id = NEW.family_id
-        AND id = NEW.plan AND (NEW.child IS NULL OR child = NEW.child)) THEN RAISE check_violation; END IF;
+        AND id = NEW.plan AND (NEW.child IS NULL OR child = NEW.child)) THEN
+        RAISE check_violation USING CONSTRAINT = 'prompt_origin';
+    END IF;
     RETURN NEW;
 END;
 $$;
@@ -1766,14 +1908,14 @@ BEGIN
                             ON (p.family_id,p.id) = (q.family_id,q.prompt)
                             WHERE p.family_id = f AND p.id = c.prompt
                               AND p.kind = 'safety' AND p.outcome = 'open')
-    ) THEN RAISE check_violation; END IF;
+    ) THEN RAISE check_violation USING CONSTRAINT = 'safety_links'; END IF;
     IF TG_TABLE_NAME = 'question_target' THEN
         IF NOT EXISTS (
             SELECT FROM family.safety_trigger t JOIN family.safety_context c
               ON (c.family_id,c.conversation) = (t.family_id,t.conversation)
             WHERE t.family_id = f AND t.event = NEW.concern_event AND t.trigger_code = NEW.trigger_code
               AND c.prompt = NEW.prompt AND t.unresolved
-        ) THEN RAISE check_violation; END IF;
+        ) THEN RAISE check_violation USING CONSTRAINT = 'safety_question_target'; END IF;
     END IF;
     RETURN NULL;
 END;
@@ -1793,7 +1935,9 @@ CREATE CONSTRAINT TRIGGER safety_links AFTER INSERT OR UPDATE ON family.prompt
 CREATE FUNCTION family.safety_version() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
-    IF NEW.safety_state_version <> OLD.safety_state_version + 1 THEN RAISE check_violation; END IF;
+    IF NEW.safety_state_version <> OLD.safety_state_version + 1 THEN
+        RAISE check_violation USING CONSTRAINT = 'safety_version';
+    END IF;
     RETURN NEW;
 END;
 $$;
@@ -1812,7 +1956,7 @@ BEGIN
         SELECT FROM ops.adverse_report a WHERE a.id = k
         AND a.severity = (SELECT h.severity FROM ops.severity_history h
                           WHERE h.report = k ORDER BY h.sequence DESC LIMIT 1)
-    ) THEN RAISE check_violation; END IF;
+    ) THEN RAISE check_violation USING CONSTRAINT = 'report_history'; END IF;
     RETURN NULL;
 END;
 $$;
@@ -1823,11 +1967,18 @@ CREATE CONSTRAINT TRIGGER report_history AFTER INSERT OR UPDATE ON ops.severity_
 CREATE FUNCTION ops.next_severity() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
+    IF current_user <> 'app_runtime' THEN
+        RAISE insufficient_privilege USING CONSTRAINT = 'runtime_identity';
+    END IF;
+    -- D27 is not approved: the application records only the parent's own amendments.
+    IF NEW.actor_kind <> 'parent' THEN
+        RAISE check_violation USING CONSTRAINT = 'severity_actor';
+    END IF;
     IF NOT EXISTS (SELECT FROM ops.adverse_report WHERE id = NEW.report
         AND severity = NEW.severity FOR UPDATE)
        OR NEW.sequence <> (SELECT coalesce(max(sequence),0)+1 FROM ops.severity_history
                             WHERE report = NEW.report)
-    THEN RAISE check_violation; END IF;
+    THEN RAISE check_violation USING CONSTRAINT = 'severity_sequence'; END IF;
     RETURN NEW;
 END;
 $$;
@@ -1839,27 +1990,155 @@ CREATE FUNCTION family.expire_words() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     IF NEW.text IS NOT NULL THEN RETURN NULL; END IF;
-    IF current_user <> 'worker_runtime' THEN RAISE check_violation; END IF;
+    IF current_user <> 'worker_runtime' THEN
+        RAISE check_violation USING CONSTRAINT = 'expiry_worker_only';
+    END IF;
     UPDATE family.extracted_field SET state = 'expired', span_start = NULL, span_end = NULL
         WHERE family_id = NEW.family_id AND message = NEW.id AND span_start IS NOT NULL;
     UPDATE family.reply_block SET wording = NULL WHERE family_id = NEW.family_id AND reply IN (
         SELECT id FROM family.reply WHERE family_id = NEW.family_id AND message = NEW.id
     );
+    -- Answers that already ended keep why and when; only their values go.
+    UPDATE family.answered_question SET value_code = NULL, span_start = NULL, span_end = NULL
+        WHERE family_id = NEW.family_id AND source_message = NEW.id AND invalidated_at IS NOT NULL;
     UPDATE family.answered_question SET value_code = NULL, span_start = NULL, span_end = NULL,
         invalidated_at = valid_until, reason_code = 'expired'
-        WHERE family_id = NEW.family_id AND source_message = NEW.id;
+        WHERE family_id = NEW.family_id AND source_message = NEW.id AND invalidated_at IS NULL;
     RETURN NULL;
 END;
 $$;
 CREATE TRIGGER expire_words AFTER UPDATE OF text ON family.message
     FOR EACH ROW EXECUTE FUNCTION family.expire_words();
+-- Expired words cannot be put back, by any caller.
+CREATE FUNCTION family.message_words() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    IF OLD.text IS NULL AND (NEW.text IS NOT NULL OR NEW.text_hash IS NOT NULL) THEN
+        RAISE check_violation USING CONSTRAINT = 'message_text_expired';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER message_words BEFORE UPDATE ON family.message
+    FOR EACH ROW EXECUTE FUNCTION family.message_words();
+-- Only the deletion path completes a request. The application starts one.
+CREATE FUNCTION ops.deletion_start() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    IF NEW.state <> 'pending' OR NEW.provider_step <> 'queued' OR NEW.completed_at IS NOT NULL THEN
+        RAISE check_violation USING CONSTRAINT = 'deletion_request_initial';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER deletion_start BEFORE INSERT ON ops.deletion_request
+    FOR EACH ROW EXECUTE FUNCTION ops.deletion_start();
+-- D-A. Each report's expiry comes from the retention setting in force when it
+-- is created. The period is never a constant here. Missing setting: refused.
+CREATE FUNCTION ops.report_expiry() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+    limited boolean;
+    period integer;
+BEGIN
+    IF current_user <> 'app_runtime' THEN
+        RAISE insufficient_privilege USING CONSTRAINT = 'runtime_identity';
+    END IF;
+    SELECT s.enabled, s.retention_days INTO limited, period FROM content.setting_change s
+        WHERE s.setting = 'adverse_report_retention' ORDER BY s.sequence DESC LIMIT 1;
+    IF limited IS NULL OR (limited AND period IS NULL) THEN
+        RAISE check_violation USING CONSTRAINT = 'retention_setting';
+    END IF;
+    NEW.expires_at := CASE WHEN limited THEN transaction_timestamp() + make_interval(days => period) END;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER report_expiry BEFORE INSERT ON ops.adverse_report
+    FOR EACH ROW EXECUTE FUNCTION ops.report_expiry();
+-- D-B. A family cites only approved or published card versions and approved
+-- question versions, unless staff allow drafts globally or for that item.
+-- Fail closed: a missing switch or exception means blocked.
+CREATE FUNCTION family.citation_gate() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+    cited_card uuid;
+    cited_question uuid;
+BEGIN
+    IF current_user <> 'app_runtime' THEN
+        RAISE insufficient_privilege USING CONSTRAINT = 'runtime_identity';
+    END IF;
+    CASE TG_TABLE_NAME
+        WHEN 'plan' THEN cited_card := NEW.owning_card_version;
+        WHEN 'prompt' THEN cited_question := NEW.question_version;
+        ELSE cited_card := NEW.card_version;
+    END CASE;
+    IF cited_card IS NULL AND cited_question IS NULL THEN RETURN NEW; END IF;
+    IF coalesce((SELECT s.enabled FROM content.setting_change s WHERE s.setting = 'draft_citation'
+                 ORDER BY s.sequence DESC LIMIT 1), false) THEN
+        RETURN NEW;
+    END IF;
+    IF cited_card IS NOT NULL THEN
+        IF EXISTS (SELECT FROM content.card_version v WHERE v.id = cited_card
+                   AND v.lifecycle IN ('approved','published'))
+           OR coalesce((SELECT e.allowed FROM content.preview_exception e
+                        WHERE e.card_version = cited_card ORDER BY e.sequence DESC LIMIT 1), false)
+        THEN RETURN NEW; END IF;
+    ELSIF EXISTS (SELECT FROM content.question_version q JOIN content.asset a ON a.id = q.asset
+                  WHERE q.id = cited_question AND a.approval_state = 'approved')
+       OR coalesce((SELECT e.allowed FROM content.preview_exception e
+                    WHERE e.question_version = cited_question ORDER BY e.sequence DESC LIMIT 1), false)
+    THEN RETURN NEW;
+    END IF;
+    RAISE check_violation USING CONSTRAINT = 'draft_citation';
+END;
+$$;
+CREATE TRIGGER citation_gate BEFORE INSERT ON family.reply_card
+    FOR EACH ROW EXECUTE FUNCTION family.citation_gate();
+CREATE TRIGGER citation_gate BEFORE INSERT ON family.plan_card
+    FOR EACH ROW EXECUTE FUNCTION family.citation_gate();
+CREATE TRIGGER citation_gate BEFORE INSERT ON family.plan
+    FOR EACH ROW EXECUTE FUNCTION family.citation_gate();
+CREATE TRIGGER citation_gate BEFORE INSERT ON family.prompt
+    FOR EACH ROW EXECUTE FUNCTION family.citation_gate();
+-- D-A and D-B. Settings and exceptions are an append-only staff log: who is
+-- required, when is stamped here, each change follows the latest in sequence.
+CREATE FUNCTION content.setting_log() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+    expected bigint;
+BEGIN
+    IF current_user <> 'staff_runtime' THEN
+        RAISE insufficient_privilege USING CONSTRAINT = 'runtime_identity';
+    END IF;
+    IF NEW.changed_by IS NULL THEN
+        RAISE check_violation USING CONSTRAINT = 'setting_actor';
+    END IF;
+    NEW.changed_at := statement_timestamp();
+    IF TG_TABLE_NAME = 'setting_change' THEN
+        SELECT coalesce(max(c.sequence),0)+1 INTO expected FROM content.setting_change c
+            WHERE c.setting = NEW.setting;
+    ELSE
+        SELECT coalesce(max(e.sequence),0)+1 INTO expected FROM content.preview_exception e
+            WHERE e.card_version IS NOT DISTINCT FROM NEW.card_version
+              AND e.question_version IS NOT DISTINCT FROM NEW.question_version;
+    END IF;
+    IF NEW.sequence IS DISTINCT FROM expected THEN
+        RAISE check_violation USING CONSTRAINT = 'setting_sequence';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER setting_log BEFORE INSERT ON content.setting_change
+    FOR EACH ROW EXECUTE FUNCTION content.setting_log();
+CREATE TRIGGER setting_log BEFORE INSERT ON content.preview_exception
+    FOR EACH ROW EXECUTE FUNCTION content.setting_log();
 -- SR-18. Preserve editorial evidence and the permanent placeholder marker.
 CREATE FUNCTION content.card_marker() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
     IF NEW.permanent_placeholder <> OLD.permanent_placeholder OR
         (OLD.serving_hold AND NOT NEW.serving_hold AND NEW.lifting_reviewer_id IS NULL)
-    THEN RAISE check_violation; END IF;
+    THEN RAISE check_violation USING CONSTRAINT = 'card_marker'; END IF;
     RETURN NEW;
 END;
 $$;
@@ -1871,7 +2150,7 @@ BEGIN
     IF OLD.approval_state <> 'unapproved' AND
        (NEW.approval_state <> 'withdrawn' OR
         (to_jsonb(NEW) - 'approval_state') <> (to_jsonb(OLD) - 'approval_state'))
-    THEN RAISE check_violation; END IF;
+    THEN RAISE check_violation USING CONSTRAINT = 'approval_evidence'; END IF;
     RETURN NEW;
 END;
 $$;
@@ -1887,15 +2166,15 @@ BEGIN
           AND (NEW.lifecycle NOT IN ('approved','published') OR
               (a.approval_state = 'approved' AND a.approver_staff_id = NEW.reviewer_id
                AND a.review_date = NEW.review_date))
-    ) THEN RAISE check_violation; END IF;
+    ) THEN RAISE check_violation USING CONSTRAINT = 'card_evidence'; END IF;
     IF TG_OP = 'UPDATE' AND OLD.lifecycle <> 'draft'
         AND (OLD.general_variant,OLD.permitted_adaptations,OLD.goal_template_asset)
             IS DISTINCT FROM (NEW.general_variant,NEW.permitted_adaptations,NEW.goal_template_asset)
-    THEN RAISE check_violation; END IF;
+    THEN RAISE check_violation USING CONSTRAINT = 'card_evidence'; END IF;
     IF TG_OP = 'UPDATE' AND OLD.lifecycle IN ('approved','published','withdrawn')
         AND ((OLD.reviewer_id,OLD.review_date) IS DISTINCT FROM (NEW.reviewer_id,NEW.review_date)
             OR NEW.lifecycle IN ('draft','in_review'))
-    THEN RAISE check_violation; END IF;
+    THEN RAISE check_violation USING CONSTRAINT = 'card_evidence'; END IF;
     RETURN NEW;
 END;
 $$;
@@ -1908,9 +2187,9 @@ DECLARE
 BEGIN
     SELECT card INTO parent FROM content.card_version
         WHERE id = NEW.card_version AND lifecycle = 'draft' FOR SHARE;
-    IF NOT FOUND THEN RAISE check_violation; END IF;
+    IF NOT FOUND THEN RAISE check_violation USING CONSTRAINT = 'card_detail'; END IF;
     IF TG_TABLE_NAME = 'card_incompatibility' THEN
-        IF parent = NEW.other_card THEN RAISE check_violation; END IF;
+        IF parent = NEW.other_card THEN RAISE check_violation USING CONSTRAINT = 'card_detail'; END IF;
     END IF;
     RETURN NEW;
 END;
@@ -1931,7 +2210,7 @@ BEGIN
     IF NOT EXISTS (
         SELECT FROM content.card_version v JOIN content.asset a ON a.id = v.asset
         WHERE v.id = NEW.card_version AND a.hash = NEW.reviewed_hash
-    ) THEN RAISE check_violation; END IF;
+    ) THEN RAISE check_violation USING CONSTRAINT = 'transition_evidence'; END IF;
     RETURN NEW;
 END;
 $$;
@@ -1941,6 +2220,8 @@ CREATE TRIGGER transition_evidence BEFORE INSERT ON content.content_transition
 CREATE FUNCTION family.replacement_origin() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
+    -- A parent correction replaces the answer it invalidated in this same
+    -- transaction. Savepoints are unsupported: xmin is the top-level transaction's.
     IF NOT NEW.prompted AND NOT EXISTS (
         SELECT FROM family.answered_question previous
         WHERE previous.family_id = NEW.family_id AND previous.child = NEW.child
@@ -1948,7 +2229,8 @@ BEGIN
           AND previous.question_version = NEW.question_version
           AND previous.reason_code = 'replaced' AND previous.invalidated_at IS NOT NULL
           AND previous.source_message <> NEW.source_message
-    ) THEN RAISE check_violation; END IF;
+          AND previous.xmin = pg_current_xact_id()::xid
+    ) THEN RAISE check_violation USING CONSTRAINT = 'answer_replacement'; END IF;
     RETURN NULL;
 END;
 $$;
@@ -1974,11 +2256,18 @@ $$;
 
 CREATE POLICY approved_asset ON content.asset FOR SELECT TO app_runtime
     USING (approval_state = 'approved');
+CREATE POLICY setting_read ON content.setting_change FOR SELECT TO app_runtime USING (true);
+CREATE POLICY exception_read ON content.preview_exception FOR SELECT TO app_runtime USING (true);
+-- D-B. A draft is visible before approval only while staff allow it.
 CREATE POLICY readable_version ON content.card_version FOR SELECT TO app_runtime USING (
     (lifecycle IN ('approved','published') AND EXISTS (
         SELECT FROM content.asset a WHERE a.id = card_version.asset))
     OR EXISTS (SELECT FROM family.reply_card r WHERE r.card_version = card_version.id)
     OR EXISTS (SELECT FROM family.plan_card p WHERE p.card_version = card_version.id)
+    OR coalesce((SELECT s.enabled FROM content.setting_change s WHERE s.setting = 'draft_citation'
+                  ORDER BY s.sequence DESC LIMIT 1), false)
+    OR coalesce((SELECT e.allowed FROM content.preview_exception e
+                 WHERE e.card_version = card_version.id ORDER BY e.sequence DESC LIMIT 1), false)
 );
 CREATE POLICY readable_card ON content.card FOR SELECT TO app_runtime USING (
     EXISTS (SELECT FROM content.card_version v WHERE v.card = card.id)
@@ -1986,6 +2275,10 @@ CREATE POLICY readable_card ON content.card FOR SELECT TO app_runtime USING (
 CREATE POLICY readable_question ON content.question_version FOR SELECT TO app_runtime USING (
     EXISTS (SELECT FROM content.asset a WHERE a.id = question_version.asset)
     OR EXISTS (SELECT FROM family.prompt p WHERE p.question_version = question_version.id)
+    OR coalesce((SELECT s.enabled FROM content.setting_change s WHERE s.setting = 'draft_citation'
+                  ORDER BY s.sequence DESC LIMIT 1), false)
+    OR coalesce((SELECT e.allowed FROM content.preview_exception e
+                 WHERE e.question_version = question_version.id ORDER BY e.sequence DESC LIMIT 1), false)
 );
 CREATE POLICY readable_option ON content.question_option FOR SELECT TO app_runtime USING (
     EXISTS (SELECT FROM content.question_version q WHERE q.id = question_option.question_version)
