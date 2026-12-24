@@ -820,3 +820,59 @@ def test_T2_04_T2_10_expiry_scrubs_words_spans_answers_and_hashes(monkeypatch):
         assert db.execute("""SELECT value_code,span_start,span_end,reason_code,source_message
             FROM family.answered_question""").fetchone() == (None, None, None, "expired", s.message)
         assert db.execute("SELECT id FROM family.moment").fetchone() == (s.moment,)
+
+
+def test_T2_08_uncited_drafts_are_private_to_editorial_staff():
+    draft = Sample()
+    draft.content()
+    cited = sample(content=True)
+    other = sample()
+    with scoped(STAFF) as db:
+        assert db.execute(
+            "SELECT lifecycle FROM content.card_version WHERE id=%s", (draft.card_version,)
+        ).fetchone() == ("draft",)
+    for family in (cited.family, other.family):
+        with scoped(APP, family) as db:
+            assert db.execute(
+                "SELECT id FROM content.card_claim WHERE card_version IN (%s,%s)",
+                (draft.card_version, cited.card_version),
+            ).fetchall() == ([(cited.claim,)] if family == cited.family else [])
+            assert not db.execute(
+                "SELECT option_code FROM content.question_option WHERE question_version=%s",
+                (draft.question,),
+            ).fetchall()
+
+
+def test_T2_10_unprompted_answer_requires_prior_replacement():
+    s = sample(content=True)
+    with scoped(APP, s.family) as db:
+        s.add(
+            db,
+            "incident",
+            id=s.incident,
+            conversation=s.conversation,
+            anchor_message=s.message,
+            opened_at=NOW,
+            version=1,
+        )
+        with rejected(db, psycopg.errors.CheckViolation):
+            s.add_answer(db, uuid4(), s.message, prompt=None, prompted=False)
+        assert not db.execute("SELECT id FROM family.answered_question").fetchall()
+
+
+def test_T2_09_provider_completion_stays_closed_after_purge(purge_role):
+    s = Sample().populate()
+    with scoped(purge_role, s.family) as db:
+        assert db.execute("DELETE FROM family.exclusion").rowcount == 1
+        assert db.execute("DELETE FROM family.family").rowcount == 1
+    with scoped(WORKER, s.family) as db:
+        s.bind_job(db)
+        with rejected(db, psycopg.errors.CheckViolation):
+            db.execute(
+                """UPDATE ops.deletion_request SET provider_step='done',
+                   state='completed', completed_at=%s""",
+                (NOW + timedelta(minutes=1),),
+            )
+        assert db.execute("SELECT state,provider_step FROM ops.deletion_request").fetchall() == [
+            ("pending", "queued")
+        ]
