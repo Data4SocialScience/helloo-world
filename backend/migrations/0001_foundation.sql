@@ -241,11 +241,14 @@ VALUES (gen_random_uuid(), 'adverse_report_retention', 1, true, 90, NULL, statem
         'Founder decision D-A, 24 Dec 2026: initial default, pending legal and clinical confirmation');
 
 -- D-B. A per-item exception: this card or question version may be shown
--- before approval. Absent or latest row false means blocked.
+-- before approval. Absent or latest row false means blocked. Never a
+-- withdrawn version. item_asset is the version's own asset, set by the
+-- database, so the asset's approval state can be checked without a cycle.
 CREATE TABLE content.preview_exception (
     id uuid NOT NULL,
     card_version uuid,
     question_version uuid,
+    item_asset uuid NOT NULL,
     sequence bigint NOT NULL CHECK (sequence > 0),
     allowed boolean NOT NULL,
     changed_by uuid,
@@ -254,6 +257,7 @@ CREATE TABLE content.preview_exception (
     PRIMARY KEY (id),
     FOREIGN KEY (card_version) REFERENCES content.card_version (id),
     FOREIGN KEY (question_version) REFERENCES content.question_version (id),
+    FOREIGN KEY (item_asset) REFERENCES content.asset (id),
     UNIQUE (card_version, sequence),
     UNIQUE (question_version, sequence),
     CHECK ((card_version IS NULL) <> (question_version IS NULL))
@@ -327,6 +331,7 @@ CREATE INDEX pending_requests ON ops.deletion_request(state, requested_at) WHERE
 CREATE INDEX request_retention ON ops.deletion_request(retain_until);
 CREATE INDEX tombstone_retention ON ops.tombstone(retain_until);
 CREATE INDEX report_retention ON ops.adverse_report(expires_at) WHERE expires_at IS NOT NULL;
+CREATE INDEX preview_asset ON content.preview_exception(item_asset, sequence);
 
 -- Every direct root reference cascades. All other ownership and history
 -- checks use scoped keys, including links to previous versions.
@@ -1161,7 +1166,7 @@ GRANT SELECT ON content.card, content.card_version, content.card_condition, cont
 GRANT SELECT (id,asset_id,kind,version,hash,placeholder,synthetic,approval_state,review_date,next_check_date)
     ON content.asset TO app_runtime;
 GRANT SELECT (setting,sequence,enabled,retention_days) ON content.setting_change TO app_runtime;
-GRANT SELECT (card_version,question_version,sequence,allowed) ON content.preview_exception TO app_runtime;
+GRANT SELECT (card_version,question_version,item_asset,sequence,allowed) ON content.preview_exception TO app_runtime;
 
 -- The only owner-executed routine has no access path into family records.
 CREATE FUNCTION ops.log_gap(event_type text, age_band text, intent text) RETURNS void
@@ -2069,6 +2074,7 @@ LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     cited_card uuid;
     cited_question uuid;
+    drafts_on boolean;
 BEGIN
     IF current_user <> 'app_runtime' THEN
         RAISE insufficient_privilege USING CONSTRAINT = 'runtime_identity';
@@ -2079,20 +2085,25 @@ BEGIN
         ELSE cited_card := NEW.card_version;
     END CASE;
     IF cited_card IS NULL AND cited_question IS NULL THEN RETURN NEW; END IF;
-    IF coalesce((SELECT s.enabled FROM content.setting_change s WHERE s.setting = 'draft_citation'
-                 ORDER BY s.sequence DESC LIMIT 1), false) THEN
-        RETURN NEW;
-    END IF;
+    -- The switch and an exception open only versions not yet approved (draft
+    -- or in review; an unapproved question asset). Withdrawn stays blocked.
+    drafts_on := coalesce((SELECT s.enabled FROM content.setting_change s WHERE s.setting = 'draft_citation'
+                  ORDER BY s.sequence DESC LIMIT 1), false);
     IF cited_card IS NOT NULL THEN
         IF EXISTS (SELECT FROM content.card_version v WHERE v.id = cited_card
-                   AND v.lifecycle IN ('approved','published'))
-           OR coalesce((SELECT e.allowed FROM content.preview_exception e
-                        WHERE e.card_version = cited_card ORDER BY e.sequence DESC LIMIT 1), false)
+                   AND (v.lifecycle IN ('approved','published')
+                        OR (v.lifecycle IN ('draft','in_review') AND (drafts_on
+                            OR coalesce((SELECT e.allowed FROM content.preview_exception e
+                                         WHERE e.card_version = cited_card
+                                         ORDER BY e.sequence DESC LIMIT 1), false)))))
         THEN RETURN NEW; END IF;
     ELSIF EXISTS (SELECT FROM content.question_version q JOIN content.asset a ON a.id = q.asset
-                  WHERE q.id = cited_question AND a.approval_state = 'approved')
-       OR coalesce((SELECT e.allowed FROM content.preview_exception e
-                    WHERE e.question_version = cited_question ORDER BY e.sequence DESC LIMIT 1), false)
+                  WHERE q.id = cited_question
+                    AND (a.approval_state = 'approved'
+                         OR (a.approval_state = 'unapproved' AND (drafts_on
+                             OR coalesce((SELECT e.allowed FROM content.preview_exception e
+                                          WHERE e.question_version = cited_question
+                                          ORDER BY e.sequence DESC LIMIT 1), false)))))
     THEN RETURN NEW;
     END IF;
     RAISE check_violation USING CONSTRAINT = 'draft_citation';
@@ -2120,6 +2131,11 @@ BEGIN
         RAISE check_violation USING CONSTRAINT = 'setting_actor';
     END IF;
     NEW.changed_at := statement_timestamp();
+    IF TG_TABLE_NAME = 'preview_exception' THEN
+        NEW.item_asset := coalesce(
+            (SELECT v.asset FROM content.card_version v WHERE v.id = NEW.card_version),
+            (SELECT q.asset FROM content.question_version q WHERE q.id = NEW.question_version));
+    END IF;
     IF TG_TABLE_NAME = 'setting_change' THEN
         SELECT coalesce(max(c.sequence),0)+1 INTO expected FROM content.setting_change c
             WHERE c.setting = NEW.setting;
@@ -2260,31 +2276,39 @@ BEGIN
 END;
 $$;
 
-CREATE POLICY approved_asset ON content.asset FOR SELECT TO app_runtime
-    USING (approval_state = 'approved');
+-- D-B. Unapproved asset metadata (never wording) is readable only while
+-- staff allow drafts, so the gate can tell a draft from a withdrawn item.
+-- Every other content policy requires an approved asset explicitly.
+CREATE POLICY approved_asset ON content.asset FOR SELECT TO app_runtime USING (
+    approval_state = 'approved'
+    OR (approval_state = 'unapproved' AND (coalesce((SELECT s.enabled FROM content.setting_change s WHERE s.setting = 'draft_citation'
+                  ORDER BY s.sequence DESC LIMIT 1), false)
+        OR coalesce((SELECT e.allowed FROM content.preview_exception e
+                     WHERE e.item_asset = asset.id ORDER BY e.sequence DESC LIMIT 1), false)))
+);
 CREATE POLICY setting_read ON content.setting_change FOR SELECT TO app_runtime USING (true);
 CREATE POLICY exception_read ON content.preview_exception FOR SELECT TO app_runtime USING (true);
 -- D-B. A draft is visible before approval only while staff allow it.
 CREATE POLICY readable_version ON content.card_version FOR SELECT TO app_runtime USING (
     (lifecycle IN ('approved','published') AND EXISTS (
-        SELECT FROM content.asset a WHERE a.id = card_version.asset))
+        SELECT FROM content.asset a WHERE a.id = card_version.asset AND a.approval_state = 'approved'))
     OR EXISTS (SELECT FROM family.reply_card r WHERE r.card_version = card_version.id)
     OR EXISTS (SELECT FROM family.plan_card p WHERE p.card_version = card_version.id)
-    OR coalesce((SELECT s.enabled FROM content.setting_change s WHERE s.setting = 'draft_citation'
+    OR (lifecycle IN ('draft','in_review') AND (coalesce((SELECT s.enabled FROM content.setting_change s WHERE s.setting = 'draft_citation'
                   ORDER BY s.sequence DESC LIMIT 1), false)
-    OR coalesce((SELECT e.allowed FROM content.preview_exception e
-                 WHERE e.card_version = card_version.id ORDER BY e.sequence DESC LIMIT 1), false)
+        OR coalesce((SELECT e.allowed FROM content.preview_exception e
+                     WHERE e.card_version = card_version.id ORDER BY e.sequence DESC LIMIT 1), false)))
 );
 CREATE POLICY readable_card ON content.card FOR SELECT TO app_runtime USING (
     EXISTS (SELECT FROM content.card_version v WHERE v.card = card.id)
 );
 CREATE POLICY readable_question ON content.question_version FOR SELECT TO app_runtime USING (
-    EXISTS (SELECT FROM content.asset a WHERE a.id = question_version.asset)
+    EXISTS (SELECT FROM content.asset a WHERE a.id = question_version.asset
+            AND a.approval_state = 'approved')
     OR EXISTS (SELECT FROM family.prompt p WHERE p.question_version = question_version.id)
-    OR coalesce((SELECT s.enabled FROM content.setting_change s WHERE s.setting = 'draft_citation'
-                  ORDER BY s.sequence DESC LIMIT 1), false)
-    OR coalesce((SELECT e.allowed FROM content.preview_exception e
-                 WHERE e.question_version = question_version.id ORDER BY e.sequence DESC LIMIT 1), false)
+    -- Visible only while allowed: see approved_asset.
+    OR EXISTS (SELECT FROM content.asset a WHERE a.id = question_version.asset
+               AND a.approval_state = 'unapproved')
 );
 CREATE POLICY readable_option ON content.question_option FOR SELECT TO app_runtime USING (
     EXISTS (SELECT FROM content.question_version q WHERE q.id = question_option.question_version)
@@ -2305,11 +2329,11 @@ CREATE POLICY readable_version ON content.card_example FOR SELECT TO app_runtime
     EXISTS (SELECT FROM content.card_version v WHERE v.id = card_example.card_version)
 );
 CREATE POLICY approved_asset ON content.rule FOR SELECT TO app_runtime USING (
-    EXISTS (SELECT FROM content.asset a WHERE a.id = rule.asset)
+    EXISTS (SELECT FROM content.asset a WHERE a.id = rule.asset AND a.approval_state = 'approved')
 );
 CREATE POLICY approved_asset ON content.bundle_entry FOR SELECT TO app_runtime USING (
-    EXISTS (SELECT FROM content.asset a WHERE a.id = bundle_entry.asset)
+    EXISTS (SELECT FROM content.asset a WHERE a.id = bundle_entry.asset AND a.approval_state = 'approved')
 );
 CREATE POLICY approved_asset ON content.referral_contact FOR SELECT TO app_runtime USING (
-    EXISTS (SELECT FROM content.asset a WHERE a.id = referral_contact.asset)
+    EXISTS (SELECT FROM content.asset a WHERE a.id = referral_contact.asset AND a.approval_state = 'approved')
 );
