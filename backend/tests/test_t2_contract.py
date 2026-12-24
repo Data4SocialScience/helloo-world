@@ -36,6 +36,8 @@ pytestmark = pytest.mark.database
 DENIED = psycopg.errors.InsufficientPrivilege
 INVALID = (psycopg.IntegrityError, psycopg.errors.RaiseException)
 CHECK = psycopg.errors.CheckViolation
+UNIQUE = psycopg.errors.UniqueViolation
+FOREIGN = psycopg.errors.ForeignKeyViolation
 
 
 def sample(*, content=False):
@@ -58,11 +60,11 @@ def test_T2_03_membership_and_provenance():
     assert refusal(caught.value) == "family_membership"
     a, b = sample(), sample()
     with scoped(APP, a.family) as db:
-        with rejected(db, INVALID):
+        with rejected(db, UNIQUE, reason="caregiver_family_id_account_key"):
             a.add(db, "caregiver", id=uuid4(), account=a.account, joined_at=NOW)
-        with rejected(db, INVALID):
+        with rejected(db, UNIQUE, reason="account_family_id_key"):
             a.add(db, "account", id=uuid4(), subject=uuid4(), created_at=NOW)
-        with rejected(db, INVALID):
+        with rejected(db, FOREIGN, reason="moment_participant_family_id_child_fkey"):
             a.add(db, "moment_participant", moment=a.moment, child=b.child, role="subject")
         assert db.execute("SELECT event_at,reported_at,prompted FROM family.moment").fetchone() == (
             None,
@@ -102,8 +104,15 @@ def test_T2_04_spans_and_unknown():
         )
         assert db.execute("""SELECT value_code,span_start,span_end FROM family.extracted_field
                                WHERE state='unknown'""").fetchone() == (None, None, None)
-        for start, end in ((0, 4), (2, 1), (-1, 0), (1, 1), (1, None), (None, None)):
-            with rejected(db, INVALID):
+        for start, end, reason in (
+            (0, 4, "span_source"),
+            (2, 1, "extracted_field_check"),
+            (-1, 0, "extracted_field_check"),
+            (1, 1, "extracted_field_check"),
+            (1, None, "span_source"),
+            (None, None, "span_source"),
+        ):
+            with rejected(db, INVALID, reason=reason):
                 s.add(
                     db,
                     "extracted_field",
@@ -115,7 +124,7 @@ def test_T2_04_spans_and_unknown():
                     span_end=end,
                 )
         for field in ("score", "personality", "trait", "cause", "quote"):
-            with rejected(db, INVALID):
+            with rejected(db, CHECK, reason="extracted_field_field_code_check"):
                 s.add(
                     db,
                     "extracted_field",
@@ -126,7 +135,7 @@ def test_T2_04_spans_and_unknown():
                     span_start=0,
                     span_end=1,
                 )
-        with rejected(db, INVALID):
+        with rejected(db, CHECK, reason="extracted_field_check1"):
             s.add(
                 db,
                 "extracted_field",
@@ -293,7 +302,7 @@ def test_T2_06_cancelled_job_is_terminal(leased):
         with rejected(db, CHECK, reason="job_cancelled"):
             s.label(db, s.derived_label)
     with scoped(APP, s.family) as db:
-        with rejected(db, INVALID):
+        with rejected(db, UNIQUE, reason="job_family_id_deduplication_key_key"):
             s.add(
                 db,
                 "job",
@@ -414,7 +423,7 @@ def test_T2_07_retries_slots_and_safety_order():
             s.concern_event(db, s.concern, 4)
         with rejected(db, psycopg.errors.UniqueViolation):
             s.concern_event(db, uuid4(), 2, "R3")
-        with rejected(db, INVALID):
+        with rejected(db, CHECK, reason="event_target_check"):
             s.add(db, "event_target", resolution_event=s.concern, concern_event=s.concern)
         assert db.execute("""SELECT count(*) FROM family.safety_event WHERE response_key='R1'
                           """).fetchone() == (1,)
@@ -446,7 +455,8 @@ def test_T2_08_asset_metadata_and_contributors():
         # The marker column is no longer updatable at all (review nit 1).
         with rejected(db, DENIED):
             db.execute("UPDATE content.card SET permanent_placeholder=false WHERE id=%s", (s.card,))
-        with rejected(db, INVALID):
+        # A not-null violation names its column, not a constraint.
+        with rejected(db, psycopg.errors.NotNullViolation, column="hash"):
             insert(
                 db,
                 "content.asset",
@@ -502,7 +512,7 @@ def test_T2_08_reports_are_isolated_and_history_append_only():
             db.execute("DELETE FROM ops.severity_history")
         with rejected(db, DENIED):
             db.execute("UPDATE ops.severity_history SET severity='S1'")
-        with rejected(db, INVALID):
+        with rejected(db, UNIQUE, reason="exclusion_family_id_card_key"):
             a.add(db, "exclusion", id=uuid4(), card=a.card)
     for role in (STAFF, WORKER):
         with scoped(role, a.family) as db:
@@ -676,7 +686,7 @@ def test_T2_09_id_only_retention_and_stale_snapshot():
     a, b = sample(), sample()
     snapshot = {a.family, b.family}
     with scoped(APP, a.family) as db:
-        with rejected(db, INVALID):
+        with rejected(db, CHECK, reason="tombstone_check"):
             insert(
                 db,
                 "ops.tombstone",
@@ -687,7 +697,7 @@ def test_T2_09_id_only_retention_and_stale_snapshot():
                 deleted_at=NOW,
                 retain_until=END,
             )
-        with rejected(db, INVALID):
+        with rejected(db, CHECK, reason="tombstone_check1"):
             insert(
                 db,
                 "ops.tombstone",
@@ -731,9 +741,10 @@ def test_T2_10_parent_replacement_is_atomic():
             (NOW + timedelta(minutes=1), s.answered_question),
         ).rowcount
 
-    with pytest.raises(INVALID), scoped(APP, s.family) as db:
+    with pytest.raises(FOREIGN) as caught, scoped(APP, s.family) as db:
         assert supersede(db) == 1
         s.add_answer(db, replacement, fresh, prompt=None, prompted=False, question_version=uuid4())
+    assert refusal(caught.value) == "answered_question_question_version_fact_fkey"
 
     with scoped(APP, s.family) as db:
         assert db.execute(
@@ -772,12 +783,11 @@ def test_T2_10_question_scope_and_correction():
         assert db.execute(
             "SELECT value_code,prompted FROM family.answered_question"
         ).fetchone() == ("declined", True)
-        with rejected(db, psycopg.errors.UniqueViolation, reason="current_answer"):
+        with rejected(db, UNIQUE, reason="current_answer"):
             s.add_answer(db, uuid4(), fresh, prompt=None, prompted=False)
-        with rejected(db, INVALID):
-            s.add_answer(db, uuid4(), fresh, fact=uuid4(), prompt=None, prompted=False)
-        with rejected(db, INVALID):
-            s.add_answer(db, uuid4(), fresh, question_version=uuid4(), prompt=None, prompted=False)
+        for wrong in (dict(fact=uuid4()), dict(question_version=uuid4())):
+            with rejected(db, FOREIGN, reason="answered_question_question_version_fact_fkey"):
+                s.add_answer(db, uuid4(), fresh, prompt=None, prompted=False, **wrong)
 
     # A replacement invalidates the current answer and inserts its successor in
     # one transaction (review m7). The loser waits on the row, invalidates
@@ -968,6 +978,55 @@ def test_T2_02_inheriting_identity_is_refused_by_every_guard():
             db.execute("DELETE FROM family.revision")
     with scoped(APP, s.family) as db:
         assert db.execute("SELECT count(*) FROM family.revision").fetchone()[0] >= 1
+    # The checks added for D-A and D-B fail closed the same way. On family tables
+    # the scope check fires first; ops and content tables have no such check.
+    with connect() as db, heir(db, APP, s.family):
+        with rejected(db, DENIED, reason="runtime_identity"):
+            s.add(db, "reply_card", reply=s.reply, card_version=s.card_version)
+        with rejected(db, DENIED, reason="runtime_identity"):
+            insert(
+                db,
+                "ops.adverse_report",
+                id=uuid4(),
+                card=s.card,
+                severity="S1",
+                created_at=NOW,
+            )
+        with rejected(db, DENIED, reason="runtime_identity"):
+            insert(
+                db,
+                "ops.severity_history",
+                report=s.report_id,
+                sequence=2,
+                actor_kind="parent",
+                occurred_at=NOW,
+                severity="S2",
+            )
+    with connect() as db, heir(db, STAFF):
+        with rejected(db, DENIED, reason="runtime_identity"):
+            insert(
+                db,
+                "content.setting_change",
+                id=uuid4(),
+                setting="draft_citation",
+                sequence=1,
+                enabled=True,
+                changed_by=uuid4(),
+                changed_at=NOW,
+                reason="synthetic",
+            )
+        with rejected(db, DENIED, reason="runtime_identity"):
+            insert(
+                db,
+                "content.preview_exception",
+                id=uuid4(),
+                card_version=s.card_version,
+                sequence=1,
+                allowed=True,
+                changed_by=uuid4(),
+                changed_at=NOW,
+                reason="synthetic",
+            )
 
 
 def test_T2_06_tombstoned_source_fails_running_job_at_commit():
@@ -1233,7 +1292,7 @@ def test_T2_10_one_current_answer_per_prompt():
             opened_at=NOW,
             version=1,
         )
-        with rejected(db, psycopg.errors.UniqueViolation, reason="current_prompt_answer"):
+        with rejected(db, UNIQUE, reason="current_prompt_answer"):
             s.add_answer(db, uuid4(), s.message, incident=second)
 
 

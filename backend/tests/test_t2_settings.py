@@ -12,6 +12,7 @@ import psycopg
 import pytest
 from psycopg import sql
 
+from tests import t2_support
 from tests.t2_support import (
     APP,
     NOW,
@@ -241,3 +242,103 @@ def test_T2_08_DB_item_exception_allows_only_that_version():
         assert not db.execute(
             "SELECT 1 FROM content.card_version WHERE id=%s", (b.card_version,)
         ).fetchall()
+
+
+def withdrawn():
+    """Approved synthetic content whose card and question versions are then withdrawn."""
+    s = Sample()
+    s.content()
+    with scoped(STAFF) as db:
+        db.execute(
+            "UPDATE content.card_version SET lifecycle='withdrawn' WHERE id=%s", (s.card_version,)
+        )
+        db.execute(
+            """UPDATE content.asset SET approval_state='withdrawn'
+               WHERE id=(SELECT asset FROM content.question_version WHERE id=%s)""",
+            (s.question,),
+        )
+    return s
+
+
+def assert_withdrawn_blocked(s):
+    with scoped(APP, s.family) as db:
+        s.start(db)
+        s.record_moment(db)
+        for table in ("card_version", "question_version"):
+            assert not db.execute(
+                sql.SQL("SELECT 1 FROM {} WHERE id IN (%s,%s)").format(
+                    sql.Identifier("content", table)
+                ),
+                (s.card_version, s.question),
+            ).fetchall()
+        with rejected(db, CHECK, reason="draft_citation"):
+            s.add_reply(db)
+    # The question alone, cited from a reply on approved content.
+    other = Sample()
+    other.content()
+    with scoped(APP, s.family) as db:
+        s.add(
+            db,
+            "reply",
+            id=s.reply,
+            message=s.message,
+            kind="routine",
+            save_status="saved",
+            expires_at=t2_support.END,
+            superseded_by_safety=False,
+            gated_boot=1,
+            gated_epoch=1,
+            version=1,
+        )
+        s.link(db, s.reply, s.message)
+        s.add(db, "reply_card", reply=s.reply, card_version=other.card_version)
+        with rejected(db, CHECK, reason="draft_citation"):
+            s.clarification(db)
+
+
+def test_T2_08_DB_withdrawn_versions_stay_blocked_under_exception():
+    """Re-check m1. An exception allows a version not yet approved, never a withdrawn one."""
+    s = withdrawn()
+    allow_preview(card_version=s.card_version)
+    allow_preview(question_version=s.question)
+    assert_withdrawn_blocked(s)
+
+
+def test_T2_08_DB_withdrawn_versions_stay_blocked_under_switch():
+    """Re-check m1. The global switch allows drafts, never withdrawn content."""
+    s = withdrawn()
+    with drafts_allowed():
+        assert_withdrawn_blocked(s)
+
+
+def test_T2_09_DA_missing_retention_setting_refuses_report():
+    """Re-check m3. With no retention setting the report is refused, and so the
+    exclusion, which must point at its report, cannot commit either. Done in one
+    rolled-back superuser transaction on the disposable test database."""
+    s = Sample()
+    s.content()
+    with scoped(APP, s.family) as db:
+        s.start(db)
+        s.record_moment(db)
+    with connect() as db:
+        with db.transaction():
+            assert (
+                db.execute(
+                    "DELETE FROM content.setting_change WHERE setting=%s", (RETENTION,)
+                ).rowcount
+                >= 1
+            )
+            db.execute("SET LOCAL ROLE app_runtime")
+            db.execute("SELECT set_config('app.family_id', %s, true)", (str(s.family),))
+            with rejected(db, CHECK, reason="retention_setting"):
+                s.report(db)
+            with rejected(
+                db,
+                psycopg.errors.ForeignKeyViolation,
+                reason="exclusion_adverse_report_id_card_fkey",
+            ):
+                s.add(db, "exclusion", id=uuid4(), card=s.card)
+            raise psycopg.Rollback()
+    assert current(RETENTION)[0] is not None
+    with scoped(APP, s.family) as db:
+        assert not db.execute("SELECT 1 FROM family.exclusion").fetchall()

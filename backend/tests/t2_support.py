@@ -69,16 +69,19 @@ def scoped(role, family=None):
 
 
 @contextmanager
-def rejected(db, error=psycopg.IntegrityError, reason=None):
+def rejected(db, error=psycopg.IntegrityError, reason=None, column=None):
     """Force deferred checks before rolling back the failed savepoint.
 
-    A reason names the fixed, data-free constraint or guard that must refuse it.
+    A reason names the fixed, data-free constraint or guard that must refuse it;
+    a column names the field of a not-null violation, which has no constraint.
     """
     with pytest.raises(error) as caught, db.transaction():
         yield
         db.execute("SET CONSTRAINTS ALL IMMEDIATE")
     if reason is not None:
         assert refusal(caught.value) == reason
+    if column is not None:
+        assert caught.value.diag.column_name == column
 
 
 def refusal(error):
