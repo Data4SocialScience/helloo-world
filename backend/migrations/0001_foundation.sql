@@ -1428,10 +1428,12 @@ DECLARE
     target uuid := OLD.derived;
     k text;
 BEGIN
-    -- The one named exception: FK cascades run as the table owner (a purge, or
-    -- a registry row removed below). They are not an application correction.
+    -- The one named exception: a whole-family purge cascade, which is not an
+    -- application correction. Its BEFORE checks run as the owner (migrator);
+    -- this AFTER check runs as the purging identity once the root row is gone.
     IF current_user = 'migrator' THEN RETURN NULL; END IF;
     IF current_user <> 'app_runtime' THEN
+        IF NOT EXISTS (SELECT FROM family.family WHERE family_id = f) THEN RETURN NULL; END IF;
         RAISE insufficient_privilege USING CONSTRAINT = 'runtime_identity';
     END IF;
     SELECT kind INTO k FROM family.record WHERE family_id = f AND id = target FOR UPDATE;
@@ -1469,6 +1471,10 @@ BEGIN
         RETURN NULL;
     END IF;
     IF current_user <> 'app_runtime' THEN
+        -- Whole-family purge cascade, as in unlink_evidence.
+        IF TG_OP = 'DELETE' AND NOT EXISTS (SELECT FROM family.family WHERE family_id = f) THEN
+            RETURN NULL;
+        END IF;
         RAISE insufficient_privilege USING CONSTRAINT = 'runtime_identity';
     END IF;
     -- Savepoints are unsupported here: xmin is the top-level transaction's.
