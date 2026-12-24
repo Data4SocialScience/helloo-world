@@ -796,7 +796,7 @@ CREATE TABLE family.safety_event (
     boot_number bigint CHECK (boot_number >= 0),
     family_epoch bigint CHECK (family_epoch >= 0),
     rule_ids uuid[] NOT NULL,
-    tier text NOT NULL CHECK (tier IN ('routine', 'elevated', 'urgent', 'emergency')),
+    tier text NOT NULL CHECK (tier IN ('routine', 'concern', 'urgent', 'emergency')),
     action text NOT NULL CHECK (action IN ('respond', 'resolve', 'lower')),
     observed_version bigint CHECK (observed_version >= 0),
     client_message_hash bytea CHECK (client_message_hash IS NULL OR client_message_hash IS NOT NULL AND octet_length(client_message_hash) > 0),
@@ -822,7 +822,7 @@ CREATE TABLE family.safety_event (
 CREATE TABLE family.safety_context (
     family_id uuid NOT NULL REFERENCES family.family ON DELETE CASCADE,
     conversation uuid NOT NULL,
-    tier text NOT NULL CHECK (tier IN ('routine', 'elevated', 'urgent', 'emergency')),
+    tier text NOT NULL CHECK (tier IN ('routine', 'concern', 'urgent', 'emergency')),
     safety_state_version bigint NOT NULL CHECK (safety_state_version >= 0),
     restored boolean NOT NULL,
     question_version uuid,
@@ -1428,10 +1428,12 @@ CREATE TRIGGER admission BEFORE INSERT ON family.message
 CREATE FUNCTION family.field_span() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
-    IF NEW.state = 'sourced' AND NOT EXISTS (
-        SELECT FROM family.message m WHERE m.family_id = NEW.family_id AND m.id = NEW.message
-            AND char_length(m.text) >= NEW.span_end FOR SHARE
-    ) THEN RAISE check_violation; END IF;
+    IF NEW.state = 'sourced' AND current_user = 'app_runtime' THEN
+        IF NOT EXISTS (
+            SELECT FROM family.message m WHERE m.family_id = NEW.family_id AND m.id = NEW.message
+                AND char_length(m.text) >= NEW.span_end FOR SHARE
+        ) THEN RAISE check_violation; END IF;
+    END IF;
     IF NEW.state = 'expired' AND current_user <> 'worker_runtime' THEN RAISE check_violation; END IF;
     RETURN NEW;
 END;
@@ -1935,3 +1937,80 @@ END;
 $$;
 CREATE TRIGGER transition_evidence BEFORE INSERT ON content.content_transition
     FOR EACH ROW EXECUTE FUNCTION content.transition_evidence();
+
+CREATE FUNCTION family.replacement_origin() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    IF NOT NEW.prompted AND NOT EXISTS (
+        SELECT FROM family.answered_question previous
+        WHERE previous.family_id = NEW.family_id AND previous.child = NEW.child
+          AND previous.incident = NEW.incident AND previous.fact = NEW.fact
+          AND previous.question_version = NEW.question_version
+          AND previous.reason_code = 'replaced' AND previous.invalidated_at IS NOT NULL
+          AND previous.source_message <> NEW.source_message
+    ) THEN RAISE check_violation; END IF;
+    RETURN NULL;
+END;
+$$;
+CREATE TRIGGER replacement_origin AFTER INSERT ON family.answered_question
+    FOR EACH ROW EXECUTE FUNCTION family.replacement_origin();
+
+-- Editorial drafts stay private. The service may resolve an approved
+-- asset or a version already cited within its own scoped history. A recorded
+-- prompt is also the provenance needed to validate a historical option.
+DO $$
+DECLARE target regclass;
+BEGIN
+    FOR target IN SELECT oid::regclass FROM pg_class
+        WHERE relnamespace = 'content'::regnamespace AND relkind = 'r'
+    LOOP
+        EXECUTE format('ALTER TABLE %s ENABLE ROW LEVEL SECURITY',target);
+        EXECUTE format('ALTER TABLE %s FORCE ROW LEVEL SECURITY',target);
+        EXECUTE format('CREATE POLICY editorial ON %s TO staff_runtime
+                        USING (true) WITH CHECK (true)',target);
+    END LOOP;
+END;
+$$;
+
+CREATE POLICY approved_asset ON content.asset FOR SELECT TO app_runtime
+    USING (approval_state = 'approved');
+CREATE POLICY readable_version ON content.card_version FOR SELECT TO app_runtime USING (
+    (lifecycle IN ('approved','published') AND EXISTS (
+        SELECT FROM content.asset a WHERE a.id = card_version.asset))
+    OR EXISTS (SELECT FROM family.reply_card r WHERE r.card_version = card_version.id)
+    OR EXISTS (SELECT FROM family.plan_card p WHERE p.card_version = card_version.id)
+);
+CREATE POLICY readable_card ON content.card FOR SELECT TO app_runtime USING (
+    EXISTS (SELECT FROM content.card_version v WHERE v.card = card.id)
+);
+CREATE POLICY readable_question ON content.question_version FOR SELECT TO app_runtime USING (
+    EXISTS (SELECT FROM content.asset a WHERE a.id = question_version.asset)
+    OR EXISTS (SELECT FROM family.prompt p WHERE p.question_version = question_version.id)
+);
+CREATE POLICY readable_option ON content.question_option FOR SELECT TO app_runtime USING (
+    EXISTS (SELECT FROM content.question_version q WHERE q.id = question_option.question_version)
+);
+CREATE POLICY readable_version ON content.card_condition FOR SELECT TO app_runtime USING (
+    EXISTS (SELECT FROM content.card_version v WHERE v.id = card_condition.card_version)
+);
+CREATE POLICY readable_version ON content.card_incompatibility FOR SELECT TO app_runtime USING (
+    EXISTS (SELECT FROM content.card_version v WHERE v.id = card_incompatibility.card_version)
+);
+CREATE POLICY readable_version ON content.card_embedding FOR SELECT TO app_runtime USING (
+    EXISTS (SELECT FROM content.card_version v WHERE v.id = card_embedding.card_version)
+);
+CREATE POLICY readable_version ON content.card_claim FOR SELECT TO app_runtime USING (
+    EXISTS (SELECT FROM content.card_version v WHERE v.id = card_claim.card_version)
+);
+CREATE POLICY readable_version ON content.card_example FOR SELECT TO app_runtime USING (
+    EXISTS (SELECT FROM content.card_version v WHERE v.id = card_example.card_version)
+);
+CREATE POLICY approved_asset ON content.rule FOR SELECT TO app_runtime USING (
+    EXISTS (SELECT FROM content.asset a WHERE a.id = rule.asset)
+);
+CREATE POLICY approved_asset ON content.bundle_entry FOR SELECT TO app_runtime USING (
+    EXISTS (SELECT FROM content.asset a WHERE a.id = bundle_entry.asset)
+);
+CREATE POLICY approved_asset ON content.referral_contact FOR SELECT TO app_runtime USING (
+    EXISTS (SELECT FROM content.asset a WHERE a.id = referral_contact.asset)
+);
