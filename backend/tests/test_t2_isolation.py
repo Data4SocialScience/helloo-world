@@ -1,5 +1,8 @@
 """Catalog and isolation proofs across every application table."""
 
+import difflib
+import json
+from pathlib import Path
 from uuid import uuid4
 
 import psycopg
@@ -37,7 +40,11 @@ def test_T2_01_catalog_matches_approved_inventory_and_family_keys():
         for schema, table, owner, rls, forced, policy, key in rows:
             actual.setdefault(schema, set()).add(table)
             assert owner == "migrator" and key, table
-            if (schema, table) in SCOPED or table in {"adverse_report", "severity_history"}:
+            if (
+                (schema, table) in SCOPED
+                or schema == "content"
+                or table in {"adverse_report", "severity_history"}
+            ):
                 assert rls and forced and policy, table
         assert actual == {k: set(v) for k, v in CATALOG.items()}
         assert db.execute("SELECT extname FROM pg_extension WHERE extname='vector'").fetchone()
@@ -242,3 +249,148 @@ def test_T2_02_runtime_cannot_edit_content(role):
                 WHERE n.nspname='content' AND c.relname=%s""",
                 (table,),
             ).fetchone()[0]
+
+
+# T2-01. The whole access surface pinned against the schema.md matrix: columns,
+# keys, indexes, triggers, forced RLS and policies per table; table and column
+# grants for every grantee, PUBLIC included; schema ACLs; EXECUTE on every
+# function; and default ACLs. Any widening, such as an extra column grant, a
+# second permissive policy or EXECUTE for PUBLIC, changes this inventory.
+INVENTORY = Path(__file__).with_name("t2_inventory.json")
+SCHEMAS = ("family", "content", "ops", "app")
+ROLES = (APP, WORKER, STAFF, "migrator", "anon", "authenticated", "service_role", "t2_purge")
+
+
+def inventory(db):
+    def strings(query, *args):
+        return sorted(" ".join(map(str, row)) for row in db.execute(query, args))
+
+    tables = {}
+    for oid, name, rls, forced in db.execute(
+        """SELECT c.oid, n.nspname||'.'||c.relname, c.relrowsecurity, c.relforcerowsecurity
+           FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = ANY(%s) AND c.relkind IN ('r','p')""",
+        (list(SCHEMAS),),
+    ).fetchall():
+        tables[name] = {
+            "rls": [rls, forced],
+            "columns": [
+                " ".join(str(part) for part in row if part is not None)
+                for row in db.execute(
+                    """SELECT a.attname, format_type(a.atttypid, a.atttypmod),
+                       CASE WHEN a.attnotnull THEN 'not null' END,
+                       'default ' || pg_get_expr(d.adbin, d.adrelid)
+                       FROM pg_attribute a LEFT JOIN pg_attrdef d
+                         ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+                       WHERE a.attrelid = %s AND a.attnum > 0 AND NOT a.attisdropped
+                       ORDER BY a.attnum""",
+                    (oid,),
+                )
+            ],
+            "constraints": strings(
+                "SELECT conname || ':', pg_get_constraintdef(oid) FROM pg_constraint"
+                " WHERE conrelid = %s",
+                oid,
+            ),
+            "indexes": strings(
+                "SELECT pg_get_indexdef(indexrelid) FROM pg_index WHERE indrelid = %s", oid
+            ),
+            "triggers": strings(
+                "SELECT pg_get_triggerdef(oid) FROM pg_trigger"
+                " WHERE tgrelid = %s AND NOT tgisinternal",
+                oid,
+            ),
+            "policies": strings(
+                """SELECT policyname, permissive, cmd, 'to', roles::text,
+                   'using', coalesce(qual, '-'), 'check', coalesce(with_check, '-')
+                   FROM pg_policies p JOIN pg_class c ON c.relname = p.tablename
+                   JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = p.schemaname
+                   WHERE c.oid = %s""",
+                oid,
+            ),
+            "grants": strings(
+                "SELECT CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(x.grantee) END,"
+                " x.privilege_type FROM pg_class c, aclexplode(c.relacl) x"
+                " WHERE c.oid = %s",
+                oid,
+            ),
+            "column_grants": strings(
+                """SELECT a.attname, CASE WHEN x.grantee = 0 THEN 'PUBLIC'
+                    ELSE pg_get_userbyid(x.grantee) END, x.privilege_type
+                    FROM pg_attribute a, aclexplode(a.attacl) x
+                    WHERE a.attrelid = %s AND a.attacl IS NOT NULL""",
+                oid,
+            ),
+        }
+    functions = {}
+    for oid, name, definer, config, owner in db.execute(
+        """SELECT p.oid, p.oid::regprocedure::text, p.prosecdef, p.proconfig,
+           pg_get_userbyid(p.proowner) FROM pg_proc p
+           JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = ANY(%s)""",
+        (list(SCHEMAS),),
+    ).fetchall():
+        functions[name] = {
+            "owner": owner,
+            "security_definer": definer,
+            "config": config,
+            "acl": strings(
+                """SELECT CASE WHEN x.grantee = 0 THEN 'PUBLIC'
+                    ELSE pg_get_userbyid(x.grantee) END, x.privilege_type FROM pg_proc p,
+                    aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) x
+                    WHERE p.oid = %s""",
+                oid,
+            ),
+            "execute": [
+                role
+                for role in ROLES
+                if db.execute(
+                    "SELECT has_function_privilege(%s, %s, 'EXECUTE')", (role, oid)
+                ).fetchone()[0]
+            ],
+        }
+    return {
+        "tables": tables,
+        "functions": functions,
+        "schemas": {
+            name: [owner, *acl]
+            for name, owner, acl in db.execute(
+                """SELECT n.nspname, pg_get_userbyid(n.nspowner),
+                    array(SELECT CASE WHEN x.grantee = 0 THEN 'PUBLIC'
+                    ELSE pg_get_userbyid(x.grantee) END || ' ' || x.privilege_type
+                          FROM aclexplode(n.nspacl) x ORDER BY 1)
+                    FROM pg_namespace n
+                    WHERE n.nspname = ANY(%s) OR n.nspname IN ('extensions', 'public')""",
+                (list(SCHEMAS),),
+            )
+        },
+        "default_acl": strings(
+            """SELECT pg_get_userbyid(d.defaclrole),
+                coalesce(d.defaclnamespace::regnamespace::text, '*'), d.defaclobjtype,
+                array(SELECT CASE WHEN x.grantee = 0 THEN 'PUBLIC'
+                    ELSE pg_get_userbyid(x.grantee) END || ' ' || x.privilege_type
+                      FROM aclexplode(d.defaclacl) x ORDER BY 1)
+                FROM pg_default_acl d"""
+        ),
+    }
+
+
+def test_T2_01_access_surface_matches_pinned_inventory():
+    with connect() as db:
+        actual = inventory(db)
+    outsiders = {"PUBLIC", "anon", "authenticated", "service_role"}
+    for name, table in actual["tables"].items():
+        grantees = {g.split()[0] for g in table["grants"]}
+        grantees |= {g.split()[1] for g in table["column_grants"]}
+        assert not grantees & outsiders, name
+    for name, function in actual["functions"].items():
+        assert not {g.split()[0] for g in function["acl"]} & outsiders, name
+        assert not set(function["execute"]) & outsiders, name
+    text = json.dumps(actual, indent=1, sort_keys=True) + "\n"
+    if not INVENTORY.exists():
+        pytest.fail("No pinned inventory:\nT2_INVENTORY_BEGIN\n" + text + "T2_INVENTORY_END")
+    pinned = INVENTORY.read_text(encoding="utf-8")
+    if text != pinned:
+        diff = difflib.unified_diff(
+            pinned.splitlines(), text.splitlines(), "pinned", "actual", lineterm="", n=2
+        )
+        pytest.fail("Access surface differs from the pinned contract:\n" + "\n".join(diff))

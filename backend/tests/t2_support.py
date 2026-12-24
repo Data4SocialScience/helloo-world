@@ -30,7 +30,7 @@ safety_trigger event_target question_target exclusion
 CONTENT = """
 asset card card_version card_incompatibility card_claim card_condition question_version
 question_option card_example card_embedding content_transition contributor bundle_entry
-manifest_entry referral_contact rule
+manifest_entry referral_contact rule setting_change preview_exception
 """.split()
 OPS = "gap_log adverse_report severity_history tombstone deletion_request".split()
 CATALOG = {"family": FAMILY, "content": CONTENT, "ops": OPS}
@@ -69,11 +69,92 @@ def scoped(role, family=None):
 
 
 @contextmanager
-def rejected(db, error=psycopg.IntegrityError):
-    """Force deferred checks before rolling back the failed savepoint."""
-    with pytest.raises(error), db.transaction():
+def rejected(db, error=psycopg.IntegrityError, reason=None):
+    """Force deferred checks before rolling back the failed savepoint.
+
+    A reason names the fixed, data-free constraint or guard that must refuse it.
+    """
+    with pytest.raises(error) as caught, db.transaction():
         yield
         db.execute("SET CONSTRAINTS ALL IMMEDIATE")
+    if reason is not None:
+        assert refusal(caught.value) == reason
+
+
+def refusal(error):
+    """The fixed reason a guard or constraint gives. Never row data."""
+    return error.diag.constraint_name
+
+
+@contextmanager
+def heir(db, base, family=None):
+    """An identity that inherits a runtime role without SET ROLE, as a login
+    role would by default. Created and dropped inside one rolled-back
+    transaction on the disposable test database only."""
+    with db.transaction():
+        db.execute("CREATE ROLE t2_heir NOLOGIN INHERIT")
+        db.execute(sql.SQL("GRANT {} TO t2_heir").format(sql.Identifier(base)))
+        db.execute("SET LOCAL ROLE t2_heir")
+        assert db.execute("SELECT current_user").fetchone() == ("t2_heir",)
+        if family is not None:
+            db.execute("SELECT set_config('app.family_id', %s, true)", (str(family),))
+        yield db
+        raise psycopg.Rollback()
+
+
+def next_sequence(db, relation, column, key):
+    return db.execute(
+        sql.SQL("SELECT coalesce(max(sequence),0)+1 FROM {} WHERE {} = %s").format(
+            sql.Identifier(*relation.split(".")), sql.Identifier(column)
+        ),
+        (key,),
+    ).fetchone()[0]
+
+
+def change_setting(setting, *, enabled, retention_days=None, staff=None):
+    """Append one recorded change to a database setting, as staff."""
+    with scoped(STAFF) as db:
+        insert(
+            db,
+            "content.setting_change",
+            id=uuid4(),
+            setting=setting,
+            sequence=next_sequence(db, "content.setting_change", "setting", setting),
+            enabled=enabled,
+            retention_days=retention_days,
+            changed_by=staff or uuid4(),
+            changed_at=NOW,
+            reason="synthetic test change",
+        )
+
+
+def allow_preview(*, allowed=True, card_version=None, question_version=None):
+    """Append one recorded per-item exception change, as staff."""
+    column, key = (
+        ("card_version", card_version) if card_version else ("question_version", question_version)
+    )
+    with scoped(STAFF) as db:
+        insert(
+            db,
+            "content.preview_exception",
+            id=uuid4(),
+            sequence=next_sequence(db, "content.preview_exception", column, key),
+            allowed=allowed,
+            changed_by=uuid4(),
+            changed_at=NOW,
+            reason="synthetic test exception",
+            **{column: key},
+        )
+
+
+@contextmanager
+def drafts_allowed():
+    """Turn the global draft switch on for one block and always turn it off again."""
+    change_setting("draft_citation", enabled=True)
+    try:
+        yield
+    finally:
+        change_setting("draft_citation", enabled=False)
 
 
 def insert(db, relation, *, returning=None, **fields):
@@ -114,11 +195,21 @@ class Sample:
     def add(self, db, table, **fields):
         return insert(db, "family." + table, family_id=self.family, **fields)
 
-    def content(self):
+    def content(self, approved=True):
+        """Synthetic placeholder content. Approved by default, so families may cite it."""
         with scoped(STAFF) as db:
 
-            def asset(kind):
+            def asset(kind, reviewed=False):
                 key = uuid4()
+                review = {}
+                if reviewed and approved:
+                    review = dict(
+                        approval_state="approved",
+                        approver_role="reviewer",
+                        approver_staff_id=self.staff,
+                        approved_at=NOW,
+                        review_date=NOW.date(),
+                    )
                 insert(
                     db,
                     "content.asset",
@@ -129,7 +220,7 @@ class Sample:
                     hash=DIGEST,
                     placeholder=True,
                     synthetic=True,
-                    approval_state="unapproved",
+                    **({"approval_state": "unapproved"} | review),
                 )
                 return key
 
@@ -140,7 +231,7 @@ class Sample:
                 id=self.card_version,
                 card=self.card,
                 version=1,
-                asset=asset("card"),
+                asset=asset("card", reviewed=True),
                 lifecycle="draft",
                 general_variant="general",
                 permitted_adaptations=[],
@@ -168,7 +259,7 @@ class Sample:
                 db,
                 "content.question_version",
                 id=self.question,
-                asset=asset("question"),
+                asset=asset("question", reviewed=True),
                 fact=self.fact,
                 wording=MARKER,
             )
@@ -179,6 +270,12 @@ class Sample:
                 option_code="yes",
                 wording=MARKER,
             )
+            if approved:
+                db.execute(
+                    """UPDATE content.card_version SET lifecycle='approved',reviewer_id=%s,
+                       review_date=%s WHERE id=%s""",
+                    (self.staff, NOW.date(), self.card_version),
+                )
 
     def start(self, db):
         self.add(db, "family", created_at=NOW, time_zone="UTC")
@@ -277,7 +374,7 @@ class Sample:
         )
         self.link(db, key, self.moment)
 
-    def add_reply(self, db):
+    def add_reply(self, db, expires_at=None):
         self.add(
             db,
             "reply",
@@ -285,7 +382,7 @@ class Sample:
             message=self.message,
             kind="routine",
             save_status="saved",
-            expires_at=END,
+            expires_at=expires_at or END,
             superseded_by_safety=False,
             gated_boot=1,
             gated_epoch=1,

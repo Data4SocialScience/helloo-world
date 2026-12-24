@@ -14,21 +14,28 @@ from psycopg import sql
 from tests import t2_support
 from tests.t2_support import (
     APP,
+    DIGEST,
     END,
     FAMILY,
+    MARKER,
     NOW,
     STAFF,
     WORKER,
     Sample,
+    allow_preview,
     connect,
+    heir,
     insert,
+    refusal,
     rejected,
     scoped,
+    transaction,
 )
 
 pytestmark = pytest.mark.database
 DENIED = psycopg.errors.InsufficientPrivilege
 INVALID = (psycopg.IntegrityError, psycopg.errors.RaiseException)
+CHECK = psycopg.errors.CheckViolation
 
 
 def sample(*, content=False):
@@ -45,9 +52,10 @@ def sample(*, content=False):
 
 def test_T2_03_membership_and_provenance():
     empty = uuid4()
-    with pytest.raises(INVALID), scoped(APP, empty) as db:
+    with pytest.raises(INVALID) as caught, scoped(APP, empty) as db:
         insert(db, "family.family", family_id=empty, created_at=NOW, time_zone="UTC")
         insert(db, "family.account", family_id=empty, id=uuid4(), created_at=NOW, subject=uuid4())
+    assert refusal(caught.value) == "family_membership"
     a, b = sample(), sample()
     with scoped(APP, a.family) as db:
         with rejected(db, INVALID):
@@ -133,11 +141,11 @@ def test_T2_04_spans_and_unknown():
 def test_T2_05_correction_history_and_context():
     s = sample(content=True)
     with scoped(APP, s.family) as db:
-        with rejected(db, INVALID):
+        with rejected(db, CHECK, reason="context_version"):
             s.add(db, "reply_context", reply=s.reply, record=s.message)
-        with rejected(db, INVALID):
+        with rejected(db, CHECK, reason="context_version"):
             s.add(db, "reply_context", reply=s.reply, record=s.message, version=2)
-        with rejected(db, INVALID):
+        with rejected(db, CHECK, reason="version_step"):
             db.execute("UPDATE family.child SET version=3,birth_month=2")
         assert (
             db.execute("UPDATE family.child SET version=2,birth_month=2 WHERE version=1").rowcount
@@ -160,9 +168,9 @@ def test_T2_05_correction_history_and_context():
         assert db.execute(
             "SELECT rebuild_required FROM family.record WHERE id=%s", (s.reply,)
         ).fetchone() == (True,)
-        with rejected(db, INVALID):
+        with rejected(db, CHECK, reason="dependency_source"):
             s.link(db, s.child, s.child, 2)
-        with rejected(db, INVALID):
+        with rejected(db, CHECK, reason="dependency_source"):
             s.link(db, s.message, s.reply)
 
 
@@ -275,11 +283,14 @@ def test_T2_06_cancelled_job_is_terminal(leased):
     with scoped(WORKER, s.family) as db:
         s.bind_job(db)
         for state in ("done", "queued"):
-            with rejected(db, INVALID):
+            # The worker can no longer touch the cancellation mark at all.
+            with rejected(db, DENIED):
                 db.execute("UPDATE family.job SET state=%s,cancelled_at=NULL", (state,))
-        with rejected(db, INVALID):
+            with rejected(db, CHECK, reason="job_terminal"):
+                db.execute("UPDATE family.job SET state=%s", (state,))
+        with rejected(db, CHECK, reason="job_cancelled"):
             s.add(db, "job_effect", job=s.job, effect_key=uuid4(), applied_at=NOW)
-        with rejected(db, INVALID):
+        with rejected(db, CHECK, reason="job_cancelled"):
             s.label(db, s.derived_label)
     with scoped(APP, s.family) as db:
         with rejected(db, INVALID):
@@ -351,8 +362,9 @@ def test_T2_06_cancellation_serializes_with_completion(cancel_first):
                     pytest.fail("Did not observe a lock wait on the winning transaction")
 
         if cancel_first:
-            with pytest.raises(INVALID):
+            with pytest.raises(INVALID) as caught:
                 blocked.result(timeout=10)
+            assert refusal(caught.value) == "job_cancelled"
         else:
             assert blocked.result(timeout=10) == 0
 
@@ -373,9 +385,9 @@ def test_T2_06_worker_needs_fresh_source_and_matching_lease():
     s = sample()
     queue(s)
     with scoped(WORKER, s.family) as db:
-        with rejected(db, INVALID):
+        with rejected(db, CHECK, reason="worker_lease"):
             s.label(db, s.derived_label)
-        with rejected(db, INVALID):
+        with rejected(db, CHECK, reason="worker_lease"):
             s.bind_job(db)
             db.execute("SELECT set_config('app.lease_token',%s,true)", (str(uuid4()),))
             s.add(db, "job_effect", job=s.job, effect_key=s.job_effect, applied_at=NOW)
@@ -384,7 +396,7 @@ def test_T2_06_worker_needs_fresh_source_and_matching_lease():
     with scoped(APP, s.family) as db:
         db.execute("UPDATE family.moment SET version=2,event_at=%s", (NOW,))
     with scoped(WORKER, s.family) as db:
-        with rejected(db, INVALID):
+        with rejected(db, CHECK, reason="job_cancelled"):
             s.bind_job(db)
             s.label(db, s.derived_label)
     with scoped(APP, s.family) as db:
@@ -431,7 +443,8 @@ def test_T2_08_asset_metadata_and_contributors():
     s = Sample()
     s.content()
     with scoped(STAFF) as db:
-        with rejected(db, INVALID):
+        # The marker column is no longer updatable at all (review nit 1).
+        with rejected(db, DENIED):
             db.execute("UPDATE content.card SET permanent_placeholder=false WHERE id=%s", (s.card,))
         with rejected(db, INVALID):
             insert(
@@ -461,7 +474,7 @@ def test_T2_08_asset_metadata_and_contributors():
 
 def reject_adoption(s, report_id, card):
     with scoped(APP, s.family) as db:
-        with rejected(db, (DENIED, *INVALID)):
+        with rejected(db, DENIED):
             s.add(db, "exclusion", id=uuid4(), card=card, adverse_report_id=report_id)
             # Even within this transaction the guessed link cannot expose a report.
             assert not db.execute(
@@ -646,7 +659,7 @@ def test_T2_09_purge_preserves_ledger_and_identifier_free_report(purge_role):
                     "retain_until",
                 },
             ),
-            ("adverse_report", {"id", "card", "severity", "created_at"}),
+            ("adverse_report", {"id", "card", "severity", "created_at", "expires_at"}),
             ("severity_history", {"report", "sequence", "actor_kind", "occurred_at", "severity"}),
         ]:
             assert {
@@ -759,23 +772,24 @@ def test_T2_10_question_scope_and_correction():
         assert db.execute(
             "SELECT value_code,prompted FROM family.answered_question"
         ).fetchone() == ("declined", True)
-        with rejected(db, psycopg.errors.UniqueViolation):
+        with rejected(db, psycopg.errors.UniqueViolation, reason="current_answer"):
             s.add_answer(db, uuid4(), fresh, prompt=None, prompted=False)
         with rejected(db, INVALID):
             s.add_answer(db, uuid4(), fresh, fact=uuid4(), prompt=None, prompted=False)
         with rejected(db, INVALID):
             s.add_answer(db, uuid4(), fresh, question_version=uuid4(), prompt=None, prompted=False)
-        assert (
-            db.execute(
-                """UPDATE family.answered_question SET invalidated_at=%s,
-               reason_code='replaced',version=2 WHERE version=1""",
-                (NOW,),
-            ).rowcount
-            == 1
-        )
 
+    # A replacement invalidates the current answer and inserts its successor in
+    # one transaction (review m7). The loser waits on the row, invalidates
+    # nothing, and its successor collides with the winner's current answer.
     def replace():
         with scoped(APP, s.family) as db:
+            db.execute(
+                """UPDATE family.answered_question SET invalidated_at=%s,
+               reason_code='replaced',version=version+1
+               WHERE id=%s AND invalidated_at IS NULL""",
+                (NOW, s.answered_question),
+            )
             s.add_answer(db, uuid4(), fresh, prompt=None, prompted=False, value_code="yes")
 
     race(replace, replace)
@@ -824,13 +838,23 @@ def test_T2_04_T2_10_expiry_scrubs_words_spans_answers_and_hashes(monkeypatch):
 
 def test_T2_08_uncited_drafts_are_private_to_editorial_staff():
     draft = Sample()
-    draft.content()
-    cited = sample(content=True)
+    draft.content(approved=False)
+    cited = Sample()
+    cited.content(approved=False)
     other = sample()
     with scoped(STAFF) as db:
         assert db.execute(
-            "SELECT lifecycle FROM content.card_version WHERE id=%s", (draft.card_version,)
-        ).fetchone() == ("draft",)
+            "SELECT lifecycle FROM content.card_version WHERE id IN (%s,%s)",
+            (draft.card_version, cited.card_version),
+        ).fetchall() == [("draft",), ("draft",)]
+    # Founder decision D-B: a draft is cited only under a recorded exception.
+    # Once the exception is withdrawn, only the family that cited it keeps it.
+    allow_preview(card_version=cited.card_version)
+    with scoped(APP, cited.family) as db:
+        cited.start(db)
+        cited.record_moment(db)
+        cited.add_reply(db)
+    allow_preview(card_version=cited.card_version, allowed=False)
     for family in (cited.family, other.family):
         with scoped(APP, family) as db:
             assert db.execute(
@@ -855,7 +879,7 @@ def test_T2_10_unprompted_answer_requires_prior_replacement():
             opened_at=NOW,
             version=1,
         )
-        with rejected(db, psycopg.errors.CheckViolation):
+        with rejected(db, CHECK, reason="answer_replacement"):
             s.add_answer(db, uuid4(), s.message, prompt=None, prompted=False)
         assert not db.execute("SELECT id FROM family.answered_question").fetchall()
 
@@ -867,7 +891,7 @@ def test_T2_09_provider_completion_stays_closed_after_purge(purge_role):
         assert db.execute("DELETE FROM family.family").rowcount == 1
     with scoped(WORKER, s.family) as db:
         s.bind_job(db)
-        with rejected(db, psycopg.errors.CheckViolation):
+        with rejected(db, CHECK, reason="worker_lease"):
             db.execute(
                 """UPDATE ops.deletion_request SET provider_step='done',
                    state='completed', completed_at=%s""",
@@ -876,3 +900,428 @@ def test_T2_09_provider_completion_stays_closed_after_purge(purge_role):
         assert db.execute("SELECT state,provider_step FROM ops.deletion_request").fetchall() == [
             ("pending", "queued")
         ]
+
+
+# Database review of PR #23 at 792c7e4: guarantees that were missing or unproven.
+
+
+def expire(s):
+    """Run one expiry job on the sample's message. Its deadline must have passed."""
+    queue(s, "expiry", s.message)
+    with scoped(WORKER, s.family) as db, s.effect(db):
+        db.execute("UPDATE family.message SET text=NULL,text_hash=NULL WHERE id=%s", (s.message,))
+
+
+def open_prompt(s, db):
+    """An open incident and clarification prompt, with no answer yet."""
+    s.add(
+        db,
+        "incident",
+        id=s.incident,
+        conversation=s.conversation,
+        anchor_message=s.message,
+        opened_at=NOW,
+        version=1,
+    )
+    s.add(
+        db,
+        "prompt",
+        id=s.prompt,
+        conversation=s.conversation,
+        child=s.child,
+        reply=s.reply,
+        kind="clarification",
+        question_version=s.question,
+        opened_at=NOW,
+        expires_at=END,
+        outcome="open",
+    )
+
+
+def test_T2_02_inheriting_identity_is_refused_by_every_guard():
+    """M1. A login role that inherits a runtime role without SET ROLE keeps the
+    grants and policies but must not pass the integrity checks."""
+    s = Sample().populate()
+    with connect() as db, heir(db, APP, s.family):
+        with rejected(db, DENIED, reason="runtime_identity"):
+            s.add(
+                db,
+                "child",
+                id=uuid4(),
+                alias="C",
+                birth_year=2019,
+                birth_month=1,
+                reporter=s.caregiver,
+                version=1,
+            )
+        with rejected(db, DENIED, reason="runtime_identity"):
+            db.execute("UPDATE family.job SET state=state")
+        with rejected(db, DENIED, reason="runtime_identity"):
+            db.execute("DELETE FROM family.dependency WHERE derived=%s", (s.reply,))
+        assert db.execute(
+            "SELECT count(*) FROM family.dependency WHERE derived=%s", (s.reply,)
+        ).fetchone() == (2,)
+    with connect() as db, heir(db, WORKER, s.family):
+        with rejected(db, DENIED, reason="runtime_identity"):
+            db.execute("UPDATE family.job SET run_at=now()")
+        with rejected(db, DENIED, reason="runtime_identity"):
+            db.execute("DELETE FROM family.revision")
+    with scoped(APP, s.family) as db:
+        assert db.execute("SELECT count(*) FROM family.revision").fetchone()[0] >= 1
+
+
+def test_T2_06_tombstoned_source_fails_running_job_at_commit():
+    """M3. A tombstone cancels nothing. The job stays running, every write passes
+    its own check, and verify_effect rejects the commit for its stale source."""
+    s = sample()
+    with scoped(APP, s.family) as db:
+        s.queue(db, s.job, s.moment)
+        s.add(db, "job_source", job=s.job, record=s.child, version=1)
+        insert(
+            db,
+            "ops.tombstone",
+            id=uuid4(),
+            family_id=s.family,
+            record_kind="child",
+            record_id=s.child,
+            deleted_at=NOW,
+            retain_until=END,
+        )
+    with scoped(WORKER, s.family) as db:
+        s.claim_job(db)
+    with scoped(APP, s.family) as db:
+        assert db.execute("SELECT state FROM family.job").fetchone() == ("running",)
+    # No savepoint: the deferred check must fire at the real commit.
+    with pytest.raises(CHECK) as caught, scoped(WORKER, s.family) as db, s.effect(db):
+        s.label(db, s.derived_label)
+    assert refusal(caught.value) == "effect_source"
+    with scoped(APP, s.family) as db:
+        assert db.execute("SELECT state FROM family.job").fetchone() == ("running",)
+        assert not db.execute("SELECT 1 FROM family.derived_label").fetchall()
+        assert not db.execute("SELECT 1 FROM family.job_effect").fetchall()
+
+
+def test_T2_04_message_expiry_clears_later_reply_wording(monkeypatch):
+    """m1. Reply wording shares the message's raw-text retention, so a reply
+    with a later deadline of its own cannot block the message's expiry."""
+    later = t2_support.END
+    monkeypatch.setattr(t2_support, "END", NOW + timedelta(hours=1))
+    s = Sample()
+    s.content()
+    with scoped(APP, s.family) as db:
+        s.start(db)
+        s.record_moment(db)
+        s.add_reply(db, expires_at=later)
+    expire(s)
+    with scoped(APP, s.family) as db:
+        assert db.execute("SELECT text FROM family.message").fetchone() == (None,)
+        assert db.execute("SELECT wording FROM family.reply_block").fetchone() == (None,)
+        assert db.execute("SELECT expires_at FROM family.reply").fetchone() == (later,)
+
+
+def test_T2_04_expired_text_cannot_be_restored(monkeypatch):
+    """m6. Expired words cannot be put back, even by the application."""
+    monkeypatch.setattr(t2_support, "END", NOW + timedelta(hours=1))
+    s = sample()
+    expire(s)
+    with scoped(APP, s.family) as db:
+        with rejected(db, CHECK, reason="message_text_expired"):
+            db.execute(
+                "UPDATE family.message SET text=%s,text_hash=%s,version=2 WHERE id=%s",
+                (MARKER, DIGEST, s.message),
+            )
+        assert db.execute("SELECT text,text_hash,version FROM family.message").fetchone() == (
+            None,
+            None,
+            1,
+        )
+
+
+def test_T2_10_expiry_keeps_replacement_provenance(monkeypatch):
+    """m7. Expiry scrubs a replaced answer's value without rewriting why it ended."""
+    monkeypatch.setattr(t2_support, "END", NOW + timedelta(hours=1))
+    s = sample(content=True)
+    fresh, replacement = uuid4(), uuid4()
+    replaced_at = NOW + timedelta(minutes=1)
+    with scoped(APP, s.family) as db:
+        s.clarification(db)
+        s.add_message(db, fresh, uuid4())
+    with scoped(APP, s.family) as db:
+        db.execute(
+            """UPDATE family.answered_question SET invalidated_at=%s,
+               reason_code='replaced',version=2 WHERE id=%s""",
+            (replaced_at, s.answered_question),
+        )
+        s.add_answer(
+            db,
+            replacement,
+            fresh,
+            prompt=None,
+            prompted=False,
+            value_code="yes",
+            answered_at=replaced_at,
+        )
+    expire(s)
+    with scoped(APP, s.family) as db:
+        assert db.execute(
+            """SELECT id,value_code,span_start,reason_code,invalidated_at
+               FROM family.answered_question ORDER BY answered_at"""
+        ).fetchall() == [
+            (s.answered_question, None, None, "replaced", replaced_at),
+            (replacement, "yes", None, None, None),
+        ]
+
+
+def test_T2_10_replacement_is_bound_to_its_transaction():
+    """m7. An unprompted answer needs the replaced row from its own transaction."""
+    s = sample(content=True)
+    fresh = uuid4()
+    with scoped(APP, s.family) as db:
+        s.clarification(db)
+        s.add_message(db, fresh, uuid4())
+    with scoped(APP, s.family) as db:
+        db.execute(
+            """UPDATE family.answered_question SET invalidated_at=%s,
+               reason_code='replaced',version=2 WHERE id=%s""",
+            (NOW, s.answered_question),
+        )
+    with scoped(APP, s.family) as db:
+        with rejected(db, CHECK, reason="answer_replacement"):
+            s.add_answer(db, uuid4(), fresh, prompt=None, prompted=False, value_code="yes")
+        assert not db.execute(
+            "SELECT 1 FROM family.answered_question WHERE invalidated_at IS NULL"
+        ).fetchall()
+
+
+def test_T2_08_report_codes_are_bounded_and_parent_only():
+    """m2. Codes that survive deletion are bounded, and the app acts as the parent only."""
+    s = sample(content=True)
+    with scoped(APP, s.family) as db:
+        s.report(db)
+    long_code = "S" + uuid4().hex
+    with scoped(APP, s.family) as db:
+        with rejected(db, CHECK, reason="severity_actor"):
+            insert(
+                db,
+                "ops.severity_history",
+                report=s.report_id,
+                sequence=2,
+                actor_kind="reviewer",
+                occurred_at=NOW,
+                severity="S2",
+            )
+        with rejected(db, CHECK):
+            db.execute(
+                "UPDATE ops.adverse_report SET severity=%s WHERE id=%s", (long_code, s.report_id)
+            )
+            insert(
+                db,
+                "ops.severity_history",
+                report=s.report_id,
+                sequence=2,
+                actor_kind="parent",
+                occurred_at=NOW,
+                severity=long_code,
+            )
+    with scoped(APP) as db, rejected(db, CHECK):
+        db.execute("SELECT ops.log_gap(%s,'5_8','help_now')", ("e" + uuid4().hex,))
+
+
+def test_T2_09_app_requests_start_pending():
+    """m3. Only the deletion path may complete a request, never the app's insert."""
+    s = sample()
+    with scoped(APP, s.family) as db:
+        for state, step, done in (
+            ("completed", "done", NOW),
+            ("pending", "done", None),
+            ("running", "queued", None),
+        ):
+            with rejected(db, CHECK, reason="deletion_request_initial"):
+                insert(
+                    db,
+                    "ops.deletion_request",
+                    id=uuid4(),
+                    family_id=s.family,
+                    sign_in_subject=s.subject,
+                    state=state,
+                    provider_step=step,
+                    requested_at=NOW,
+                    completed_at=done,
+                    retain_until=END,
+                )
+        s.ledger(db)
+        assert db.execute("SELECT state,provider_step FROM ops.deletion_request").fetchall() == [
+            ("pending", "queued")
+        ]
+
+
+def test_T2_07_admission_needs_live_storage_consent():
+    """m9(a). Storage off or superseded consent stops admission until re-enabled."""
+    s = sample()
+    first, second = NOW + timedelta(minutes=1), NOW + timedelta(minutes=2)
+    off, on = uuid4(), uuid4()
+    with scoped(APP, s.family) as db:
+        db.execute("UPDATE family.consent SET superseded_at=%s WHERE id=%s", (first, s.consent))
+        s.add(
+            db,
+            "consent",
+            id=off,
+            version=2,
+            storage_on=False,
+            retention_policy="pilot",
+            chosen_at=first,
+        )
+        with rejected(db, CHECK, reason="consent_inactive"):
+            s.add_message(db, uuid4(), uuid4())
+        s.consent = off
+        with rejected(db, CHECK, reason="consent_inactive"):
+            s.add_message(db, uuid4(), uuid4())
+        db.execute("UPDATE family.consent SET superseded_at=%s WHERE id=%s", (second, off))
+        s.add(
+            db,
+            "consent",
+            id=on,
+            version=3,
+            storage_on=True,
+            retention_policy="pilot",
+            chosen_at=second,
+        )
+        s.consent = on
+        s.add_message(db, uuid4(), uuid4())
+        assert db.execute("SELECT count(*) FROM family.message").fetchone() == (2,)
+
+
+def test_T2_09_gap_log_is_one_typed_definer_function():
+    """m9(b). ops.log_gap: app positive case, typed arguments, refusal for every other role."""
+    code = "evt_" + uuid4().hex[:8]
+    with scoped(APP) as db:
+        for _ in range(2):
+            db.execute("SELECT ops.log_gap(%s,'5_8','help_now')", (code,))
+        with rejected(db, CHECK):
+            db.execute("SELECT ops.log_gap(%s,'4_7','help_now')", (code,))
+        with rejected(db, CHECK):
+            db.execute("SELECT ops.log_gap(%s,'5_8','free text')", (code,))
+        with rejected(db, DENIED):
+            db.execute("SELECT * FROM ops.gap_log")
+    for role in (WORKER, STAFF, "anon", "authenticated", "service_role"):
+        with connect() as db, transaction(db, role), rejected(db, DENIED):
+            db.execute("SELECT ops.log_gap(%s,'5_8','help_now')", (code,))
+    with connect() as db:
+        assert db.execute(
+            "SELECT count(*) FROM ops.gap_log WHERE event_type=%s", (code,)
+        ).fetchone() == (1,)
+        assert db.execute("""SELECT prosecdef,proconfig,pg_get_function_identity_arguments(oid)
+            FROM pg_proc WHERE oid='ops.log_gap(text,text,text)'::regprocedure""").fetchone() == (
+            True,
+            ["search_path=pg_catalog, pg_temp"],
+            "event_type text, age_band text, intent text",
+        )
+
+
+def test_T2_10_one_current_answer_per_prompt():
+    """m9(c). The partial unique index on a prompt's current answer."""
+    s = sample(content=True)
+    second = uuid4()
+    with scoped(APP, s.family) as db:
+        s.clarification(db)
+        s.add(
+            db,
+            "incident",
+            id=second,
+            conversation=s.conversation,
+            anchor_message=s.message,
+            opened_at=NOW,
+            version=1,
+        )
+        with rejected(db, psycopg.errors.UniqueViolation, reason="current_prompt_answer"):
+            s.add_answer(db, uuid4(), s.message, incident=second)
+
+
+def test_T2_09_running_lease_cannot_advance_provider_step():
+    """m9(d). Even a valid running lease with its effect cannot complete a request."""
+    s = sample()
+    with scoped(APP, s.family) as db:
+        s.ledger(db)
+    queue(s)
+    with scoped(WORKER, s.family) as db:
+        s.bind_job(db)
+        with rejected(db, CHECK, reason="worker_kind"):
+            s.add(db, "job_effect", job=s.job, effect_key=s.job_effect, applied_at=NOW)
+            db.execute(
+                """UPDATE ops.deletion_request SET provider_step='done',
+                   state='completed', completed_at=%s""",
+                (NOW + timedelta(minutes=1),),
+            )
+        assert db.execute("SELECT state,provider_step FROM ops.deletion_request").fetchall() == [
+            ("pending", "queued")
+        ]
+
+
+def test_T2_08_reports_need_a_family_link():
+    """m9(e). No report without the family's own link, and no history on another family's."""
+    a, b = Sample().populate(), sample(content=True)
+    with scoped(APP, b.family) as db:
+        with rejected(db, DENIED):
+            insert(
+                db,
+                "ops.adverse_report",
+                id=uuid4(),
+                card=b.card,
+                severity="S1",
+                created_at=NOW,
+            )
+        with rejected(db, CHECK, reason="severity_sequence"):
+            insert(
+                db,
+                "ops.severity_history",
+                report=a.report_id,
+                sequence=2,
+                actor_kind="parent",
+                occurred_at=NOW,
+                severity="S2",
+            )
+    with connect() as db:
+        assert db.execute(
+            "SELECT sequence FROM ops.severity_history WHERE report=%s", (a.report_id,)
+        ).fetchall() == [(1,)]
+
+
+@pytest.mark.parametrize("case", ["closed_incident", "closed_conversation", "expired", "foreign"])
+def test_T2_10_answers_need_open_live_scope(case, monkeypatch):
+    """m9(f). Closed incident or conversation, expired message, prompt elsewhere."""
+    monkeypatch.setattr(t2_support, "END", NOW + timedelta(hours=1))
+    s = sample(content=True)
+    later = NOW + timedelta(minutes=1)
+    prompt = s.prompt
+    with scoped(APP, s.family) as db:
+        open_prompt(s, db)
+        if case == "foreign":
+            other, prompt = uuid4(), uuid4()
+            s.plan_step(db, s.plan)
+            s.add(db, "conversation", id=other, opened_at=NOW, version=1)
+            s.add(
+                db,
+                "prompt",
+                id=prompt,
+                conversation=other,
+                child=s.child,
+                plan=s.plan,
+                kind="clarification",
+                question_version=s.question,
+                opened_at=NOW,
+                expires_at=END,
+                outcome="open",
+            )
+    if case == "expired":
+        expire(s)
+    with scoped(APP, s.family) as db:
+        if case == "closed_incident":
+            db.execute("UPDATE family.incident SET closed_at=%s,version=2", (later,))
+        if case == "closed_conversation":
+            db.execute(
+                "UPDATE family.conversation SET closed_at=%s,version=2 WHERE id=%s",
+                (later, s.conversation),
+            )
+        with rejected(db, CHECK, reason="answer_scope"):
+            s.add_answer(db, uuid4(), s.message, prompt=prompt)
+        assert not db.execute("SELECT 1 FROM family.answered_question").fetchall()
