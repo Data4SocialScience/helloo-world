@@ -1,5 +1,28 @@
-import type { RouteObject } from "react-router";
-import { App } from "../App";
+import { Link, type RouteObject } from "react-router";
+import { Page, PRODUCT_NAME } from "./Page";
+import { Shell } from "./Shell";
 
-// Stub: every address shows the T1 page.
-export const routes: RouteObject[] = [{ path: "*", Component: App }];
+function Home() {
+  return <Page title={PRODUCT_NAME} />;
+}
+
+function NotFound() {
+  return (
+    <Page title="Page not found">
+      <Link className="button" to="/">
+        Go to the home page
+      </Link>
+    </Page>
+  );
+}
+
+export const routes: RouteObject[] = [
+  {
+    path: "/",
+    Component: Shell,
+    children: [
+      { index: true, Component: Home },
+      { path: "*", Component: NotFound },
+    ],
+  },
+];

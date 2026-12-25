@@ -1,6 +1,6 @@
 import type { Plugin } from "vite";
-import type { Register } from "./src/copy/register";
-import { buildProblems, TEST_MODE } from "./src/copy/release-check";
+import type { Register } from "./src/copy/register.ts";
+import { buildProblems, TEST_MODE } from "./src/copy/release-check.ts";
 
 // index.html always carries the banner, and only this plugin takes it out,
 // after a release has passed the check. So a build with placeholders and no

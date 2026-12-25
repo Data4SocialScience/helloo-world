@@ -1,0 +1,92 @@
+@import "./design-values.css";
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  color-scheme: light;
+  /* Phones must not enlarge text on their own when turned sideways. */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-page);
+  color: var(--color-text);
+  font: var(--text-body) / var(--line-height) var(--font);
+  /* A long nickname or address wraps instead of widening the page (AX-04). */
+  overflow-wrap: anywhere;
+}
+
+main {
+  max-width: var(--column);
+  margin: 0 auto;
+  padding: var(--space-3) var(--space-2) var(--space-4);
+}
+
+h1 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-title);
+  line-height: 1.25;
+}
+
+a {
+  color: var(--color-link);
+}
+
+:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-gap);
+}
+
+/* A main button, or a link that acts as one. */
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--button-min);
+  min-height: var(--button-min);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--corner);
+  background: var(--color-button);
+  color: var(--color-button-text);
+  text-decoration: none;
+}
+
+/* Out of sight above the page until it has keyboard focus. */
+.skip-link {
+  position: absolute;
+  top: var(--space-1);
+  left: var(--space-2);
+  z-index: 1;
+}
+
+.skip-link:not(:focus) {
+  transform: translateY(-200%);
+}
+
+#test-version {
+  background: var(--color-notice);
+  font-size: var(--text-small);
+  text-align: center;
+}
+
+#test-version p {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

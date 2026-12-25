@@ -1,0 +1,31 @@
+/* Every colour, space and size the app uses. A brand is applied here. */
+:root {
+  /* Text on its background is at least 4.5:1; the focus ring at least 3:1. */
+  --color-text: #1d2733;
+  --color-page: #ffffff;
+  --color-link: #17544f;
+  --color-button: #17544f;
+  --color-button-text: #ffffff;
+  --color-focus: #0b3fa8;
+  --color-notice: #ffe08a;
+
+  --space-1: 0.5rem;
+  --space-2: 1rem;
+  --space-3: 1.5rem;
+  --space-4: 2rem;
+
+  --font: system-ui, sans-serif;
+  --text-small: 1rem;
+  --text-body: 1.125rem;
+  --text-title: 1.75rem;
+  --line-height: 1.5;
+
+  --column: 36rem;
+  --corner: 0.5rem;
+  --focus-ring: 3px solid var(--color-focus);
+  --focus-gap: 2px;
+
+  /* AX-07: 24px is the least any control may be; buttons are 44px high. */
+  --control-min: 1.5rem;
+  --button-min: 2.75rem;
+}
