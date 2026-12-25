@@ -230,7 +230,7 @@ A separately authorized administrator provisions the four roles, private namespa
 | app_runtime | Scoped read and insert via records except job_effect (read only). Scoped updates of mutable fields only. Delete only released slots and owned detail links during correction. No direct mutation of job effects, identity bindings, immutable history or terminal jobs. | Read approved serving metadata, versions, conditions, claims, examples, embeddings, question/options, templates, rules, contacts and bundles. Historical cited versions readable for history. Drafts readable only while the D-B switch or that item's exception allows them. Read the value columns of the two setting logs, never who or why. No writes. | Insert gap codes via one restricted function. Scoped read/insert of deletion requests (pending only) and tombstones. Forced RLS via the current family exclusion only. Read and insert matching reports (id, card, severity, created_at; never expires_at) and parent history, update report severity only. No report deletion, history mutation or relinking. No bookkeeping access. |
 | worker_runtime | Scoped reads limited to the verification columns below plus scheduling times, attempt counters, plan and check-in states, goal criteria versions and observation slots. Update job leases and worker transitions (never cancel, no grant on the cancellation time), expiry fields including answer scrubbing, insert job effects and rebuilt labels with their registry, version and dependency rows, remove expired revisions. | None. | Scoped read of tombstones and requests, update provider step, state and completion time only. No bookkeeping access. |
 | staff_runtime | No usage or grants, even with family scope. | Via content_admin only, read and create versioned content and append audit evidence. Append D-A and D-B setting and exception rows. Update draft fields and approved lifecycle/hold fields only; never the permanent placeholder marker. No deletion or audit mutation. | None. |
-| sign_in_lookup (T3, proposed) | Owns one read-only function; reads `account.subject` and `account.family_id` only. See T3 additions | None | None |
+| sign_in_lookup (T3) | Owns one read-only function; reads `account.subject` and `account.family_id` only. See T3 additions | None | None |
 | PUBLIC, anon, authenticated, service_role | No application grants | No application grants | No application grants |
 | postgres, supabase_admin, supabase_read_only_user and all other privileged managed or administrative identities | Operator only, never runtime | Operator only | Operator only |
 
@@ -258,7 +258,7 @@ PR B must leave these patterns possible without granting cross-family scans or b
 
 | Owner | Candidate for review |
 | --- | --- |
-| T3 sign-in | **Specified in [T3 additions](#t3-additions--migration-0002-proposed).** `sign_in_lookup` resolves a verified subject to one family ID. Membership is rechecked inside that family's transaction. |
+| T3 sign-in | **Specified in [T3 additions](#t3-additions--migration-0002).** `sign_in_lookup` resolves a verified subject to one family ID. Membership is rechecked inside that family's transaction. |
 | T10 dispatch | Restricted due-work index returns a leased job and family ID only. Recheck lease, sources and cancellation under that scope. |
 | T13 account purge | Restricted pending-request queue supplies one authorized family ID and request ID. Recheck the request under scope before a dedicated purge operation. |
 | T13 restore reconciliation | Isolated operator reads current deletion IDs outside the restore target and reconciles one family per transaction before admitting traffic. |
@@ -271,9 +271,9 @@ PR B must leave these patterns possible without granting cross-family scans or b
 
 Run the [brief's proof matrix](../../docs/briefs/T2.md) on each change. Compare catalog and expected table sets both ways, including new joins and ops. For every permitted action prove a positive own-family case. Use two populated synthetic families in both directions as the actual app and worker roles. Test broad scan, direct lookup, insert, update including moving rows, delete and foreign links, including guessed IDs and duplicate keys. Reject unauthorized grants, check zero visible or changed rows where filtered, and verify victim data unchanged in a separate transaction. Deny staff at the privilege boundary on every family table. Test owner FORCE, provider stand-ins, default grants, function paths and connection reuse after errors. Include deterministic concurrent goal and cancellation races. Review logs for synthetic canaries. No hosted, runtime or migration proof is implied by review of this document.
 
-## T3 additions · migration 0002 (proposed)
+## T3 additions · migration 0002
 
-**For the founder's sign-off with the T3 contract (`api/openapi.yaml`). Not built.** Decisions A to J (25 Dec 2026, "Approve as recommended", `coordination/plans/T3-review-and-decisions.md`) apply. This section adds to the T2 contract; everything above still holds. The only changes to T2 objects are the nickname rule on `child` and the wording version on each `consent` row.
+**Approved by the founder on 25 Dec 2026 ("Approve all five") with the T3 contract (`api/openapi.yaml`); built in T3 PR 2 (`backend/migrations/0002_onboarding.sql`).** Decisions A to J (25 Dec 2026, "Approve as recommended", `coordination/plans/T3-review-and-decisions.md`) apply. This section adds to the T2 contract; everything above still holds. The only changes to T2 objects are the nickname rule on `child` and the wording version on each `consent` row.
 
 ### What a parent can rely on (T3)
 
