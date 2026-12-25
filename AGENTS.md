@@ -56,7 +56,7 @@ The question asked: "Approve S1–S4: GitHub, Supabase (database and sign-in), R
 
 - **Superseded, with their history kept** (`docs/proposals/T1.md` A5, A6; `docs/proposals/stack.md`): Auth0, Render Postgres, Netlify, and Fly.io as a staging host.
 - **S3 and S4 were superseded on 2026-12-21 by founder record 14:** our own VPS replaces Render.
-- **The backend stays the FastAPI service.** Supabase holds data and sign-in, and the browser talks only to FastAPI.
+- **The backend stays the FastAPI service.** Supabase holds data and sign-in, and the browser talks only to FastAPI. (Since founder record 17, 2026-12-25: except for sign-in.)
 - **Not decided by this record:**
   - S5, the region, which needs the pilot countries (D01) and the legal reviewer;
   - any purchase, account creation or deployment, each needing the founder's separate authorization;
@@ -217,7 +217,7 @@ The founder's words: "So the co-owner has still told us that we will develop our
 - **Unchanged:**
   - S1, GitHub;
   - S2, Supabase for the database and sign-in: the free tier for development with synthetic data only, and Pro before real families;
-  - the backend stays the FastAPI service, shipped as a Docker image, and the browser talks only to FastAPI.
+  - the backend stays the FastAPI service, shipped as a Docker image, and the browser talks only to FastAPI. (Since founder record 17, 2026-12-25: except for sign-in.)
 - **The safety queue's requirements still hold** (D46, F03 §8.1, SR-24 §2):
   - a disk that survives restarts and deploys;
   - exactly one running API process. On Render the platform enforced this; on a VPS the deployment must enforce it.
@@ -268,6 +268,26 @@ The founder's words: "So you are the coordinator when you seem right. Please mer
 - **The coordinator merges** when CI is green and, where founder record 15 requires one, a fresh evaluator's verdict is Solid or Strong. Record 9's human-review condition is replaced by this record.
 - **Every pull request that would have needed a human review is listed** in a pre-launch review register kept by the coordinator (outside this repository), so the audit covers each one.
 - **Unchanged:** the evaluator tiers (record 15); founder approval of each task's plan and of contract and schema steps (§5); nothing deploys, and no account or purchase is made, without the founder's separate authorization; no family use or release before the end-to-end audit and clinical vetting (record 11).
+
+### Founder record 17 (2026-12-25): Supabase handles sign-in directly; our own server keeps the rest
+
+Asked "Use Supabase for sign-in, and keep our own server for the rest?", the founder said: "Yes, do that". The founder had asked: "The Superbase provides Google sign-in. It provides link sign-in. What's wrong? Why aren't we relying more on the Superbase for some parts?"
+
+**Why:** Supabase already provides email-code and Google sign-in, code limits and sessions. Rebuilding parts of them in FastAPI, only to keep the browser away from Supabase, meant more security code to write and maintain.
+
+**The decision:**
+- **The browser may talk to Supabase for sign-in only:** email code, Google, staying signed in and signing out. It uses the publishable key.
+- **Everything else still goes only through FastAPI:** consent, the storage choice, settings, children, messages, content, the safety route and every model call. FastAPI checks who the parent is on every request and binds the family itself.
+- **This changes one sentence in records 6 and 14:** "the browser talks only to FastAPI" no longer covers sign-in.
+
+**Unchanged:**
+- Supabase's Data API stays closed, and no browser reaches a table or function (`backend/migrations/schema.md`, S2).
+- Supabase's secret key never reaches the browser or the running service.
+- There is no password (`docs/spec/decisions.md`, 25 Dec).
+- The FastAPI service, the Postgres schema, the family boundary from T2, and record 14's hosting decision.
+- A real Supabase or Google project, a custom email service, a paid plan and a custom domain each need the founder's separate authorization.
+
+**The founder was told these trade-offs:** Supabase's client keeps the sign-in session in the parent's browser; Google's page may show a Supabase address unless a custom domain is bought; and automatic sign-out after a set time needs Supabase's paid plan.
 
 Project: **Parenting Companion (Parvarish)**, a web pilot for parents of children aged 5 to 15. Three destinations: Talk, Activities, Journey. The engine is a controlled workflow, not an autonomous agent. Advice comes only from reviewed content cards. **The model proposes; code enforces.**
 
