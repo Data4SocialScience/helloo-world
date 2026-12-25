@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams } from "react-router";
-import type { Child, Refusal } from "../../api/api";
+import type { Answer, Child, Refusal } from "../../api/api";
 import { useParent } from "../../account/use-account";
 import { Page } from "../../app/Page";
 import { HOME, SETTINGS } from "../../app/places";
@@ -151,6 +151,17 @@ function EditChild({ child }: { child: Child }) {
   const navigate = useNavigate();
   const [current, setCurrent] = useState(child);
   const changedElsewhere = current !== child;
+
+  async function save(details: ChildDetails): Promise<Answer<Child>> {
+    const answer = await api.updateChild(current.id, { version: current.version, ...details });
+    const newer = !answer.ok && answer.why === "refused" ? answer.refusal.current : undefined;
+    // An earlier try was saved, though its answer never arrived: nobody else's change.
+    const isOurs =
+      newer?.alias === details.alias &&
+      newer.birth_year === details.birth_year &&
+      newer.birth_month === details.birth_month;
+    return isOurs ? { ok: true, data: newer } : answer;
+  }
   return (
     <>
       {changedElsewhere && <Notice>{WORDS.changedElsewhere}</Notice>}
@@ -158,7 +169,7 @@ function EditChild({ child }: { child: Child }) {
         key={current.version}
         start={current}
         saveLabel={WORDS.save}
-        save={(details) => api.updateChild(current.id, { version: current.version, ...details })}
+        save={(details) => save(details)}
         onSaved={() => void navigate("/children", withNews("saved"))}
         onRefused={({ code, current: newer }) => {
           if (newer) {

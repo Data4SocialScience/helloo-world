@@ -132,5 +132,30 @@ await picture("16-sign-in-cant-be-checked", async (page, fake) => {
   await page.getByRole("button", { name: "Try again" }).waitFor();
 });
 
+async function settingsFor(page: Page, fake: FakeServices) {
+  const email = fake.addFamily("FAM-A");
+  fake.setTimeZone(email, "Asia/Dubai");
+  await openAs(page, fake, email, "/settings");
+  await page.getByLabel("Until").waitFor();
+}
+await picture("17-settings", settingsFor);
+await picture("18-turn-saving-off", async (page, fake) => {
+  await settingsFor(page, fake);
+  await press(page, "Turn saving off");
+  await page.getByRole("button", { name: "Keep saving on" }).waitFor();
+});
+await picture("19-sign-out-on-all-devices", async (page, fake) => {
+  await settingsFor(page, fake);
+  await press(page, "Sign out on all devices");
+  await page.getByRole("button", { name: "Stay signed in" }).waitFor();
+});
+await picture("20-all-devices-did-not-work", async (page, fake) => {
+  await settingsFor(page, fake);
+  await press(page, "Sign out on all devices");
+  fake.signInDown = true;
+  await press(page, "Sign out everywhere");
+  await page.getByText("That didn't work.").waitFor();
+});
+
 await browser.close();
 await server.close();

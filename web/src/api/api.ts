@@ -7,6 +7,7 @@ type Schemas = components["schemas"];
 export type Session = Schemas["Session"];
 export type Consent = Schemas["Consent"];
 export type Settings = Schemas["Settings"];
+export type SettingsUpdate = Schemas["SettingsUpdate"];
 export type Child = Schemas["Child"];
 export type FieldErrors = Schemas["FieldErrors"];
 

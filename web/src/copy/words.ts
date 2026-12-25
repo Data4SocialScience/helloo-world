@@ -32,6 +32,9 @@ export const PLANNED = {
   continueWithGoogle: "Continue with Google",
 } as const;
 
+/** "America/New_York" as "America/New York". */
+const readable = (zone: string) => zone.replaceAll("_", " ");
+
 /** Short interface labels written by the frontend builder. Not reviewed. */
 export const WORDS = {
   oneMoment: "One moment…",
@@ -129,7 +132,7 @@ export const WORDS = {
   hours: "Hours when check-ins may appear",
   from: "From",
   until: "Until",
-  timeZone: (zone: string) => `Your time zone: ${zone}`,
+  timeZone: (zone: string) => `Your time zone: ${readable(zone)}`,
   timeMissing: "Choose a time.",
   endBeforeStart: "Choose an end time later than the start time.",
   savedTitle: "Your preferences are saved",
@@ -175,8 +178,8 @@ export const WORDS = {
   keepSavingOn: "Keep saving on",
   deleteSaved: "Delete what's already saved",
   deleteSavedUnavailable: "Deleting what is saved isn't available in this test version.",
-  deviceZone: (zone: string) => `This device is on ${zone}.`,
-  switchZone: (zone: string) => `Use ${zone}`,
+  deviceZone: (zone: string) => `This device's time zone is ${readable(zone)}.`,
+  switchZone: (zone: string) => `Use ${readable(zone)}`,
   zoneUnknown: "Not saved. We don't know that time zone, so it stays as it was.",
   saved: "Saved.",
   agreedSection: "What you agreed to",
@@ -187,7 +190,7 @@ export const WORDS = {
   signOutHere: "Sign out on this device",
   signOutAll: "Sign out on all devices",
   allDevicesTitle: "Sign out on all devices?",
-  allDevicesText: "Every phone, tablet and computer signed in to this account is signed out, this one too.",
+  allDevicesText: "Every phone, tablet and computer signed in to this account will be signed out, including this one.",
   allDevicesDelay: "Another device may keep working for up to 15 minutes.",
   signOutEverywhere: "Sign out everywhere",
   signingOut: "Signing out…",

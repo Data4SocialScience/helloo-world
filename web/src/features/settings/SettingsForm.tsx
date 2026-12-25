@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import type { Settings } from "../../api/api";
+import type { Settings, SettingsUpdate } from "../../api/api";
 import { useParent } from "../../account/use-account";
 import { useSave } from "../../app/use-save";
 import { DRAFT, WORDS } from "../../copy/words";
@@ -17,6 +17,17 @@ function sameZone(one: string, other: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Whether the server's settings are already what the parent wants. */
+function holds(now: Settings, wanted: Omit<SettingsUpdate, "version">): boolean {
+  return (
+    now.country === wanted.country &&
+    now.checkins_on === wanted.checkins_on &&
+    now.prompt_hours.start === wanted.prompt_hours.start &&
+    now.prompt_hours.end === wanted.prompt_hours.end &&
+    now.time_zone === wanted.time_zone
+  );
 }
 
 interface SettingsFormProps {
@@ -62,15 +73,21 @@ export function SettingsForm({
     if (Object.keys(found).length > 0) {
       return;
     }
-    const result = await run(() =>
-      api.putSettings({
-        country: country === "" ? null : country,
-        checkins_on: checkinsOn,
-        prompt_hours: { start, end },
-        time_zone: timeZone,
-        version: saved.version,
-      }),
-    );
+    const wanted = {
+      country: country === "" ? null : country,
+      checkins_on: checkinsOn,
+      prompt_hours: { start, end },
+      time_zone: timeZone,
+    };
+    const result = await run(async () => {
+      const answer = await api.putSettings({ ...wanted, version: saved.version });
+      if (answer.ok || answer.why !== "refused" || answer.refusal.code !== "conflict") {
+        return answer;
+      }
+      // An earlier try may have been saved, though its answer never arrived.
+      const now = await api.getSettings();
+      return now.ok && holds(now.data, wanted) ? now : answer;
+    });
     if (result === null) {
       return;
     }

@@ -589,7 +589,7 @@ dialog .actions {
 
 h1 + .section {
   border-top: 0;
-  padding-top: 0;
+  padding-top: var(--space-1);
 }
 
 .section .status {
@@ -599,6 +599,10 @@ h1 + .section {
 .agreed {
   padding: 0;
   list-style: none;
+}
+
+.agreed li + li {
+  margin-top: var(--space-2);
 }
 
 .agreed .hint {
