@@ -213,9 +213,8 @@ def client(
     wording: Any = None,
     **setting_overrides: str,
 ) -> TestClient:
-    from app.services import Services
-
     from app.api import create_app
+    from app.services import Services
 
     services = Services.from_settings(
         settings(**setting_overrides),
