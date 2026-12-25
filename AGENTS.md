@@ -19,7 +19,7 @@ The founder's words: "I approve development of the documented web-pilot MVP, fol
 
 | Approved | Not approved by this record |
 |---|---|
-| Developing the first release in Technical Design §1 (tasks T1–T14, §7), one task at a time, each from its brief in `docs/briefs/` and only once the tasks it depends on are done (§7 task order; `docs/spec/build-order.md`) | Final stack and provider selection. Render and Auth0 (T1 proposal A5, A6, approved earlier the same day) are now **provisional**, pending the stack review (`docs/proposals/stack.md`) |
+| Developing the first release in Technical Design §1 (tasks T1–T14, §7), one task at a time (since founder record 18, 2026-12-25: in parallel when tasks don't affect each other), each from its brief in `docs/briefs/` and only once the tasks it depends on are done (§7 task order; `docs/spec/build-order.md`) | Final stack and provider selection. Render and Auth0 (T1 proposal A5, A6, approved earlier the same day) are now **provisional**, pending the stack review (`docs/proposals/stack.md`) |
 | Feature work under the draft Blueprint, within those briefs. This replaces the limit in record 1 for MVP tasks | Production release, deployment to any environment real families use, and any purchase of services |
 | | Any decision ID. D46–D49, D32 and every other open decision in `docs/spec/decisions.md` remain open; approval is recorded there by ID only |
 | | Any patch (`Pnn`) or change-log entry |
@@ -152,7 +152,7 @@ The founder's words, with the reviewer's name replaced by the role (founder reco
   - every rule in §3, including advice only from published, reviewed content, and placeholders never reachable with `ALLOW_PLACEHOLDERS` off;
   - the human code reviewer for changes touching safety, permissions, deletion, retention or prompts (§6). That is engineering review, not clinical review;
   - no real family uses the app, and nothing is released or deployed, before the clinical vetting and the founder's separate release decision (records 4 and 6);
-  - "one task at a time" (record 4). Running the development and clinical tracks side by side is not permission to run tasks in parallel.
+  - "one task at a time" (record 4). Running the development and clinical tracks side by side is not permission to run tasks in parallel. (Replaced by founder record 18, 2026-12-25.)
 
 ### Founder record 12 (2026-12-17): the coordinator coordinates; owners plan their own work
 
@@ -204,7 +204,7 @@ The founder's words: "I think we need one coordinator, which is you. The coordin
 
 **Founder approval is still needed** for each task's plan and for the contract and schema step (§5), as in record 12.
 
-**Unchanged:** record 4's one task at a time; the human reviewer for safety, permissions, deletion, retention and prompts (§6); record 9's merge conditions; record 11's clinical vetting before any family use or release; nothing is deployed or bought without the founder's separate authorization. The role files `backend-owner` and `frontend-owner` keep their names so that running work is not disrupted.
+**Unchanged:** record 4's one task at a time (until founder record 18, 2026-12-25); the human reviewer for safety, permissions, deletion, retention and prompts (§6); record 9's merge conditions; record 11's clinical vetting before any family use or release; nothing is deployed or bought without the founder's separate authorization. The role files `backend-owner` and `frontend-owner` keep their names so that running work is not disrupted.
 
 ### Founder record 14 (2026-12-21): our own VPS replaces Render
 
@@ -288,6 +288,21 @@ Asked "Use Supabase for sign-in, and keep our own server for the rest?", the fou
 - A real Supabase or Google project, a custom email service, a paid plan and a custom domain each need the founder's separate authorization.
 
 **The founder was told these trade-offs:** Supabase's client keeps the sign-in session in the parent's browser; Google's page may show a Supabase address unless a custom domain is bought; and automatic sign-out after a set time needs Supabase's paid plan.
+
+### Founder record 18 (2026-12-25): tasks may run in parallel when they don't affect each other
+
+The founder's words: "Yes, change the rule. We can work parallel as well. If we can work parallel and nothing affects, we can do the parallel work."
+
+**Why:** some tasks depend only on finished work and touch different files. Making them wait for each other slows the app down for no gain.
+
+**The decision:** record 4's "one task at a time" no longer applies. The coordinator may run tasks side by side, in any lane, without asking each time, when all of these hold:
+- every task it depends on is done;
+- no two running tasks change the same files. Migrations and `api/openapi.yaml` have one task at a time, and a shared file is handed to one task at a time;
+- each task has its own lead or agent, worktree, branch and handover file.
+
+If two running tasks turn out to affect each other, the coordinator pauses one and tells the founder.
+
+**Unchanged:** the task dependencies in `docs/spec/build-order.md`; one task per branch and per pull request; founder approval of each task's plan and of contract and schema steps (§5); the evaluator tiers (record 15); the merge conditions (record 9); no family use before clinical vetting (record 11); nothing deployed or bought without the founder's separate authorization.
 
 Project: **Parenting Companion (Parvarish)**, a web pilot for parents of children aged 5 to 15. Three destinations: Talk, Activities, Journey. The engine is a controlled workflow, not an autonomous agent. Advice comes only from reviewed content cards. **The model proposes; code enforces.**
 
