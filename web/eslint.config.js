@@ -4,7 +4,16 @@ import tseslint from "typescript-eslint";
 import reactHooks from "eslint-plugin-react-hooks";
 
 export default defineConfig(
-  { ignores: ["dist/", "node_modules/", "coverage/"] },
+  {
+    // contract.generated.ts is written by `npm run api-types`, never by hand.
+    ignores: [
+      "dist/",
+      "node_modules/",
+      "coverage/",
+      "test-results/",
+      "src/api/contract.generated.ts",
+    ],
+  },
   tseslint.configs.strictTypeChecked,
   {
     languageOptions: {

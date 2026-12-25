@@ -1,11 +1,7 @@
-// Hand-written client for the one operation in api/openapi.yaml (T1).
-// Generating types from the contract (openapi-typescript) is not approved
-// for T1 (docs/proposals/T1.md section 3.2); it would be proposed at T3.
+// Client for GET /health. Its type is generated from api/openapi.yaml.
+import type { components } from "./contract.generated";
 
-/** components.schemas.Health: exactly {"status": "ok"}. */
-export interface Health {
-  status: "ok";
-}
+export type Health = components["schemas"]["Health"];
 
 /** The response did not match the contract for GET /health. */
 export class HealthContractError extends Error {
