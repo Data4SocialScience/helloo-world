@@ -8,6 +8,7 @@ reuse after commit, rollback or an error. Synthetic data only.
 
 import os
 import secrets
+import threading
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -18,6 +19,8 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from app.records import FamilyScope, Role, ScopeError, WorkerLease, family_transaction
 from tests.t2_support import APP, NOW, WORKER, Sample, connect, scoped
+
+ADMIN = os.environ.get("NON_MIGRATOR_DATABASE_URL", "")
 
 pytestmark = pytest.mark.database
 
@@ -161,6 +164,7 @@ def test_T2_02_untrusted_family_ids_fail_closed(value):
 def test_T2_02_only_typed_runtime_roles_open_family_scope(role):
     a = Sample()
     with connect() as db:
+        db.autocommit = False  # any statement sent would leave a transaction open
         with (
             pytest.raises(ScopeError) as caught,
             family_transaction(db, role, FamilyScope(a.family), EXPIRY),
@@ -179,12 +183,23 @@ def test_T2_02_only_typed_runtime_roles_open_family_scope(role):
         (Role.APP, "2030-01-01T00:00:00+00:00", None, "revision_expiry_invalid"),
         (Role.APP, EXPIRY, WorkerLease(uuid4(), uuid4()), "lease_not_allowed"),
         (Role.WORKER, EXPIRY, None, "revision_expiry_not_allowed"),
+        (Role.APP, datetime.now(UTC) - timedelta(seconds=1), None, "revision_expiry_invalid"),
+        (Role.WORKER, None, (uuid4(), uuid4()), "lease_invalid"),
     ],
-    ids=["app-no-expiry", "naive-expiry", "text-expiry", "app-lease", "worker-expiry"],
+    ids=[
+        "app-no-expiry",
+        "naive-expiry",
+        "text-expiry",
+        "app-lease",
+        "worker-expiry",
+        "past-expiry",
+        "untyped-lease",
+    ],
 )
 def test_T2_02_invalid_bindings_fail_before_any_sql(role, expiry, lease, reason):
     a = Sample()
     with connect() as db:
+        db.autocommit = False  # any statement sent would leave a transaction open
         with (
             pytest.raises(ScopeError) as caught,
             family_transaction(db, role, FamilyScope(a.family), expiry, lease=lease),
@@ -200,6 +215,7 @@ def test_T2_02_invalid_bindings_fail_before_any_sql(role, expiry, lease, reason)
     ids=["text-token", "text-job", "nil-job"],
 )
 def test_T2_02_invalid_worker_lease_fails_closed(lease):
+    """Review m2: a lease is a typed pair of non-nil UUIDs."""
     with pytest.raises(ScopeError) as caught:
         WorkerLease(*lease)
     assert caught.value.reason == "lease_invalid"
@@ -237,42 +253,288 @@ def test_T2_02_open_caller_transaction_refused():
 
 
 @pytest.mark.parametrize(
-    "change",
-    [
-        lambda tx, other: tx.execute(
-            "SELECT set_config('app.family_id', %s, true)", (str(other.family),)
-        ),
-        lambda tx, other: tx.execute("SELECT set_config('app.family_id', '', true)"),
-        lambda tx, other: tx.execute("RESET ROLE"),
-        lambda tx, other: tx.execute("SET LOCAL ROLE worker_runtime"),
-    ],
-    ids=["rebind-family", "clear-family", "reset-role", "switch-role"],
+    "scope",
+    [lambda s: s.family, lambda s: str(s.family), lambda s: None],
+    ids=["bare-uuid", "text", "missing"],
 )
-def test_T2_02_scope_changed_inside_is_rolled_back(change):
-    """A statement that rebinds the family or the role makes the whole
-    transaction roll back, including writes made before the change."""
-    a, b = two_families()
+def test_T2_02_untyped_scope_argument_fails_before_any_sql(scope):
+    """Review m2: the scope argument itself must be a FamilyScope."""
+    a = Sample()
+    with connect() as db:
+        db.autocommit = False
+        with (
+            pytest.raises(ScopeError) as caught,
+            family_transaction(db, Role.APP, scope(a), EXPIRY),
+        ):
+            pytest.fail("the block must not run")
+        assert caught.value.reason == "family_id_invalid"
+        assert idle(db) and outside(db) == CLEAN
+
+
+REFUSED = [
+    "COMMIT",
+    "commit",
+    "END",
+    "ROLLBACK",
+    "ABORT",
+    "BEGIN",
+    "START TRANSACTION",
+    "SAVEPOINT s",
+    "RELEASE s",
+    "PREPARE TRANSACTION 'x'",
+    "SET ROLE app_runtime",
+    "SET LOCAL ROLE worker_runtime",
+    "RESET ROLE",
+    "SET app.family_id = '{family}'",
+    "RESET ALL",
+    "DISCARD ALL",
+    "DO $$ BEGIN END $$",
+    "CALL family.anything()",
+    "SELECT 1; COMMIT",
+    "UPDATE family.family SET time_zone='UTC'; COMMIT",
+    "SELECT 1;",
+    "-- a comment\n COMMIT",
+    "/* nested /* comment */ SELECT */ COMMIT",
+    "SELECT set_config('app.family_id', '{family}', true)",
+    "SELECT set_config('app.family_id', '{family}', false)",
+    "SELECT SET_CONFIG('role', 'app_runtime', false)",
+    "SELECT pg_catalog.set_config('app.lease_token', '', true)",
+    "WITH x AS (SELECT set_config('app.job_id', '', true)) SELECT 1",
+]
+
+
+@pytest.mark.parametrize("statement", REFUSED)
+def test_T2_02_transaction_and_scope_control_refused_before_sending(statement):
+    """Review M1. The handle sends one command per call and only plain
+    reads and writes: transaction control, SET/RESET/DISCARD, procedures and
+    set_config are refused before they reach the database, and the whole
+    transaction rolls back, earlier writes included."""
+    a, _ = two_families()
     with connect() as db:
         with (
             pytest.raises(ScopeError) as caught,
             family_transaction(db, Role.APP, FamilyScope(a.family), EXPIRY) as tx,
         ):
             tx.execute("UPDATE family.family SET time_zone='Asia/Karachi'")
-            change(tx, b)
+            tx.execute(statement.replace("{family}", str(a.family)))
+            pytest.fail("the statement must be refused")
+        assert caught.value.reason == "statement_refused"
+        assert idle(db) and outside(db) == CLEAN
+        with family_transaction(db, Role.APP, FamilyScope(a.family), EXPIRY) as tx:
+            assert tx.execute("SELECT time_zone FROM family.family").fetchone() == ("UTC",)
+
+
+# The text check is for mistakes in trusted code. A quoted function name
+# (U&"\0073et_config" is set_config) gets past it on purpose here, to prove the
+# checks behind it.
+HIDDEN = 'U&"\\0073et_config"'
+
+
+@pytest.mark.parametrize(
+    "role, setting, value",
+    [
+        (Role.APP, "app.family_id", "other"),
+        (Role.APP, "app.family_id", ""),
+        (Role.APP, "app.revision_expires_at", "2099-01-01T00:00:00+00:00"),
+        (Role.APP, "role", "worker_runtime"),
+        (Role.APP, "role", "none"),
+        (Role.WORKER, "app.job_id", str(uuid4())),
+        (Role.WORKER, "app.lease_token", str(uuid4())),
+    ],
+    ids=["rebind-family", "clear-family", "expiry", "switch-role", "reset-role", "job", "lease"],
+)
+def test_T2_02_scope_changed_inside_is_rolled_back(role, setting, value):
+    """A change to the role or any binding that gets past the text check is
+    caught before commit, and the whole transaction rolls back, including writes
+    made before the change (review m2: expiry, job and lease too)."""
+    a, b = two_families()
+    lease = WorkerLease(uuid4(), uuid4()) if role is Role.WORKER else None
+    expiry = EXPIRY if role is Role.APP else None
+    value = str(b.family) if value == "other" else value
+    with connect() as db:
+        with (
+            pytest.raises(ScopeError) as caught,
+            family_transaction(db, role, FamilyScope(a.family), expiry, lease=lease) as tx,
+        ):
+            if role is Role.APP:
+                tx.execute("UPDATE family.family SET time_zone='Asia/Karachi'")
+            tx.execute(f"SELECT {HIDDEN}(%s, %s, true)", (setting, value))
         assert caught.value.reason == "scope_changed"
         assert idle(db) and outside(db) == CLEAN
         with family_transaction(db, Role.APP, FamilyScope(a.family), EXPIRY) as tx:
             assert tx.execute("SELECT time_zone FROM family.family").fetchone() == ("UTC",)
 
 
-def test_T2_02_typed_surface_has_no_savepoint_or_connection_escape():
-    """The transaction handle offers statements only: no savepoints (PR B's
-    xmin checks), no commit or rollback, no access to the raw connection."""
+@pytest.mark.parametrize(
+    "setting",
+    ["role", "app.family_id", "app.revision_expires_at", "app.scope_marker"],
+)
+def test_T2_02_session_level_setting_never_outlives_the_scope(setting):
+    """Review M1. A session-level SET of the expected value passes the final
+    check, but the boundary resets the role and every app setting at session
+    level before it commits, so nothing reaches the connection's next user."""
+    a, _ = two_families()
+    with connect() as db:
+        with family_transaction(db, Role.APP, FamilyScope(a.family), EXPIRY) as tx:
+            value = tx.execute(
+                "SELECT current_setting(%s)", ("role" if setting == "role" else setting,)
+            ).fetchone()[0]
+            tx.execute(f"SELECT {HIDDEN}(%s, %s, false)", (setting, value))
+        assert idle(db) and outside(db) == CLEAN
+        assert db.execute(
+            "SELECT nullif(current_setting('app.scope_marker', true), '')"
+        ).fetchone() == (None,)
+
+
+@pytest.mark.parametrize("autocommit", [True, False])
+def test_T2_02_transaction_ended_by_caller_is_reported_and_connection_closed(autocommit):
+    """Review M1. If trusted code ends the transaction behind the handle (here
+    through the caller's own connection), work before that point may be
+    committed. The boundary never reports that as a rollback: it raises
+    transaction_ended and closes the connection, so no state outlives it."""
+    a = Sample()
+    with scoped(APP, a.family) as db:
+        a.start(db)
+    with connect() as db:
+        db.autocommit = autocommit
+        with (
+            pytest.raises(ScopeError) as caught,
+            family_transaction(db, Role.APP, FamilyScope(a.family), EXPIRY) as tx,
+        ):
+            tx.execute("UPDATE family.family SET time_zone='Asia/Karachi'")
+            db.execute("COMMIT")
+            if not autocommit:
+                db.execute("SELECT 1")  # opens a new implicit transaction
+        assert caught.value.reason == "transaction_ended"
+        assert db.closed
+    # Honest: the update before the COMMIT was committed.
+    with scoped(APP, a.family) as db:
+        assert db.execute("SELECT time_zone FROM family.family").fetchone() == ("Asia/Karachi",)
+
+
+def test_T2_02_handle_refuses_statements_after_transaction_ended():
+    a, _ = two_families()
+    with connect() as db:
+        with (
+            pytest.raises(ScopeError) as caught,
+            family_transaction(db, Role.APP, FamilyScope(a.family), EXPIRY) as tx,
+        ):
+            db.execute("COMMIT")
+            tx.execute("SELECT family_id FROM family.family")
+            pytest.fail("the statement must not run outside the scope")
+        assert caught.value.reason == "transaction_ended"
+        assert db.closed
+
+
+@pytest.mark.parametrize("autocommit", [True, False])
+def test_T2_02_handle_is_closed_after_its_scope(autocommit):
+    """Review M2. A kept handle cannot run statements after its scope ends:
+    not outside any scope, and not inside another family's scope."""
+    a, b = two_families()
+    with connect() as db:
+        db.autocommit = autocommit
+        with family_transaction(db, Role.APP, FamilyScope(a.family), EXPIRY) as kept:
+            assert family(kept) == [a.family]
+        with pytest.raises(ScopeError) as caught:
+            kept.execute("SELECT family_id FROM family.family")
+        assert caught.value.reason == "scope_closed"
+        assert idle(db)
+        with family_transaction(db, Role.APP, FamilyScope(b.family), EXPIRY) as tx:
+            with pytest.raises(ScopeError) as caught:
+                kept.execute("SELECT family_id FROM family.family")
+            assert caught.value.reason == "scope_closed"
+            assert family(tx) == [b.family]
+        with (
+            pytest.raises(LookupError),
+            family_transaction(db, Role.APP, FamilyScope(a.family), EXPIRY) as failed,
+        ):
+            raise LookupError("synthetic failure")
+        with pytest.raises(ScopeError) as caught:
+            failed.execute("SELECT 1")
+        assert caught.value.reason == "scope_closed"
+
+
+def test_T2_02_results_carry_no_connection():
+    """Review m1. A statement returns rows and a row count, not a cursor that
+    leads back to the connection (and its savepoints or commit)."""
     a, _ = two_families()
     with connect() as db, family_transaction(db, Role.APP, FamilyScope(a.family), EXPIRY) as tx:
         for name in ("transaction", "commit", "rollback", "connection", "cursor", "autocommit"):
             assert not hasattr(tx, name), name
+        result = tx.execute("SELECT family_id FROM family.family")
+        for name in ("connection", "execute", "scroll", "close", "_cursor", "_conn"):
+            assert not hasattr(result, name), name
+        assert result.rowcount == 1 and result.fetchall() == [(a.family,)]
         assert tx.scope == FamilyScope(a.family) and tx.role is Role.APP
+
+
+def test_T2_02_failure_at_commit_leaves_connection_reusable():
+    """Review m2. A deferred check that fails at the end of the block (here a
+    caregiver with no account) rolls back and leaves the connection clean."""
+    a, b = two_families()
+    with connect() as db:
+        with (
+            pytest.raises(psycopg.errors.ForeignKeyViolation),
+            family_transaction(db, Role.APP, FamilyScope(a.family), EXPIRY) as tx,
+        ):
+            tx.execute(
+                "INSERT INTO family.caregiver (family_id, id, account, joined_at)"
+                " VALUES (%s, %s, %s, %s)",
+                (a.family, uuid4(), uuid4(), NOW),
+            )
+        assert idle(db) and outside(db) == CLEAN
+        with family_transaction(db, Role.APP, FamilyScope(b.family), EXPIRY) as tx:
+            assert family(tx) == [b.family]
+
+
+def test_T2_02_broken_connection_fails_closed():
+    """Review m2. A connection lost inside the scope raises, and the boundary
+    then refuses it rather than reporting a scope on a dead connection."""
+    a, _ = two_families()
+    with connect() as db:
+        with (
+            pytest.raises(psycopg.OperationalError),
+            family_transaction(db, Role.APP, FamilyScope(a.family), EXPIRY) as tx,
+        ):
+            pid = db.info.backend_pid
+            with psycopg.connect(ADMIN, autocommit=True) as admin:
+                admin.execute("SELECT pg_terminate_backend(%s)", (pid,))
+            tx.execute("SELECT family_id FROM family.family")
+        assert db.closed
+        with (
+            pytest.raises(ScopeError) as caught,
+            family_transaction(db, Role.APP, FamilyScope(a.family), EXPIRY),
+        ):
+            pytest.fail("the block must not run")
+        assert caught.value.reason == "connection_closed"
+
+
+def test_T2_02_one_scope_per_connection_across_threads():
+    """Review m5. While one thread holds a scope on a connection, another
+    thread cannot open a second scope on it."""
+    a, b = two_families()
+    opened, release = threading.Event(), threading.Event()
+    with connect() as db:
+
+        def hold():
+            with family_transaction(db, Role.APP, FamilyScope(a.family), EXPIRY):
+                opened.set()
+                release.wait(10)
+
+        worker = threading.Thread(target=hold)
+        worker.start()
+        try:
+            assert opened.wait(10)
+            with (
+                pytest.raises(ScopeError) as caught,
+                family_transaction(db, Role.APP, FamilyScope(b.family), EXPIRY),
+            ):
+                pytest.fail("a second scope must not open")
+            assert caught.value.reason == "nested_scope"
+        finally:
+            release.set()
+            worker.join(10)
+        assert idle(db) and outside(db) == CLEAN
 
 
 @pytest.fixture
