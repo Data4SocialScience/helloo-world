@@ -1,7 +1,12 @@
 name: ci
 
+# One run for each push to a pull request, and one for each push to main. A
+# branch with no pull request runs nothing, so to show failing tests first,
+# open the draft pull request before pushing them, and push them on their own.
+# Runs are never cancelled by a newer push: a red run is evidence.
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
