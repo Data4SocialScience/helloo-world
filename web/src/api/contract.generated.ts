@@ -135,12 +135,12 @@ export interface paths {
         };
         /**
          * Country, check-ins, prompt hours and time zone (F01-S04, S09)
-         * @description Needs a family but not consent, so Settings stays available after approved wording changes and before the parent agrees again.
+         * @description Needs a family and every required item accepted at least once, in any version; until then 403 `consent_required` (F01 section 4). So a parent who agreed before a wording change keeps Settings while they agree again, and nothing is stored before first consent.
          */
         get: operations["getSettings"];
         /**
          * Save settings
-         * @description Sends the version read; a stale version returns 409 `conflict`. Needs a family but not consent, like GET. Saving also marks the preferences step done. Allowed while saving is off. A country is only ever declared by the parent, never inferred (F01-AC07).
+         * @description Sends the version read; a stale version returns 409 `conflict`. Same access rule as GET. Saving also marks the preferences step done. Allowed while saving is off. A country is only ever declared by the parent, never inferred (F01-AC07).
          */
         put: operations["putSettings"];
         post?: never;
