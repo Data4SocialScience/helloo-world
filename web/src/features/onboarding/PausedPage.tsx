@@ -1,14 +1,12 @@
 import { Link } from "react-router";
 import { useParent } from "../../account/use-account";
 import { Page } from "../../app/Page";
+import { SETTINGS } from "../../app/places";
 import { reviewedLine } from "../../copy/register";
 import { DRAFT, WORDS } from "../../copy/words";
 import { DeleteAccount } from "./DeleteAccount";
 
-/**
- * Saving is off (16 December decision). DECISION_PENDING: D10. Settings joins
- * these choices in stage 2 of T3 PR 2.
- */
+/** Saving is off (16 December decision). DECISION_PENDING: D10. */
 export function PausedPage() {
   const { session } = useParent();
   const mustAgreeFirst = session.next_step === "consent";
@@ -26,6 +24,9 @@ export function PausedPage() {
             {WORDS.seeChildren}
           </Link>
         )}
+        <Link className="button quiet" to={SETTINGS}>
+          {WORDS.settingsTitle}
+        </Link>
       </div>
       <details className="card">
         <summary>{WORDS.urgentHelp}</summary>

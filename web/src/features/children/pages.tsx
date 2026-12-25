@@ -3,7 +3,7 @@ import { Link, Navigate, useLocation, useNavigate, useParams } from "react-route
 import type { Child, Refusal } from "../../api/api";
 import { useParent } from "../../account/use-account";
 import { Page } from "../../app/Page";
-import { HOME } from "../../app/places";
+import { HOME, SETTINGS } from "../../app/places";
 import { useLoad } from "../../app/use-load";
 import { useSave } from "../../app/use-save";
 import { DRAFT, WORDS } from "../../copy/words";
@@ -45,6 +45,9 @@ export function ChildrenPage() {
             {WORDS.addChildTitle}
           </Link>
         )}
+        <Link className="button quiet" to={SETTINGS}>
+          {WORDS.settingsTitle}
+        </Link>
         <Link className="button quiet" to={HOME}>
           {WORDS.back}
         </Link>

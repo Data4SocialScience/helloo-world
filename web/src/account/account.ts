@@ -52,8 +52,12 @@ export interface Account {
   showNotice: (notice: SignInNotice | undefined) => void;
   /** Asks the server again where the parent is, for example after a saved step. */
   refresh: () => Promise<void>;
+  /** The same, but leaves the open page alone when the server can't be reached. */
+  recheck: () => Promise<void>;
   retry: () => Promise<void>;
   signOut: (goTo?: "/" | "/sign-in") => Promise<void>;
+  /** On every device. When it fails, the parent stays signed in here. */
+  signOutEverywhere: () => Promise<"done" | "failed" | "not_signed_in">;
 }
 
 export function createAccount({
@@ -257,6 +261,7 @@ export function createAccount({
     finishGoogle: () => finished ?? Promise.resolve("failed"),
     showNotice,
     refresh: () => load(),
+    recheck: () => load(true),
     async retry() {
       // The client remembers a failed renewal for a minute; a new page doesn't.
       if (signInDown) {
@@ -266,5 +271,12 @@ export function createAccount({
       }
     },
     signOut: (path = "/") => leave(path, true),
+    async signOutEverywhere() {
+      const result = open ? await signIn.signOutEverywhere(open.who.id) : "not_signed_in";
+      if (result === "done") {
+        await leave("/", false);
+      }
+      return result;
+    },
   };
 }

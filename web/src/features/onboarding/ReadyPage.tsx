@@ -1,6 +1,7 @@
 import { Link, useLocation } from "react-router";
 import { useParent } from "../../account/use-account";
 import { Page } from "../../app/Page";
+import { SETTINGS } from "../../app/places";
 import { useLoad } from "../../app/use-load";
 import { DRAFT, WORDS } from "../../copy/words";
 import { Notice } from "../../ui/controls";
@@ -34,6 +35,9 @@ export function ReadyPage() {
         )}
         <Link className={data?.length === 0 ? "button other" : "button"} to="/children">
           {WORDS.seeChildren}
+        </Link>
+        <Link className="button quiet" to={SETTINGS}>
+          {WORDS.settingsTitle}
         </Link>
       </div>
     </Page>

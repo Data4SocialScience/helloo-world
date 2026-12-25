@@ -54,6 +54,11 @@ export interface SignIn {
   passFor: (accountId: string, refusedToken?: string) => Promise<Pass>;
   /** Ends this device's sign-in. `onPurpose` also clears every other open tab. */
   signOutHere: (onPurpose: boolean) => Promise<void>;
+  /**
+   * Ends every sign-in of `accountId`, this device's too. "failed" leaves this
+   * device signed in; "not_signed_in" has already been told to the listeners.
+   */
+  signOutEverywhere: (accountId: string) => Promise<"done" | "failed" | "not_signed_in">;
   close: () => void;
 }
 
@@ -88,11 +93,20 @@ function hasStoredSignIn(): boolean {
  * page from a firewall or a café's sign-on. Only the sign-in service's own
  * refusal may do that, so every other failure is passed on as a 503. The client
  * then keeps the sign-in and tries again.
+ *
+ * It also takes some refusals to sign out everywhere for a success, although
+ * no device was signed out. Those become a 503 too.
  */
 async function fetchForClient(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const response = await fetch(input, init);
-  const address = new URL(input instanceof Request ? input.url : input);
-  if (response.ok || address.searchParams.get("grant_type") !== "refresh_token") {
+  const { searchParams } = new URL(input instanceof Request ? input.url : input);
+  if (response.ok) {
+    return response;
+  }
+  if (searchParams.get("scope") === "global") {
+    return new Response(null, { status: 503 });
+  }
+  if (searchParams.get("grant_type") !== "refresh_token") {
     return response;
   }
   const isJson = response.headers.get("Content-Type")?.includes("application/json") === true;
@@ -148,6 +162,30 @@ export function createSignIn({ address, key }: SignInSettings): SignIn {
       }
     }
   };
+
+  async function passFor(accountId: string, refusedToken?: string): Promise<Pass> {
+    let { data, error } = await client.getSession();
+    if (data.session && data.session.access_token === refusedToken) {
+      const renewed = await client.refreshSession();
+      error = renewed.error;
+      // Whatever the renewal says, what is stored now decides: another tab may
+      // have renewed at the same moment, or signed in as someone else.
+      if (!error || !isUnreachable(error)) {
+        ({ data } = await client.getSession());
+      }
+      if (data.session?.access_token === refusedToken) {
+        return { state: error && isUnreachable(error) ? "unavailable" : "ended" };
+      }
+    }
+    if (!data.session) {
+      // The client does not always announce a refused renewal, so look here.
+      return { state: error && isUnreachable(error) ? "unavailable" : "ended" };
+    }
+    const who = whoOf(data.session);
+    return who.id === accountId
+      ? { state: "ready", token: data.session.access_token }
+      : { state: "someone_else", who };
+  }
 
   return {
     async current() {
@@ -219,28 +257,27 @@ export function createSignIn({ address, key }: SignInSettings): SignIn {
       return () => windowListeners.delete(listener);
     },
 
-    async passFor(accountId, refusedToken) {
-      let { data, error } = await client.getSession();
-      if (data.session && data.session.access_token === refusedToken) {
-        const renewed = await client.refreshSession();
-        error = renewed.error;
-        // Whatever the renewal says, what is stored now decides: another tab may
-        // have renewed at the same moment, or signed in as someone else.
-        if (!error || !isUnreachable(error)) {
-          ({ data } = await client.getSession());
-        }
-        if (data.session?.access_token === refusedToken) {
-          return { state: error && isUnreachable(error) ? "unavailable" : "ended" };
-        }
+    passFor,
+
+    async signOutEverywhere(accountId) {
+      const pass = await passFor(accountId);
+      if (pass.state === "someone_else") {
+        tell({ kind: "signed_in", who: pass.who });
+      } else if (pass.state === "ended") {
+        tell({ kind: "signed_out", onPurpose: false });
       }
-      if (!data.session) {
-        // The client does not always announce a refused renewal, so look here.
-        return { state: error && isUnreachable(error) ? "unavailable" : "ended" };
+      if (pass.state !== "ready") {
+        return pass.state === "unavailable" ? "failed" : "not_signed_in";
       }
-      const who = whoOf(data.session);
-      return who.id === accountId
-        ? { state: "ready", token: data.session.access_token }
-        : { state: "someone_else", who };
+      // Our own "signed out" event is no news here: the answer decides.
+      deviceCleared = () => undefined;
+      const { error } = await client.signOut({ scope: "global" });
+      deviceCleared = null;
+      if (error) {
+        return "failed";
+      }
+      tabs.postMessage("signed-out");
+      return "done";
     },
 
     async signOutHere(onPurpose) {

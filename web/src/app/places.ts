@@ -4,8 +4,9 @@ import type { Session } from "../api/api";
 
 export const HOME = "/home";
 export const PAUSED = "/paused";
+export const SETTINGS = "/settings";
 export const SAVING = "/start/saving";
-const CONSENT = "/start/consent";
+export const CONSENT = "/start/consent";
 
 const STEP_PAGES: Record<Session["next_step"], string | null> = {
   // The account is created as soon as the parent signs in.
@@ -19,6 +20,10 @@ const STEP_PAGES: Record<Session["next_step"], string | null> = {
 
 /** The page to show when `path` is asked for: itself, or where to go instead. */
 export function placeFor({ storage_on, next_step }: Session, path: string): string {
+  // The page itself sends a parent who has never agreed to do so first.
+  if (path === SETTINGS && next_step !== "account") {
+    return path;
+  }
   // Saving off means Paused, whatever the next step is.
   if (storage_on === false) {
     const canSeeChildren = next_step !== "consent" && next_step !== "storage";
@@ -36,7 +41,7 @@ export function placeFor({ storage_on, next_step }: Session, path: string): stri
 }
 
 /** The only pages a parent may be sent back to after signing in. Never an outside address. */
-const RETURN_PAGES = [HOME, "/children", "/children/new"];
+const RETURN_PAGES = [HOME, "/children", "/children/new", SETTINGS];
 
 /** `page` if it is on our list, and otherwise the ready page. */
 export const knownReturnPage = (page: unknown) => RETURN_PAGES.find((one) => one === page) ?? HOME;

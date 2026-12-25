@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import type { Consent } from "../../api/api";
 import { useParent } from "../../account/use-account";
 import { Page } from "../../app/Page";
-import { SAVING } from "../../app/places";
+import { SAVING, SETTINGS } from "../../app/places";
 import { useLoad } from "../../app/use-load";
 import { useSave } from "../../app/use-save";
 import { DRAFT, WORDS } from "../../copy/words";
@@ -133,6 +133,11 @@ function ConsentForm({ consent, onTextChanged, onDecline }: ConsentFormProps) {
         <Button kind="quiet" onClick={onDecline}>
           {WORDS.disagree}
         </Button>
+        {changedLater && (
+          <Link className="button quiet" to={SETTINGS}>
+            {WORDS.settingsTitle}
+          </Link>
+        )}
       </div>
       <StillTrying active={busy} />
     </Form>

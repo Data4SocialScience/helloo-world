@@ -67,11 +67,8 @@ export const register: Register = {
     },
   ],
   unfinished: [
-    {
-      id: "settings",
-      missing: "no Settings page, no way to turn saving off later, no sign-out on all devices",
-    },
     { id: "delete-account", missing: "shown as not available; T13 builds it" },
+    { id: "delete-saved", missing: "\"Delete what's already saved\" is shown as not available (T13)" },
     {
       id: "account-recovery",
       missing: "[POLICY_COPY: UNREACHABLE_ACCOUNT] for a parent who has lost their email (F01-X03)",

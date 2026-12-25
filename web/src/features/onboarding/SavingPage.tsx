@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
 import type { Consent } from "../../api/api";
 import { useParent } from "../../account/use-account";
 import { Page } from "../../app/Page";
-import { PAUSED } from "../../app/places";
+import { PAUSED, SETTINGS } from "../../app/places";
 import { useLoad } from "../../app/use-load";
 import { useSave } from "../../app/use-save";
 import { DRAFT, WORDS } from "../../copy/words";
@@ -108,6 +108,13 @@ function SavingForm({ consent, onChanged }: SavingFormProps) {
         {WORDS.continue}
       </Button>
       <StillTrying active={busy} />
+      {wordingChanged && (
+        <div className="actions">
+          <Link className="button quiet" to={SETTINGS}>
+            {WORDS.settingsTitle}
+          </Link>
+        </div>
+      )}
     </Form>
   );
 }

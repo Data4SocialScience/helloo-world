@@ -17,6 +17,7 @@ export const DRAFT = {
   countryUse: "Used only to show verified safety contacts.",
   addChildForGuidance: "Add a child to get guidance",
   addFirstChild: "Add your first child",
+  notChanged: "Not changed. Try again.",
   paused: "Saving is off, so Parvarish has stopped.",
 } as const;
 
@@ -147,7 +148,6 @@ export const WORDS = {
   chooseOne: "Choose",
   childAlreadySaved:
     "This child was already saved with the details you entered first. You can change them here.",
-  childSaved: "Saved.",
 
   readyTitle: "You're ready",
   savingOn: "Saving is on",
@@ -163,6 +163,37 @@ export const WORDS = {
   pausedText: "You can still see and correct your children's details.",
   turnSavingOn: "Turn saving on",
   urgentHelp: "Urgent help",
+
+  settingsTitle: "Settings",
+  savingSection: "Saving",
+  chooseSaving: "Choose about saving",
+  turnSavingOff: "Turn saving off",
+  agreeBeforeChanging: "Some wording has changed. Please read it before you turn saving off.",
+  turnOffTitle: "Turn saving off?",
+  turnOffIntro: "This is what happens with saving off:",
+  nothingDeleted: "Nothing is deleted unless you delete it.",
+  keepSavingOn: "Keep saving on",
+  deleteSaved: "Delete what's already saved",
+  deleteSavedUnavailable: "Deleting what is saved isn't available in this test version.",
+  deviceZone: (zone: string) => `This device is on ${zone}.`,
+  switchZone: (zone: string) => `Use ${zone}`,
+  zoneUnknown: "Not saved. We don't know that time zone, so it stays as it was.",
+  saved: "Saved.",
+  agreedSection: "What you agreed to",
+  agreedOn: (day: string) => `You agreed on ${day}.`,
+  wordingChangedSince: "The wording has changed since.",
+  readNewWording: "Read the new wording",
+  accountSection: "Your sign-in",
+  signOutHere: "Sign out on this device",
+  signOutAll: "Sign out on all devices",
+  allDevicesTitle: "Sign out on all devices?",
+  allDevicesText: "Every phone, tablet and computer signed in to this account is signed out, this one too.",
+  allDevicesDelay: "Another device may keep working for up to 15 minutes.",
+  signOutEverywhere: "Sign out everywhere",
+  signingOut: "Signing out…",
+  staySignedIn: "Stay signed in",
+  allDevicesFailed:
+    "That didn't work. Other devices may still be signed in, and you're still signed in on this device. Please try again.",
 
   errorTitle: "Something went wrong",
   errorText: "That page didn't open. Anything already saved is still there.",

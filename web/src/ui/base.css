@@ -577,6 +577,47 @@ dialog .actions {
   font-size: var(--text-small);
 }
 
+.section {
+  margin-bottom: var(--space-3);
+  padding: var(--space-3) 0 var(--space-1);
+  border-top: 1px solid var(--color-line);
+}
+
+.section h2 {
+  margin: 0 0 var(--space-2);
+}
+
+h1 + .section {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.section .status {
+  margin-bottom: var(--space-2);
+}
+
+.agreed {
+  padding: 0;
+  list-style: none;
+}
+
+.agreed .hint {
+  margin: 0.25rem 0 0;
+}
+
+.agreed + .button {
+  width: 100%;
+  margin-top: var(--space-2);
+}
+
+.zone .hint {
+  margin: 0;
+}
+
+.zone .button {
+  padding-left: 0;
+}
+
 .children {
   padding: 0;
   list-style: none;
