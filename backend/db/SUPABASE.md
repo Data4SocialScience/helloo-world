@@ -48,3 +48,53 @@ Do not run the disposable init directory there.
 7. Follow the [D32 restore boundary](../migrations/schema.md) before any cutover.
    Keep traffic closed without independent evidence of a complete current ledger.
    No retention period or restore rehearsal is established by this checklist.
+
+## T3 sign-in set-up (founder record 17; decisions A to J, 25 Dec 2026)
+
+The browser signs in with Supabase directly, using the publishable key. Supabase
+holds the sessions; the API only verifies their access tokens. Do this only on an
+authorized project, and record what you set and what you saw.
+
+8. **Signing keys.** Use asymmetric JWT signing keys (ES256). Confirm that
+   `/auth/v1/.well-known/jwks.json` lists them, and that no legacy shared secret
+   is still used to sign. Give the API the project's URL, so it knows the issuer
+   and the key address, and no key. When a signing key is revoked, restart the
+   API so it drops its cached keys.
+9. **Sessions (decision A).** Access-token expiry: 900 seconds (15 minutes).
+   Leave refresh-token rotation on, with its reuse detection. Before real
+   families, on the paid plan, set the inactivity timeout to 30 days. A copied
+   token works for up to 15 minutes after sign-out; that was accepted.
+10. **Sign-in methods (review point 1).**
+    - Email: on, with "confirm email". Set the code template to show only
+      `{{ .Token }}`, with no link, in both the sign-up and sign-in templates.
+      Keep the code expiry short (10 minutes).
+    - Google: on, with our web OAuth client. Scopes stay at Supabase's
+      defaults; Supabase stores a name and photo link (decision D).
+    - Everything else off: anonymous sign-ins, phone, other OAuth and SSO
+      providers, and manual identity linking.
+    - Turn on secure email change, so both the old and the new address must
+      confirm.
+    - The API also refuses any token whose latest `amr` method is not `otp` or
+      `oauth`, and any `oauth` sign-in for a non-Gmail address. Passwords
+      therefore reach nothing even if one is set.
+11. **Addresses.** Set the site URL and an exact allow-list of redirect URLs (our
+    sign-in return pages only; no wildcards beyond them). Before outside
+    testers, configure a custom SMTP provider: the built-in one sends only to
+    our own team, at 2 emails an hour. That needs the founder's authorization.
+12. **Hosted checks, with synthetic accounts.**
+    - Sign in once each way and record the token's `amr`, `aud`, `role` and
+      `session_id`. Confirm that the API accepts both, and refuses a password
+      sign-in and a non-Gmail Google sign-in.
+    - Confirm that the same Gmail address used by email code and by Google
+      reaches the same Supabase user.
+    - Confirm that Google shows the account chooser when the web client asks
+      for it (`prompt=select_account`).
+    - Confirm that the Data API is still closed (step 1).
+    - Confirm that `sign_in_lookup` has only its two column reads and its
+      function (`schema.md` T3 additions).
+13. **Account deletion (T13).** Deleting an account must also delete the
+    Supabase user, which deletes its email, identities and sessions. Supabase's
+    admin delete needs the secret key, which may not be in the running service.
+    T13 proposes a route (a database deletion by a narrow role, or a separate
+    tool) for the founder's decision. We use no Supabase Storage, which would
+    block deletion.

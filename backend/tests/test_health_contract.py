@@ -27,23 +27,45 @@ def test_contract_is_valid_openapi() -> None:
     validate(_contract())
 
 
-def test_app_routes_equal_contract_operations() -> None:
+METHODS = {"get", "put", "post", "delete", "patch", "options", "head", "trace"}
+
+
+def _contract_ops() -> dict[tuple[str, str], dict[str, Any]]:
+    return {
+        (path, method.upper()): operation
+        for path, item in _contract()["paths"].items()
+        for method, operation in item.items()
+        if method in METHODS
+    }
+
+
+def _app_ops() -> set[tuple[str, str]]:
     from app.api import create_app
 
-    contract_ops = {
-        (path, method.upper())
-        for path, item in _contract()["paths"].items()
-        for method in item
-        if method in {"get", "put", "post", "delete", "patch", "options", "head", "trace"}
-    }
-    app_ops = {
+    return {
         (route.path, method)
         for route in create_app().routes
         if isinstance(route, APIRoute)
         for method in route.methods
         if method != "HEAD"
     }
-    assert app_ops == contract_ops
+
+
+def test_app_routes_equal_contract_operations() -> None:
+    """The app serves exactly the contract's built operations. An approved
+    operation that no code serves yet carries `x-status: planned` and the
+    `x-task` that builds it; that task removes the marker."""
+    ops = _contract_ops()
+    planned = {key for key, op in ops.items() if op.get("x-status") == "planned"}
+    for key in planned:
+        assert ops[key].get("x-task"), key
+    assert {op.get("x-status") for op in ops.values()} <= {None, "planned"}
+    assert _app_ops() == set(ops) - planned
+
+
+def test_no_planned_operation_is_served() -> None:
+    planned = {key for key, op in _contract_ops().items() if op.get("x-status") == "planned"}
+    assert not planned & _app_ops()
 
 
 def test_health_returns_contract_body_and_no_store() -> None:
