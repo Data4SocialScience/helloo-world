@@ -113,17 +113,39 @@ before any family statement, it:
 - binds the trusted family ID, and either the app's revision expiry or the
   worker's job lease, as transaction-local settings through bound parameters.
 
-The role and settings end with the transaction, at commit or at rollback, so
-a connection is safe to reuse afterwards, including after an error. Invalid
-inputs are refused with a fixed reason (`ScopeError.reason`) before any SQL
-runs. These include a family ID that is not a UUID object or is nil, a role
-other than the two runtime roles, and a missing or naive revision expiry. A
-nested scope on the same connection is refused too. So is a statement that
-changes the role or a binding partway through, and then the whole transaction
-rolls back, earlier writes included.
+The role and settings end with the transaction, at commit or rollback, and
+the transaction handle is closed with it, so a connection is safe to reuse
+afterwards, including after an error. Invalid inputs are refused with a fixed
+reason (`ScopeError.reason`) before any SQL runs. These include a family ID
+that is not a UUID object or is nil, a role other than the two runtime roles,
+and a revision expiry that is missing, naive or not in the future.
 
-The handle offers statements only, never savepoints. Three database checks
-recognise the transaction's own rows by xmin, and a savepoint would hide them
+**One connection, one thread, one request.** A connection holds one scope at a
+time; a second scope on it, from the same or another thread, is refused
+(`nested_scope`).
+
+**What runs inside.** The handle sends one command per call, and only plain
+reads and writes. Transaction control, `SAVEPOINT`, `SET`, `RESET`,
+`DISCARD`, `DO`, `CALL`, several commands at once and any `set_config` call
+are refused before they reach the database (`statement_refused`), and the
+transaction rolls back. A statement returns its rows and row count, never a
+cursor or the connection. This check catches mistakes in trusted code. It is
+not a barrier against hostile SQL, which must never reach the handle. Behind
+it:
+
+- Before commit, the boundary re-reads the role and every binding. A change
+  rolls the whole transaction back, earlier writes included
+  (`scope_changed`). It sees final values only, so a change undone before the
+  end is not caught.
+- It then runs the deferred checks and resets the role and every `app.*`
+  setting at session level, so none of them outlives the scope.
+- If the transaction ended inside the scope (only possible through the
+  caller's own connection), work before that point may already be committed.
+  The boundary reports `transaction_ended`, never a rollback, and closes the
+  connection.
+
+There are no savepoints. Three database checks recognise the transaction's
+own rows by xmin, and a savepoint would hide them
 (`backend/migrations/schema.md`, "No savepoints").
 
 **The family ID is not authentication.** The settings only carry a decision
@@ -140,9 +162,12 @@ request data, and never give the browser SQL.
 | `migrator` | Yes | Migrations only (`make migrate`); never a service |
 | Administrator, `postgres`, `service_role` | — | Never used at runtime |
 
-The database refuses a login role that *inherits* a runtime role without
-switching to it (`runtime_identity`), so `NOINHERIT` is required, not just
-advised.
+The database refuses the *writes* of a login role that inherits a runtime
+role without switching to it (`runtime_identity`). Such a login could still
+read family rows through the inherited grants once a family is bound, so
+`NOINHERIT` is required, not just advised. On PostgreSQL 16 and later,
+inheritance is stored per membership: changing an existing login to
+`NOINHERIT` does not change memberships already granted.
 
 ## Checking it locally
 
@@ -178,14 +203,20 @@ the app, with the operator's approval:
    the managed roles, Data API closed, the D-A and D-B settings).
 2. Create one login per service, `NOINHERIT`, a member only of its runtime
    role, with no other grants. Store its secret in the host's secret store,
-   never in the repository.
+   never in the repository. Check every membership in `pg_auth_members`:
+   `inherit_option` must be false and `set_option` true.
 3. Connect as that login and confirm a direct family query is refused. Then
-   run one synthetic read through the boundary and confirm it sees only its
-   own family. Use a synthetic family, and remove it afterwards.
+   run a synthetic read through the boundary more than five times, alternating
+   between two synthetic families, and confirm each sees only its own family.
+   Remove the synthetic families afterwards.
 4. If a connection pooler is used, it must run in session or transaction
-   mode, keeping each transaction on one server connection. The boundary sets
-   nothing at session level, so a pooled connection carries no scope between
-   transactions.
+   mode, keeping each transaction on one server connection. The boundary
+   resets the role and every `app.*` setting at session level before each
+   commit, so a pooled connection carries no scope between transactions. In
+   transaction mode, psycopg prepares a statement after five uses by default.
+   Either connect with `prepare_threshold=None` or confirm that the pooler
+   supports prepared statements. Otherwise reads fail with "prepared statement
+   does not exist" once step 3 has passed.
 
 ## Rollback limits and outstanding evidence
 
@@ -195,4 +226,6 @@ the app, with the operator's approval:
   behaviour on the host, and the T6 session lock (which stays separate from
   this boundary). Sign-in binding the family is T3's.
 - The revision expiry the app passes is the retention period's job (T11).
-  The boundary only requires one and makes sure it carries a time zone.
+  The boundary only requires a future time with a time zone.
+- `FamilyScope` checks the type of the ID, not where it came from. T3 must be
+  the only place that builds one.
