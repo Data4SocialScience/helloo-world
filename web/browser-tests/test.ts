@@ -24,6 +24,8 @@ export const test = base.extend<Fixtures>({
   page: async ({ page, baseURL }, provide) => {
     const problems = watchPage(page, baseURL, `${FAKE_SIGN_IN.address}/auth/v1/`);
     await provide(page);
+    // While the fake still answers, so that no late request reaches a real server.
+    await page.close();
     expect(problems, "requests outside the app, and console errors").toEqual([]);
   },
 });
