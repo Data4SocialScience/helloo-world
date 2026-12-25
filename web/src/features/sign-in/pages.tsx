@@ -1,14 +1,17 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, Navigate, useLocation } from "react-router";
 import type { SignInNotice } from "../../account/account";
-import { useAccountState } from "../../account/use-account";
-import { Checking, Unavailable } from "../../app/Waiting";
+import { useAccount, useAccountState } from "../../account/use-account";
+import { Checking, OneMoment, Unavailable } from "../../app/Waiting";
 import { Page, PRODUCT_NAME } from "../../app/Page";
 import { HOME, returnPageFrom } from "../../app/places";
 import { reviewedLine } from "../../copy/register";
-import { PLANNED, WORDS } from "../../copy/words";
+import { WORDS } from "../../copy/words";
 import { Notice } from "../../ui/controls";
+import { goToGoogle } from "../../sign-in/google";
+import { NOTICES } from "./notices";
 import { CodeStep, EmailStep } from "./SignInSteps";
+import { GoogleButton, Or } from "./GoogleButton";
 
 export function Welcome() {
   const { status } = useAccountState();
@@ -58,11 +61,6 @@ function BigAndSmall() {
   );
 }
 
-const NOTICES: Record<SignInNotice, string> = {
-  ended: WORDS.signInEnded,
-  use_email_code: PLANNED.useEmailCode,
-  sign_in_method_not_allowed: WORDS.methodNotAllowed,
-};
 
 export function SignInPage() {
   const state = useAccountState();
@@ -76,10 +74,15 @@ export function SignInPage() {
   if (state.status === "ready") {
     return <Navigate to={returnPageFrom(location.state)} replace />;
   }
-  return <SignInStart notice={state.notice} />;
+  return <SignInStart notice={state.notice} returnTo={returnPageFrom(location.state)} />;
 }
 
-function SignInStart({ notice }: { notice: SignInNotice | undefined }) {
+interface SignInStartProps {
+  notice: SignInNotice | undefined;
+  returnTo: string;
+}
+
+function SignInStart({ notice, returnTo }: SignInStartProps) {
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [email, setEmail] = useState("");
   if (sentTo !== null) {
@@ -98,6 +101,12 @@ function SignInStart({ notice }: { notice: SignInNotice | undefined }) {
     <Page title={WORDS.signInTitle}>
       {notice && <Notice>{NOTICES[notice]}</Notice>}
       <p>{WORDS.signInIntro}</p>
+      <GoogleButton
+        onAddress={(address) => {
+          goToGoogle(address, returnTo);
+        }}
+      />
+      <Or />
       <EmailStep
         startWith={email}
         onSent={(address) => {
@@ -108,4 +117,37 @@ function SignInStart({ notice }: { notice: SignInNotice | undefined }) {
       <p className="hint">{WORDS.emailWorksEverywhere}</p>
     </Page>
   );
+}
+
+/** The one page Google returns to. It finishes the sign-in and moves on. */
+export function GoogleReturnPage() {
+  const account = useAccount();
+  const state = useAccountState();
+  const { googleReturn } = account;
+  const inWindow = googleReturn?.inWindow === true;
+  const [isDone, setIsDone] = useState(false);
+
+  useEffect(() => {
+    if (inWindow) {
+      void account.finishGoogle().then(() => {
+        setIsDone(true);
+        window.close();
+      });
+    }
+  }, [account, inWindow]);
+
+  if (inWindow) {
+    // Shown only if the browser does not let the window close itself.
+    return <Page title={PRODUCT_NAME}>{isDone ? <p>{WORDS.closeWindow}</p> : <OneMoment />}</Page>;
+  }
+  if (state.status === "unavailable") {
+    return <Unavailable />;
+  }
+  if (state.status === "ready") {
+    return <Navigate to={googleReturn?.returnTo ?? HOME} replace />;
+  }
+  if (googleReturn === null || (state.status === "nobody" && state.notice)) {
+    return <Navigate to="/sign-in" replace state={{ returnTo: googleReturn?.returnTo }} />;
+  }
+  return <Checking />;
 }

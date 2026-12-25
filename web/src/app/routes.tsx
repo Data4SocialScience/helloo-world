@@ -10,7 +10,7 @@ import { PausedPage } from "../features/onboarding/PausedPage";
 import { PreferencesPage } from "../features/onboarding/PreferencesPage";
 import { ReadyPage } from "../features/onboarding/ReadyPage";
 import { SavingPage } from "../features/onboarding/SavingPage";
-import { SignInPage, Welcome } from "../features/sign-in/pages";
+import { GoogleReturnPage, SignInPage, Welcome } from "../features/sign-in/pages";
 import { ErrorPage } from "./ErrorPage";
 import { Page } from "./Page";
 import { ParentPages, Shell } from "./Shell";
@@ -33,6 +33,7 @@ export const routes: RouteObject[] = [
     children: [
       { index: true, Component: Welcome },
       { path: "sign-in", Component: SignInPage },
+      { path: "sign-in/google", Component: GoogleReturnPage },
       {
         Component: ParentPages,
         children: [

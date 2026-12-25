@@ -53,7 +53,9 @@ function readControls(page: Page): Promise<ControlState> {
       "[role=tab]",
       "[tabindex]:not([tabindex='-1'])",
     ].join(",");
-    const elements = [...document.querySelectorAll<HTMLElement>(selector)].filter(
+    // An open modal dialog makes the page behind it out of reach, on purpose.
+    const shown = document.querySelector("dialog:modal") ?? document;
+    const elements = [...shown.querySelectorAll<HTMLElement>(selector)].filter(
       (el) =>
         el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
         el.getClientRects().length > 0,

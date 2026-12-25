@@ -1,4 +1,5 @@
 import { useEffect, useRef, type MouseEvent } from "react";
+import { SignInPrompt } from "../features/sign-in/SignInPrompt";
 import { Navigate, Outlet, useLocation } from "react-router";
 import { useAccount, useAccountState } from "../account/use-account";
 import { WORDS } from "../copy/words";
@@ -11,7 +12,8 @@ import { Checking, Unavailable } from "./Waiting";
 export function Shell() {
   const main = useRef<HTMLElement>(null);
   const { pathname } = useLocation();
-  const { status } = useAccountState();
+  const state = useAccountState();
+  const { status } = state;
   const account = useAccount();
   const shown = useRef({ pathname, status });
 
@@ -51,6 +53,9 @@ export function Shell() {
       <main id="main" ref={main} tabIndex={-1}>
         <Outlet />
       </main>
+      {status === "ready" && state.ended && (
+        <SignInPrompt ended={state.ended} email={state.who.email} />
+      )}
     </>
   );
 }

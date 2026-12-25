@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useAccountState } from "../account/use-account";
 import type { Answer } from "../api/api";
 import { WORDS } from "../copy/words";
 import { Button, Notice } from "../ui/controls";
@@ -17,18 +18,25 @@ export function useLoad<T>(read: () => Promise<Answer<T>>): Loaded<T> {
   const [data, setData] = useState<T | null>(null);
   const [failed, setFailed] = useState(false);
 
+  const state = useAccountState();
+  const isCovered = state.status === "ready" && state.ended !== undefined;
+
   const again = useCallback(async () => {
     const answer = await read();
     if (answer.ok) {
       setData(answer.data);
     }
-    setFailed(!answer.ok);
+    // With the sign-in ended there is nothing to report: it is read again afterwards.
+    setFailed(!answer.ok && answer.why !== "signed_out");
   }, [read]);
 
+  const isMissing = data === null;
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- it sets state only after the answer
-    void again();
-  }, [again]);
+    if (isMissing && !isCovered) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- it sets state only after the answer
+      void again();
+    }
+  }, [again, isMissing, isCovered]);
 
   const waiting = failed ? (
     <>

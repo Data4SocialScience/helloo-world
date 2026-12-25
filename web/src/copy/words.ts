@@ -23,6 +23,12 @@ export const DRAFT = {
 /** Approved with the T3 plan (section 4, 25 December 2026). */
 export const PLANNED = {
   useEmailCode: "Google sign-in works with Gmail addresses. Please use an email code instead.",
+  googleCancelled: "Google sign-in wasn't finished. Nothing has changed.",
+  // The plan's words, plus Gmail and the code: a new account that isn't Gmail
+  // may be refused by the sign-in service itself, and comes back as a failure.
+  googleFailed:
+    "Google sign-in isn't working right now. It works only with Gmail addresses. You can use an email code instead.",
+  continueWithGoogle: "Continue with Google",
 } as const;
 
 /** Short interface labels written by the frontend builder. Not reviewed. */
@@ -54,6 +60,18 @@ export const WORDS = {
   signInFirst: "You need to sign in before you can use any part of Parvarish.",
 
   signInTitle: "Sign in or create an account",
+  or: "or",
+  gmailOnly: "For Gmail addresses.",
+  finishInWindow: "Finish signing in with Google in the other window.",
+  windowBlocked:
+    "Your browser stopped the Google window from opening. An email code works here, and keeps what you've typed.",
+  leaveWarning: "Or go to Google in this page, but what you've typed here will be lost.",
+  googleHere: "Go to Google in this page",
+  closeWindow: "You can close this window.",
+  promptTitle: "Please sign in again",
+  promptText: "Your sign-in has ended. The page you were on is still open underneath.",
+  promptLeave: "Leave without saving",
+  signInToSave: "Not saved yet. Sign in again, then save.",
   signInIntro: "Two ways in, and no password to remember.",
   email: "Email address",
   emailInvalid: "Enter your full email address, for example name@example.com.",

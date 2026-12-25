@@ -35,12 +35,15 @@ export function placeFor({ storage_on, next_step }: Session, path: string): stri
   return path.startsWith("/start/") || path === PAUSED ? HOME : path;
 }
 
-/** Pages a parent may be sent back to after signing in. Nothing else is remembered. */
+/** The only pages a parent may be sent back to after signing in. Never an outside address. */
 const RETURN_PAGES = [HOME, "/children", "/children/new"];
 
-/** The page first asked for, if it is on our list. */
+/** `page` if it is on our list, and otherwise the ready page. */
+export const knownReturnPage = (page: unknown) => RETURN_PAGES.find((one) => one === page) ?? HOME;
+
+/** The page first asked for, as ParentPages noted it. */
 export function returnPageFrom(state: unknown): string {
-  const wanted =
-    typeof state === "object" && state !== null && "returnTo" in state ? state.returnTo : null;
-  return RETURN_PAGES.find((page) => page === wanted) ?? HOME;
+  return knownReturnPage(
+    typeof state === "object" && state !== null && "returnTo" in state ? state.returnTo : null,
+  );
 }

@@ -8,6 +8,7 @@ import {
   type AuthError,
   type Session,
 } from "@supabase/auth-js";
+import { GOOGLE_RETURN_PAGE, type GoogleReturn } from "./google";
 import { SIGN_IN_STORAGE_KEY, type SignInSettings } from "./settings";
 
 /** Who signed in. The client also holds a name and photo after Google: never read them. */
@@ -18,6 +19,7 @@ export interface Who {
 
 export type SendCodeResult = "sent" | "bad_email" | "too_many" | "unavailable";
 export type CheckCodeResult = "signed_in" | "wrong" | "too_many" | "unavailable";
+export type GoogleResult = "signed_in" | "cancelled" | "failed";
 
 /** The pass for one account's request to our API, or why there is none. */
 export type Pass =
@@ -40,6 +42,12 @@ export interface SignIn {
   onChange: (listener: (change: SignInChange) => void) => void;
   sendCode: (email: string) => Promise<SendCodeResult>;
   checkCode: (email: string, code: string) => Promise<CheckCodeResult>;
+  /** The address that starts a Google sign-in, or null when it can't be made. */
+  googleAddress: () => Promise<string | null>;
+  /** Finishes a Google sign-in on the return page. */
+  finishGoogle: (back: GoogleReturn) => Promise<GoogleResult>;
+  /** Called when the separate Google window has finished, in the page that waits. */
+  onGoogleWindow: (listener: (result: GoogleResult) => void) => () => void;
   /** The pass for `accountId`; `renew` asks for a new one first. */
   passFor: (accountId: string, renew?: boolean) => Promise<Pass>;
   /** Ends this device's sign-in. `onPurpose` also clears every other open tab. */
@@ -49,6 +57,8 @@ export interface SignIn {
 
 /** Tells the parent's other open tabs what the client's own events cannot. */
 const TABS_CHANNEL = "parvarish-tabs";
+
+const GOOGLE_RESULTS: readonly GoogleResult[] = ["signed_in", "cancelled", "failed"];
 
 const whoOf = ({ user }: Session): Who => ({ id: user.id, email: user.email ?? "" });
 
@@ -66,6 +76,7 @@ export function createSignIn({ address, key }: SignInSettings): SignIn {
   });
   const tabs = new BroadcastChannel(TABS_CHANNEL);
   const listeners = new Set<(change: SignInChange) => void>();
+  const windowListeners = new Set<(result: GoogleResult) => void>();
   const tell = (change: SignInChange) => {
     for (const listener of listeners) {
       listener(change);
@@ -91,6 +102,12 @@ export function createSignIn({ address, key }: SignInSettings): SignIn {
   tabs.onmessage = ({ data }: MessageEvent<unknown>) => {
     if (data === "signed-out") {
       tell({ kind: "signed_out", onPurpose: true });
+    }
+    const result = GOOGLE_RESULTS.find((one) => data === `google ${one}`);
+    if (result) {
+      for (const listener of windowListeners) {
+        listener(result);
+      }
     }
   };
 
@@ -129,6 +146,36 @@ export function createSignIn({ address, key }: SignInSettings): SignIn {
         return "unavailable";
       }
       return error.status === 429 ? "too_many" : "wrong";
+    },
+
+    async googleAddress() {
+      const { data, error } = await client.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: `${window.location.origin}${GOOGLE_RETURN_PAGE}`,
+          // Families share devices, so Google always asks which account.
+          queryParams: { prompt: "select_account" },
+          skipBrowserRedirect: true,
+        },
+      });
+      return error ? null : data.url;
+    },
+
+    async finishGoogle({ result: returned, code, inWindow }) {
+      let result: GoogleResult = returned === "cancelled" ? "cancelled" : "failed";
+      if (code !== undefined) {
+        const { error } = await client.exchangeCodeForSession(code);
+        result = error ? "failed" : "signed_in";
+      }
+      if (inWindow) {
+        tabs.postMessage(`google ${result}`);
+      }
+      return result;
+    },
+
+    onGoogleWindow(listener) {
+      windowListeners.add(listener);
+      return () => windowListeners.delete(listener);
     },
 
     async passFor(accountId, renew = false) {

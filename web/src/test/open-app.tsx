@@ -49,7 +49,7 @@ export function openApp(address: string, { fake = new FakeServices(), as }: Opti
     localStorage.setItem(SIGN_IN_STORAGE_KEY, JSON.stringify(fake.startSession(as)));
   }
   const router = createMemoryRouter(routes, { initialEntries: [address] });
-  const app = createApp({ settings: FAKE_SIGN_IN, router });
+  const app = createApp({ settings: FAKE_SIGN_IN, createRouter: () => router });
   openApps.add(app);
   const { container } = render(app.view);
   return {

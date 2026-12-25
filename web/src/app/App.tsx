@@ -3,13 +3,15 @@ import type { createMemoryRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { createAccount } from "../account/account";
 import { AccountContext } from "../account/use-account";
+import { readGoogleReturn } from "../sign-in/google";
 import type { SignInSettings } from "../sign-in/settings";
 import { createSignIn } from "../sign-in/sign-in";
 import { noteFault } from "./faults";
 
 export interface AppOptions {
   settings: SignInSettings;
-  router: ReturnType<typeof createMemoryRouter>;
+  /** Called once the address holds nothing private. */
+  createRouter: () => ReturnType<typeof createMemoryRouter>;
 }
 
 export interface App {
@@ -18,10 +20,13 @@ export interface App {
 }
 
 /** The whole app, for one browser tab. */
-export function createApp({ settings, router }: AppOptions): App {
+export function createApp({ settings, createRouter }: AppOptions): App {
+  const googleReturn = readGoogleReturn();
+  const router = createRouter();
   const signIn = createSignIn(settings);
   const account = createAccount({
     signIn,
+    googleReturn,
     goTo: (path) => router.navigate(path, { replace: true }),
     reload: () => {
       window.location.reload();

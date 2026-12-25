@@ -83,6 +83,7 @@ test("AX-01 the whole sign-up by keyboard alone, leaving nothing of the parent b
 
   await expect(title(page, "Before you start")).toBeFocused();
   await clean();
+  await expect(page.getByRole("checkbox")).toHaveCount(3);
   for (const box of await page.getByRole("checkbox").all()) {
     await box.focus();
     await page.keyboard.press("Space");
@@ -242,7 +243,9 @@ test.describe("Google, from the session-expired prompt", () => {
     await (await opening).getByRole("link", { name: `parent-b${GMAIL}` }).click();
     await expect(title(page, "Before you start")).toBeVisible();
     await expect(page.getByLabel("Nickname")).toHaveCount(0);
-    expect(fake.operations()).not.toContain("POST /api/children");
+    // The only try to save was the one that found the sign-in had ended.
+    expect(fake.operations().filter((one) => one === "POST /api/children")).toHaveLength(1);
+    expect(fake.childrenOf(`parent-b${GMAIL}`)).toEqual([]);
   });
 
   test("a blocked window points to the email code, and warns before leaving the page", async ({

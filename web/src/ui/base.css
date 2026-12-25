@@ -190,6 +190,42 @@ form + .hint {
   margin-top: var(--space-2);
 }
 
+/* Google's branding rules: white, a grey outline, 12px before the logo and
+   10px after it. The logo file is a 40px square with the G in the middle 20px. */
+.button.google {
+  width: 100%;
+  gap: 10px;
+  padding: var(--space-1) 12px;
+  border-color: var(--google-line);
+  background: #fff;
+  color: var(--google-text);
+}
+
+.button.google:hover {
+  filter: none;
+}
+
+.button.google img {
+  margin: -10px;
+  clip-path: inset(10px);
+}
+
+.or {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 var(--space-2);
+  color: var(--color-text-soft);
+}
+
+.or::before,
+.or::after {
+  flex: 1;
+  height: 1px;
+  background: var(--color-line);
+  content: "";
+}
+
 form > .button,
 .actions > .button {
   width: 100%;
@@ -421,6 +457,32 @@ fieldset .field {
 
 .period {
   margin: 0.75rem 0 0;
+}
+
+/* ----- The sign-in prompt over a page ----- */
+
+dialog {
+  width: calc(100% - 2 * var(--space-2));
+  max-width: 28rem;
+  max-height: calc(100% - 2 * var(--space-2));
+  padding: var(--space-3) var(--space-2) var(--space-2);
+  border: 0;
+  border-radius: var(--corner-large);
+  background: var(--color-page);
+  color: inherit;
+}
+
+dialog::backdrop {
+  background: var(--color-behind);
+}
+
+dialog h2 {
+  margin-top: 0;
+  font-size: 1.5rem;
+}
+
+dialog .reviewed {
+  margin: 0 0 var(--space-3);
 }
 
 /* ----- Single screens ----- */

@@ -12,7 +12,13 @@ const PROBLEMS: Partial<Record<SendCodeResult | CheckCodeResult, string>> = {
 };
 
 /** Step one of the email code: where to send it. */
-export function EmailStep({ onSent, startWith = "" }: { onSent: (email: string) => void; startWith?: string }) {
+export function EmailStep({
+  onSent,
+  startWith = "",
+}: {
+  onSent: (email: string) => void;
+  startWith?: string;
+}) {
   const { signIn } = useAccount();
   const [email, setEmail] = useState(startWith);
   const [errors, setErrors] = useState<{ email?: string }>({});

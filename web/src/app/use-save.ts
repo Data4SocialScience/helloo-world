@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Answer, Refusal } from "../api/api";
-import { DRAFT } from "../copy/words";
+import { DRAFT, WORDS } from "../copy/words";
 
 /**
  * Runs one save at a time. Nothing counts as saved until the server says so
@@ -24,7 +24,7 @@ export function useSave() {
     if (answer.why === "refused") {
       return { refusal: answer.refusal };
     }
-    setProblem(DRAFT.notSaved);
+    setProblem(answer.why === "signed_out" ? WORDS.signInToSave : DRAFT.notSaved);
     return null;
   }
 

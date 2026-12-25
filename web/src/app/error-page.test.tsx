@@ -25,7 +25,7 @@ describe("a page that fails", () => {
     const [root] = routes;
     const broken = [{ ...root, children: [{ path: "broken", Component: Broken }] }] as typeof routes;
     const router = createMemoryRouter(broken, { initialEntries: ["/broken"] });
-    const app = createApp({ settings: FAKE_SIGN_IN, router });
+    const app = createApp({ settings: FAKE_SIGN_IN, createRouter: () => router });
     // main.tsx gives React the same silence; React itself logs errors otherwise.
     render(app.view, { onCaughtError: () => undefined });
   });

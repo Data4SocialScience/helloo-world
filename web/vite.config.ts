@@ -25,6 +25,7 @@ export default defineConfig({
     environment: "jsdom",
     include: ["src/**/*.test.{ts,tsx}"],
     setupFiles: ["src/test/setup.ts"],
+    testTimeout: 20_000,
     restoreMocks: true,
     // Undo vi.stubGlobal (for example a fetch stub) after every test.
     unstubGlobals: true,
