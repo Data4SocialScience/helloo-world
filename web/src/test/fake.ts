@@ -224,6 +224,13 @@ export class FakeServices {
     }
   }
 
+  setTimeZone(email: string, timeZone: string): void {
+    const family = this.familyOf(email);
+    if (family) {
+      family.timeZone = timeZone;
+    }
+  }
+
   /** Someone changes a child elsewhere. */
   changeChild(email: string, alias: string, changes: Partial<Schemas["Child"]>): void {
     const child = this.familyOf(email)?.children.find((one) => one.alias === alias);
@@ -233,6 +240,11 @@ export class FakeServices {
   }
 
   // ----- Asking afterwards -----
+
+  settingsOf(email: string) {
+    const family = this.familyOf(email);
+    return family && { ...family.settings, time_zone: family.timeZone };
+  }
 
   childrenOf(email: string): readonly Omit<Schemas["Child"], "coverage">[] {
     return this.familyOf(email)?.children ?? [];
@@ -302,9 +314,18 @@ export class FakeServices {
         return body.token === this.code
           ? json(200, this.startSession(String(body.email), this.codeMethod))
           : failed(403, "otp_expired");
-      case "/logout":
+      case "/logout": {
+        const person = this.passes.get(pass)?.person;
         this.passes.delete(pass);
+        if (query.get("scope") === "global") {
+          for (const [key, one] of this.renewalKeys) {
+            if (one.person === person) {
+              this.renewalKeys.delete(key);
+            }
+          }
+        }
         return { ...json(204, null), body: "" };
+      }
       case "/authorize":
         return this.googlePage(query);
       case "/token":

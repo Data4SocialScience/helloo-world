@@ -60,10 +60,10 @@ describe("SR-18 the register", () => {
     },
   );
 
-  it("lists what is still missing after the sign-up screens", () => {
+  it("lists what is still missing after sign-up and Settings", () => {
     expect(register.unfinished.map((feature) => feature.id)).toEqual([
-      "settings",
       "delete-account",
+      "delete-saved",
       "account-recovery",
       "talk",
       "sign-up-wording",
@@ -78,8 +78,8 @@ describe("SR-18 a release build", () => {
       "LANDING_EMERGENCY_LINE",
       "SESSION_EXPIRED_SAFETY_LINE",
       "URGENT_HELP_CARD",
-      "settings",
       "delete-account",
+      "delete-saved",
     ]) {
       expect(problems).toContain(id);
     }
