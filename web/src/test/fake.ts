@@ -183,6 +183,16 @@ export class FakeServices {
     return email;
   }
 
+  /** A finished family that signs in with the pretend Gmail address `name`. */
+  gmailFamily(name: string): string {
+    const email = `${name}${GMAIL}`;
+    const from = this.familyOf(this.addFamily("FAM-E"));
+    if (from) {
+      this.families.set(this.person(email).id, { ...from, ref: crypto.randomUUID() });
+    }
+    return email;
+  }
+
   /** What the browser would hold after this person signed in. */
   startSession(email: string, method: SignedInAs["method"] = "otp") {
     return this.newSession({ person: this.person(email), method });

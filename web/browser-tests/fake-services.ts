@@ -21,7 +21,12 @@ export async function connect(context: BrowserContext, origin: string): Promise<
 }
 
 /** Opens a page as if this person had signed in on this device before. */
-export async function openAs(page: Page, fake: FakeServices, email: string, address: string) {
+export async function openAs(
+  page: Page,
+  fake: FakeServices,
+  email: string,
+  address: string,
+): Promise<void> {
   await page.goto("/");
   await page.evaluate(
     ([key, session]) => {

@@ -12,6 +12,7 @@ export default defineConfig({
   // A flaky test must be fixed, never retried into passing.
   retries: 0,
   forbidOnly: true,
+  timeout: 20_000,
   reporter: "list",
   use: { baseURL: origin, viewport: { width: 375, height: 667 } },
   projects: [

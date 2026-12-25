@@ -288,15 +288,18 @@ export async function expectKeyboardReachesEveryControl(page: Page): Promise<str
 
 /**
  * Records every request that leaves `origin`, and every console or page error,
- * from now on. Call it before the first navigation.
+ * from now on. Call it before the first navigation. Addresses that start with
+ * `alsoAllowed` are the sign-in service's, and so are not a problem.
  */
-export function watchPage(page: Page, origin = ""): string[] {
+export function watchPage(page: Page, origin = "", alsoAllowed?: string): string[] {
   const problems: string[] = [];
   const appHost = new URL(origin).host;
+  const isSignIn = (address: string) =>
+    alsoAllowed !== undefined && address.startsWith(alsoAllowed);
   const checkAddress = (address: string) => {
     const url = new URL(address);
     const isNetwork = ["http:", "https:", "ws:", "wss:"].includes(url.protocol);
-    if (isNetwork && url.host !== appHost) {
+    if (isNetwork && url.host !== appHost && !isSignIn(address)) {
       problems.push(`request left the app: ${url.origin}`);
     }
   };
@@ -308,7 +311,12 @@ export function watchPage(page: Page, origin = ""): string[] {
   });
   page.on("console", (message) => {
     const isPlaywrights = beingPhotographed.has(page) && REFUSED_STYLE.test(message.text());
-    if (message.type() === "error" && !isPlaywrights) {
+    // The browser's own line for an answer such as 401, which the app deals with.
+    const from = message.location().url;
+    const isAnswer =
+      message.text().startsWith("Failed to load resource") &&
+      (isSignIn(from) || from.startsWith(`${origin}/api/`));
+    if (message.type() === "error" && !isPlaywrights && !isAnswer) {
       problems.push(`console error: ${message.text()}`);
     }
   });
