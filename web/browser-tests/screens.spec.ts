@@ -69,6 +69,28 @@ checkScreen("paused, with urgent help open", async (page, fake) => {
   await expect(page.getByText("URGENT_HELP_CARD")).toBeVisible();
 });
 
+checkScreen("settings, after a wording change and in another time zone", async (page, fake) => {
+  const email = fake.addFamily("FAM-A");
+  fake.setTimeZone(email, "America/Argentina/ComodRivadavia");
+  fake.changeWording("not_medical");
+  await openAs(page, fake, email, "/settings");
+  await expect(page.getByLabel("Until")).toBeVisible();
+});
+
+checkScreen("turning saving off", async (page, fake) => {
+  await openAs(page, fake, fake.addFamily("FAM-A"), "/settings");
+  await press(page, "Turn saving off");
+  await ready(page, "Turn saving off?");
+});
+
+checkScreen("signing out on all devices did not work", async (page, fake) => {
+  await openAs(page, fake, fake.addFamily("FAM-A"), "/settings");
+  await press(page, "Sign out on all devices");
+  fake.signInDown = true;
+  await press(page, "Sign out everywhere");
+  await expect(page.getByText("That didn't work.")).toBeVisible();
+});
+
 checkScreen("sign-in can't be checked", async (page, fake) => {
   fake.cannotCheck = true;
   await openAs(page, fake, fake.addFamily("FAM-A"), "/home");

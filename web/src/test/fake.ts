@@ -129,6 +129,8 @@ export class FakeServices {
   /** The sign-in service refuses to renew a sign-in. */
   refuseRenewal = false;
   refusalCode = "refresh_token_not_found";
+  /** How many children one answer holds. */
+  pageSize = 100;
   /** The sign-in service answers every renewal with this status, in JSON or as a web page. */
   renewalFault: { status: number; as: "json" | "html" } | null = null;
   /** Our API cannot check who is signed in. */
@@ -292,7 +294,7 @@ export class FakeServices {
     const body = (request.body ? JSON.parse(request.body) : {}) as Record<string, unknown>;
     const answer = isSignIn
       ? await this.signIn(path, url.searchParams, body, pass)
-      : this.api(operation, body, pass);
+      : this.api(operation, url.searchParams, body, pass);
     return planned === "lost" ? null : answer;
   }
 
@@ -580,7 +582,12 @@ export class FakeServices {
     return null;
   }
 
-  private api(operation: string, body: Record<string, unknown>, pass: string): FakeAnswer {
+  private api(
+    operation: string,
+    query: URLSearchParams,
+    body: Record<string, unknown>,
+    pass: string,
+  ): FakeAnswer {
     if (this.cannotCheck) {
       return json(503, {
         code: "sign_in_unavailable",
@@ -616,10 +623,15 @@ export class FakeServices {
     if (!existing) {
       return refuse(403, "not_allowed", "account_required");
     }
-    return this.familyApi(operation, body, existing);
+    return this.familyApi(operation, query, body, existing);
   }
 
-  private familyApi(operation: string, body: Record<string, unknown>, family: Family): FakeAnswer {
+  private familyApi(
+    operation: string,
+    query: URLSearchParams,
+    body: Record<string, unknown>,
+    family: Family,
+  ): FakeAnswer {
     const now = new Date().toISOString();
     const step = this.nextStep(family);
     const consentMissing = refuse(403, "not_allowed", "consent_required");
@@ -683,8 +695,11 @@ export class FakeServices {
       return json(200, this.session(family));
     }
     if (operation === "GET /api/children") {
-      const items = family.children.map((one) => this.child(one));
-      return json(200, { items, next_cursor: null } satisfies Schemas["ChildPage"]);
+      const from = Number(query.get("cursor") ?? 0);
+      const upTo = from + this.pageSize;
+      const items = family.children.slice(from, upTo).map((one) => this.child(one));
+      const next_cursor = upTo < family.children.length ? String(upTo) : null;
+      return json(200, { items, next_cursor } satisfies Schemas["ChildPage"]);
     }
     if (operation === "POST /api/children") {
       return this.addChild(family, body as unknown as Schemas["ChildCreate"]);

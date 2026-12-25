@@ -249,6 +249,53 @@ describe("the children list (F01-S08)", () => {
     await screen.findByText("Bea");
   });
 
+  it("F01-X05 one child edited in two tabs: the second sees the first's change and redoes theirs", async () => {
+    const first = open("/children");
+    await first.user.click(await first.tab.findByRole("link", { name: "Change Bee's details" }));
+    const second = openApp("/children", { fake: first.fake });
+    await second.user.click(await second.tab.findByRole("link", { name: "Change Bee's details" }));
+
+    const rename = async (one: typeof second, alias: string) => {
+      const field = await one.tab.findByLabelText("Nickname");
+      await one.user.clear(field);
+      await one.user.type(field, alias);
+      await one.user.click(one.tab.getByRole("button", { name: "Save" }));
+    };
+    await rename(first, "Bea");
+    await first.tab.findByText("Bea");
+    await rename(second, "Bibi");
+    await second.tab.findByText(/changed somewhere else/);
+    expect(second.tab.getByLabelText<HTMLInputElement>("Nickname").value).toBe("Bea");
+    expect(first.fake.childrenOf(first.as).map(({ alias }) => alias)).toEqual(["Bea"]);
+    await rename(second, "Bibi");
+    await second.tab.findByText("Bibi");
+    expect(first.fake.childrenOf(first.as).map(({ alias }) => alias)).toEqual(["Bibi"]);
+  });
+
+  it("an edit whose answer was lost counts as saved on the retry, not as someone else's", async () => {
+    const app = open("/children");
+    await edit(app, "Bee");
+    await fill(app, { alias: "Bea" });
+    const [child] = app.fake.childrenOf(app.as);
+    app.fake.plan(`PATCH /api/children/${child?.id ?? ""}`, "lost");
+    await app.user.click(save());
+    await screen.findByText("Not saved. Try again.");
+    await app.user.click(save());
+    await heading("Children");
+    await screen.findByText("Bea");
+    expect(screen.queryByText(/changed somewhere else/)).toBeNull();
+  });
+
+  it("reads every page of a long list", async () => {
+    const fake = new FakeServices();
+    fake.pageSize = 2;
+    openApp("/children", { fake, as: fake.addFamily("FAM-B") });
+    for (const alias of ["Kit", "Rue", "Bee"]) {
+      await screen.findByText(alias);
+    }
+    expect(fake.operations().filter((one) => one === "GET /api/children")).toHaveLength(2);
+  });
+
   it("decision J: with saving off a child can be corrected but not added", async () => {
     const app = open("/children/new", "FAM-D");
     await heading("Parvarish is paused");

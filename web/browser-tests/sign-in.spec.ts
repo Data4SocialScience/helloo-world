@@ -48,6 +48,23 @@ async function endedOverForm(page: Page, fake: FakeServices, email: string) {
   fake.refuseRenewal = false;
 }
 
+/** Presses Tab until the button or link has focus, then Enter. */
+async function pressByKeyboard(page: Page, name: string) {
+  const control = page
+    .getByRole("button", { name, exact: true })
+    .or(page.getByRole("link", { name, exact: true }));
+  await control.waitFor();
+  await letTabReachLinks(page);
+  for (let i = 0; i < 40; i += 1) {
+    if (await control.evaluate((one) => one === document.activeElement)) {
+      break;
+    }
+    await page.keyboard.press("Tab");
+  }
+  await expect(control).toBeFocused();
+  await page.keyboard.press("Enter");
+}
+
 test("AX-01 the whole sign-up by keyboard alone, leaving nothing of the parent behind", async ({
   page,
   fake,
@@ -56,18 +73,7 @@ test("AX-01 the whole sign-up by keyboard alone, leaving nothing of the parent b
   const clean = async () => {
     expect(await ownStorage(page)).toEqual([]);
   };
-  const go = async (name: string) => {
-    await letTabReachLinks(page);
-    const control = page.getByRole("button", { name }).or(page.getByRole("link", { name }));
-    for (let i = 0; i < 25; i += 1) {
-      if (await control.evaluate((one) => one === document.activeElement)) {
-        break;
-      }
-      await page.keyboard.press("Tab");
-    }
-    await expect(control).toBeFocused();
-    await page.keyboard.press("Enter");
-  };
+  const go = (name: string) => pressByKeyboard(page, name);
 
   await page.goto("/");
   await go("Create account");
@@ -123,6 +129,45 @@ test("AX-01 the whole sign-up by keyboard alone, leaving nothing of the parent b
   expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0);
 });
 
+test("AX-01 Settings, turning saving off and on, and editing a child by keyboard alone", async ({
+  page,
+  fake,
+}) => {
+  const email = fake.addFamily("FAM-A");
+  await openAs(page, fake, email, "/home");
+  await pressByKeyboard(page, "Settings");
+  await expect(title(page, "Settings")).toBeFocused();
+  await page.getByLabel("Show me check-ins").focus();
+  await page.keyboard.press("Space");
+  await pressByKeyboard(page, "Save");
+  await expect(page.getByText("Saved.")).toBeVisible();
+  expect(fake.settingsOf(email)?.checkins_on).toBe(false);
+
+  await pressByKeyboard(page, "Turn saving off");
+  await expect(title(page, "Turn saving off?")).toBeFocused();
+  await pressByKeyboard(page, "Turn saving off");
+  await expect(title(page, "Parvarish is paused")).toBeFocused();
+  await pressByKeyboard(page, "Turn saving on");
+  await expect(title(page, "Saving your conversations")).toBeFocused();
+  await page.getByRole("radio").first().focus();
+  await page.keyboard.press("Space");
+  await pressByKeyboard(page, "Continue");
+  await expect(title(page, "You're ready")).toBeFocused();
+  expect(fake.storageOf(email)).toBe(true);
+
+  await pressByKeyboard(page, "See your children");
+  await pressByKeyboard(page, "Change Bee's details");
+  await expect(title(page, "Change details")).toBeFocused();
+  await page.getByLabel("Nickname").focus();
+  await page.keyboard.press("End");
+  await page.keyboard.type("-Canary");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Bee-Canary")).toBeVisible();
+  expect(await ownStorage(page)).toEqual([]);
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("Bee-Canary");
+  expect(page.url()).not.toContain("Canary");
+});
+
 test.describe("Google, from the sign-in page", () => {
   test("goes there only when asked, and returns to the page first asked for", async ({
     page,
@@ -159,7 +204,7 @@ test.describe("Google, from the sign-in page", () => {
   }) => {
     fake.gmailFamily("parent-a");
     await page.goto("/children");
-    await google(page).click();
+    await pressByKeyboard(page, "Continue with Google");
     await page.getByRole("link", { name: `parent-a${GMAIL}` }).click();
     await expect(title(page, "Children")).toBeVisible();
   });
@@ -185,6 +230,27 @@ test.describe("Google, from the sign-in page", () => {
     // Supabase may refuse a new account that isn't Gmail, so this says it too.
     await expect(failed).toContainText("Gmail");
     await expect(failed).toContainText("email code");
+  });
+
+  test("two tabs at once: neither shows an error of its own making, and trying again works", async ({
+    page,
+    context,
+    fake,
+  }) => {
+    fake.gmailFamily("parent-a");
+    const other = await context.newPage();
+    for (const tab of [page, other]) {
+      await tab.goto("/sign-in");
+      await google(tab).click();
+      await expect(tab).toHaveTitle("Pretend Google");
+    }
+    // The second try replaced the first one's one-time secret.
+    await page.getByRole("link", { name: `parent-a${GMAIL}` }).click();
+    await expect(page.getByText("Google sign-in isn't working right now.")).toBeVisible();
+    await expect(page.getByLabel("Email address")).toBeVisible();
+    await google(page).click();
+    await page.getByRole("link", { name: `parent-a${GMAIL}` }).click();
+    await expect(title(page, "You're ready")).toBeVisible();
   });
 
   test("a Google account that isn't Gmail is signed out at once and told why", async ({ page }) => {

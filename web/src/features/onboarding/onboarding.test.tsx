@@ -114,6 +114,18 @@ describe("step 1, before you start (F01-S02)", () => {
     await heading("Before you start");
   });
 
+  it("agreement whose answer was lost can simply be sent again", async () => {
+    const { user, fake } = openAt("consent");
+    for (const box of await screen.findAllByRole("checkbox")) {
+      await user.click(box);
+    }
+    fake.plan("POST /api/consent/items", "lost");
+    await user.click(button("Agree and continue"));
+    await screen.findByText("Not saved. Try again.");
+    await user.click(button("Agree and continue"));
+    await heading("Saving your conversations");
+  });
+
   it("F01-X04 a failed save stays on the step", async () => {
     const { user, fake } = openAt("consent");
     for (const box of await screen.findAllByRole("checkbox")) {

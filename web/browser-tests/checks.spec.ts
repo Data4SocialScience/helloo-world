@@ -125,6 +125,17 @@ test("the watcher reports a request that leaves the app", async ({ page, baseURL
   expect(problems).toEqual(["request left the app: https://outside.invalid"]);
 });
 
+test("the watcher allows only the sign-in paths it was given", async ({ page, baseURL }) => {
+  const problems = watchPage(page, baseURL, ["https://sign-in.invalid/token"]);
+  await page.route("https://sign-in.invalid/**", (route) => route.fulfill({ body: "" }));
+  await page.setContent(testPage());
+  await page.evaluate(async () => {
+    await fetch("https://sign-in.invalid/token?grant_type=x", { mode: "no-cors" });
+    await fetch("https://sign-in.invalid/tokens", { mode: "no-cors" });
+  });
+  expect(problems).toEqual(["request left the app: https://sign-in.invalid"]);
+});
+
 test("the watcher reports console errors and uncaught errors", async ({ page, baseURL }) => {
   const problems = watchPage(page, baseURL);
   const uncaught = page.waitForEvent("pageerror");

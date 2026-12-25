@@ -291,13 +291,13 @@ export async function expectKeyboardReachesEveryControl(page: Page): Promise<str
 /**
  * Records every request that leaves `origin`, and every console or page error,
  * from now on. Call it before the first navigation. Addresses that start with
- * `alsoAllowed` are the sign-in service's, and so are not a problem.
+ * one of `alsoAllowed` are the sign-in service's, and so are not a problem.
  */
-export function watchPage(page: Page, origin = "", alsoAllowed?: string): string[] {
+export function watchPage(page: Page, origin = "", alsoAllowed: readonly string[] = []): string[] {
   const problems: string[] = [];
   const appHost = new URL(origin).host;
   const isSignIn = (address: string) =>
-    alsoAllowed !== undefined && address.startsWith(alsoAllowed);
+    alsoAllowed.some((one) => address === one || address.startsWith(`${one}?`));
   const checkAddress = (address: string) => {
     const url = new URL(address);
     const isNetwork = ["http:", "https:", "ws:", "wss:"].includes(url.protocol);

@@ -106,6 +106,23 @@ describe("changing check-ins, hours, country and time zone (F06-A12)", () => {
     expect(fake.settingsOf(as)?.checkins_on).toBe(true);
   });
 
+  it("an answer lost after the server saved: the retry says Saved, and blames nobody", async () => {
+    const { user, fake, as } = openSettings();
+    await user.click(await screen.findByLabelText(/check-ins/i));
+    fake.plan("PUT /api/settings", "lost");
+    await user.click(button("Save"));
+    await screen.findByText("Not saved. Try again.");
+    await user.click(button("Save"));
+    await screen.findByText("Saved.");
+    expect(screen.queryByText(/changed somewhere else/)).toBeNull();
+    expect(fake.settingsOf(as)).toMatchObject({ checkins_on: false, version: 2 });
+    // And the next change starts from there.
+    await user.click(screen.getByLabelText(/check-ins/i));
+    await user.click(button("Save"));
+    await screen.findByText("Saved.");
+    expect(fake.settingsOf(as)).toMatchObject({ checkins_on: true, version: 3 });
+  });
+
   it("changed in another tab: shows the current values and asks again", async () => {
     const { user, fake, tab } = openSettings();
     await tab.findByLabelText("Until");
