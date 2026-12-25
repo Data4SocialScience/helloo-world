@@ -210,6 +210,10 @@ form + .hint {
   clip-path: inset(10px);
 }
 
+.button.google + .hint {
+  margin-top: var(--space-1);
+}
+
 .or {
   display: flex;
   align-items: center;
@@ -461,13 +465,15 @@ fieldset .field {
 
 /* ----- The sign-in prompt over a page ----- */
 
+/* On a phone it rises from the bottom, so the page it covers still shows above. */
 dialog {
-  width: calc(100% - 2 * var(--space-2));
-  max-width: 28rem;
+  width: 100%;
+  max-width: 30rem;
   max-height: calc(100% - 2 * var(--space-2));
-  padding: var(--space-3) var(--space-2) var(--space-2);
+  margin: auto auto 0;
+  padding: var(--space-3) var(--space-2) var(--space-1);
   border: 0;
-  border-radius: var(--corner-large);
+  border-radius: 1.5rem 1.5rem 0 0;
   background: var(--color-page);
   color: inherit;
 }
@@ -482,7 +488,28 @@ dialog h2 {
 }
 
 dialog .reviewed {
-  margin: 0 0 var(--space-3);
+  margin: 0 0 var(--space-2);
+  padding: var(--space-1) 0.75rem;
+}
+
+dialog .or {
+  margin: var(--space-2) 0 var(--space-1);
+}
+
+dialog .field {
+  margin-bottom: var(--space-2);
+}
+
+dialog .actions {
+  margin-top: var(--space-1);
+}
+
+@media (min-width: 40rem) {
+  dialog {
+    margin: auto;
+    padding: var(--space-3);
+    border-radius: var(--corner-large);
+  }
 }
 
 /* ----- Single screens ----- */

@@ -18,7 +18,7 @@
   --color-news: #e7f1ee;
   --color-problem: #fdeee9;
   --color-problem-text: #96301a;
-  --color-behind: rgb(34 48 46 / 55%);
+  --color-behind: rgb(34 48 46 / 45%);
 
   /* Google's rules for its button: white, a grey outline, near-black text. */
   --google-line: #747775;

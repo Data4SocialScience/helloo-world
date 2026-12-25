@@ -27,19 +27,21 @@ export function Unavailable() {
   const account = useAccount();
   const [busy, setBusy] = useState(false);
   return (
-    <Page title={PRODUCT_NAME}>
+    <Page title={WORDS.unavailableTitle}>
       <Notice kind="problem">{DRAFT.signInDown}</Notice>
-      <Button
-        busy={busy && WORDS.oneMoment}
-        onClick={() => {
-          setBusy(true);
-          void account.retry().then(() => {
-            setBusy(false);
-          });
-        }}
-      >
-        {WORDS.tryAgain}
-      </Button>
+      <div className="actions">
+        <Button
+          busy={busy && WORDS.oneMoment}
+          onClick={() => {
+            setBusy(true);
+            void account.retry().then(() => {
+              setBusy(false);
+            });
+          }}
+        >
+          {WORDS.tryAgain}
+        </Button>
+      </div>
     </Page>
   );
 }

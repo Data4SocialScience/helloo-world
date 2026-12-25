@@ -108,5 +108,29 @@ await picture("14-paused", async (page, fake) => {
   await page.getByText("Saving is off").waitFor();
 });
 
+await picture(
+  "15-session-expired-over-a-half-filled-form",
+  async (page, fake) => {
+    await openAs(page, fake, fake.addFamily("FAM-E"), "/children/new");
+    await childDetails(page, "Kit", "6", 6);
+    fake.endPasses();
+    fake.refuseRenewal = true;
+    await press(page, "Save");
+    await page.getByRole("dialog").waitFor();
+  },
+  false,
+);
+await picture("05-google-cancelled", async (page) => {
+  await page.goto("/sign-in");
+  await press(page, "Continue with Google");
+  await page.getByRole("link", { name: "Cancel" }).click();
+  await page.getByText("wasn't finished").waitFor();
+});
+await picture("16-sign-in-cant-be-checked", async (page, fake) => {
+  fake.cannotCheck = true;
+  await openAs(page, fake, fake.addFamily("FAM-A"), "/home");
+  await page.getByRole("button", { name: "Try again" }).waitFor();
+});
+
 await browser.close();
 await server.close();
