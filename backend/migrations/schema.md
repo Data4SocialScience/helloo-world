@@ -230,6 +230,7 @@ A separately authorized administrator provisions the four roles, private namespa
 | app_runtime | Scoped read and insert via records except job_effect (read only). Scoped updates of mutable fields only. Delete only released slots and owned detail links during correction. No direct mutation of job effects, identity bindings, immutable history or terminal jobs. | Read approved serving metadata, versions, conditions, claims, examples, embeddings, question/options, templates, rules, contacts and bundles. Historical cited versions readable for history. Drafts readable only while the D-B switch or that item's exception allows them. Read the value columns of the two setting logs, never who or why. No writes. | Insert gap codes via one restricted function. Scoped read/insert of deletion requests (pending only) and tombstones. Forced RLS via the current family exclusion only. Read and insert matching reports (id, card, severity, created_at; never expires_at) and parent history, update report severity only. No report deletion, history mutation or relinking. No bookkeeping access. |
 | worker_runtime | Scoped reads limited to the verification columns below plus scheduling times, attempt counters, plan and check-in states, goal criteria versions and observation slots. Update job leases and worker transitions (never cancel, no grant on the cancellation time), expiry fields including answer scrubbing, insert job effects and rebuilt labels with their registry, version and dependency rows, remove expired revisions. | None. | Scoped read of tombstones and requests, update provider step, state and completion time only. No bookkeeping access. |
 | staff_runtime | No usage or grants, even with family scope. | Via content_admin only, read and create versioned content and append audit evidence. Append D-A and D-B setting and exception rows. Update draft fields and approved lifecycle/hold fields only; never the permanent placeholder marker. No deletion or audit mutation. | None. |
+| sign_in_lookup (T3, proposed) | Owns one read-only function; reads `account.subject` and `account.family_id` only. See T3 additions | None | None |
 | PUBLIC, anon, authenticated, service_role | No application grants | No application grants | No application grants |
 | postgres, supabase_admin, supabase_read_only_user and all other privileged managed or administrative identities | Operator only, never runtime | Operator only | Operator only |
 
@@ -257,7 +258,7 @@ PR B must leave these patterns possible without granting cross-family scans or b
 
 | Owner | Candidate for review |
 | --- | --- |
-| T3 sign-in | Trusted identity service resolves a verified subject to one opaque family ID from a private mapping. Recheck membership inside that family's transaction. |
+| T3 sign-in | **Specified in [T3 additions](#t3-additions--migration-0002-proposed).** `sign_in_lookup` resolves a verified subject to one family ID. Membership is rechecked inside that family's transaction. |
 | T10 dispatch | Restricted due-work index returns a leased job and family ID only. Recheck lease, sources and cancellation under that scope. |
 | T13 account purge | Restricted pending-request queue supplies one authorized family ID and request ID. Recheck the request under scope before a dedicated purge operation. |
 | T13 restore reconciliation | Isolated operator reads current deletion IDs outside the restore target and reconciles one family per transaction before admitting traffic. |
@@ -269,3 +270,84 @@ PR B must leave these patterns possible without granting cross-family scans or b
 ## Falsification checks before acceptance
 
 Run the [brief's proof matrix](../../docs/briefs/T2.md) on each change. Compare catalog and expected table sets both ways, including new joins and ops. For every permitted action prove a positive own-family case. Use two populated synthetic families in both directions as the actual app and worker roles. Test broad scan, direct lookup, insert, update including moving rows, delete and foreign links, including guessed IDs and duplicate keys. Reject unauthorized grants, check zero visible or changed rows where filtered, and verify victim data unchanged in a separate transaction. Deny staff at the privilege boundary on every family table. Test owner FORCE, provider stand-ins, default grants, function paths and connection reuse after errors. Include deterministic concurrent goal and cancellation races. Review logs for synthetic canaries. No hosted, runtime or migration proof is implied by review of this document.
+
+## T3 additions · migration 0002 (proposed)
+
+**For the founder's sign-off with the T3 contract (`api/openapi.yaml`). Not built.** Decisions A to J (25 Dec 2026, "Approve as recommended", `coordination/plans/T3-review-and-decisions.md`) apply. This section adds to the T2 contract; everything above still holds. The only changes to T2 objects are the nickname rule on `child` and the wording version on each `consent` row.
+
+### What a parent can rely on (T3)
+
+Agreement is recorded against the exact words shown, item by item, with the time; every storage choice records the wording it was made under. The storage choice is dated and versioned and never deletes anything. Settings and sign-up progress are saved as soon as each step is done, so a parent who stops part-way resumes where they left off. Two children in one family never share a nickname. Our tables hold **no email, name, photo or sign-in token**: only Supabase's opaque user ID, as in T2.
+
+### Sign-in identity (founder record 17, decisions A, C, D)
+
+Supabase handles sign-in in the browser. Every API request carries Supabase's access token, and the API verifies it before touching the database (contract, `bearerAuth`). Then:
+
+1. **Finding the family.** Outside any family scope, the app calls `family.signed_in_family(subject)`, which returns the family ID for that verified subject or nothing. Nothing else runs before a family is bound. Only the `auth` module turns the result into a `FamilyScope` (T2 note n2), and every later statement runs inside the T2 boundary.
+2. **Creating the family once** (`POST /api/account`). A new family ID is bound as the scope, then `family`, `account` (with the subject), `caregiver` and `settings` are inserted in one transaction. T2's rules apply unchanged: membership is checked at commit, and `account.subject` is unique. If two first requests race, one commits and the other fails on the unique subject, looks up again, and returns the existing family.
+
+There is no session table. Sessions are Supabase's: 15-minute access tokens (decision A), sign-out on this device or on all devices (decision G), and a 30-day inactivity limit set on the paid plan before real families (`backend/db/SUPABASE.md`).
+
+### Tables
+
+| Table | Required contract, in addition to shared columns | Kept until |
+| --- | --- | --- |
+| consent_item | item_key code (`adult_caregiver`, `provider_notice`, `not_medical`), text_version (32-byte SHA-256 of the exact text shown), accepted_at. U(item_key, text_version): the first agreement to a version is the one recorded, and agreeing to the same version again changes nothing. Each wording change adds a row, so every earlier agreement stays with its date. Append-only: the app may insert and read, never update or delete. Not a correctable record, so no registry row or revision. The storage wording is not an item here; see the next paragraph. | The account is deleted (cascade from the family root). Consent evidence, kept for the life of the account. |
+| settings | K() one per family. country? (ISO 3166-1 alpha-2, two upper-case letters; absent means not declared, never inferred), checkins_on flag, prompt_start and prompt_end (local `time` in the family's time zone, start before end), version, updated_at. Created with the family, using the configured defaults (`P_DEFAULT_PROMPT_HOURS`, decision H; check-ins on). The time zone stays on `family.family` (CR-06). A change must send the version read and advance it by exactly one (stale_version). Not a registry record. | The account is deleted |
+| onboarding_step | K(step) code `preferences` or `child`, outcome `done` or `skipped`, at. The app inserts the row, and may update the outcome once from `skipped` to `done` (a parent who skipped adding a child later adds one). The next step is worked out from these rows, the consent items, the latest consent and the children (F01-A01). | The account is deleted |
+
+**Storage wording on T2's `consent`:** each `consent` row (one per storage choice, T2) gains a required `wording_version`: the 32-byte SHA-256 of the storage wording shown (both choices' lines and the keeping period together, as in the contract's `StorageWording`). It is written in the same insert as the choice, so a parent who turns saving off and on again under the same wording gets two `consent` rows, each with its own time and the same wording version. Each choice is traced to the words shown, and no uniqueness rule can refuse a second choice. This replaces the earlier draft's `storage_explanation` row in `consent_item`, which would have broken U(item_key, text_version) the second time. It stores the same fact in a different place: what is kept, for how long and who reads it does not change.
+
+**Nickname rule on T2's `child`:** the stored alias is NFC-normalised, trimmed, has single spaces and no control characters (check constraints). A unique index on (family_id, lower(alias)) makes two children with the same nickname impossible, even from two tabs at once (F01-A07, reason `alias_taken`). The allowed characters and the maximum length (`P_ALIAS_MAX_CHARS`, 40 for building) are checked by the API; the database refuses the unsafe ones. Existing T2 rules on `child` are unchanged.
+
+### The `sign_in_lookup` role
+
+- **What it is.** A no-login role with no inheritance and no other grant, created by the administrator bootstrap like the runtime roles.
+- **What it owns.** One function, `family.signed_in_family(subject uuid) RETURNS uuid`. It is SECURITY DEFINER, STABLE, with a search path of `pg_catalog, pg_temp`. It returns `account.family_id` for that subject, or null. It returns nothing else: no row, no column, no count.
+- **What it may read.** USAGE on the family schema, and SELECT on `account (subject, family_id)` only, through a policy `sign_in_lookup` FOR SELECT TO sign_in_lookup USING (true). It has no access to any other table, and no write.
+- **Who may call it.** EXECUTE goes to app_runtime only; PUBLIC, anon, authenticated, service_role, worker_runtime and staff_runtime get none. Migrator may set the function's owner and nothing else.
+- **Why the boundary is not widened.** The only cross-family read is "which family does this verified subject belong to". It returns an ID for a subject the API has just verified, and the subject is never taken from request data.
+- **Tests.** Two families in both directions, nothing returned for an unknown subject, the role reading nothing beyond those two columns, staff and worker refused, and the function running with its fixed search path.
+
+### Access for T3 (adds to the matrix above)
+
+| Identity | T3 tables |
+| --- | --- |
+| app_runtime | Scoped by the transaction's family, under forced RLS. consent_item: insert and read. settings: insert, read, and update country, checkins_on, prompt_start, prompt_end, version, updated_at. onboarding_step: insert, read, update outcome and at. child: unchanged, plus the nickname rule. EXECUTE on `family.signed_in_family`. |
+| worker_runtime | None in T3. T10 adds the columns it needs to read for check-ins in its own contract. |
+| staff_runtime | None. |
+| sign_in_lookup | As above. |
+
+### What is stored, for how long, and who can read it (plain words)
+
+| What | Where | How long | Who can read it |
+| --- | --- | --- | --- |
+| Email address; with Google, a name and photo link (decision D, an exception to blueprint §5 for Supabase's records only, which the legal reviewer confirms) | Supabase's own sign-in records, not our tables | Until the account is deleted. T13 must delete the Supabase sign-in record too, by a route that keeps the secret key out of the running service. **A Supabase record with no family** (someone who signs in but stops before the family is created, or a non-Gmail Google sign-in if one gets past the sign-up hook in SUPABASE.md step 10) has no account to delete: T13 also removes such records after a set period, proposed 7 days, for the founder to confirm. Until T13, they stay in Supabase | Supabase, and the operator through Supabase. Our API never reads or copies them, except the email claim checked once per request for decision C |
+| Supabase's anonymous user ID | `family.account.subject` | Until the account is deleted | The parent's own requests; `sign_in_lookup`, to find the family |
+| Consent items (which words, which version, when) | `family.consent_item` | Until the account is deleted | The parent's own requests |
+| Storage choice (on or off, when, version, and the version of the wording shown) | `family.consent` (T2, with the new wording column) | Until the account is deleted | The parent's own requests |
+| Country, check-ins, prompt hours | `family.settings`; time zone on `family.family` | Until the account is deleted | The parent's own requests |
+| Sign-up progress | `family.onboarding_step` | Until the account is deleted | The parent's own requests |
+| Child nickname, birth month and year | `family.child` (T2) | Until the parent corrects it, or the account is deleted (D31: no deletion of a single child yet) | The parent's own requests |
+
+Staff can read none of it. One family can never read another's. Every row cascades from the family root when T13 deletes the account.
+
+### Sign-in tests T3 PR 2 must write
+
+Tokens are made by the test signing key (no Supabase). Each case is a test:
+- **accepted:** `amr` [otp] for a first sign-in with a new address, and for a returning one; [email/signup]; [oauth] with a Gmail address; each of these with a `token_refresh` entry added, newer or older, as after a renewal; and the same token after the 15-minute renewal in the browser fake;
+- **refused, `sign_in_method_not_allowed`:** no `amr`; an empty list; only [token_refresh]; [password]; [password, otp] and [otp, password] (an unapproved method anywhere); magiclink, recovery, invite, email_change, sso/saml, totp, mfa methods, passkey, anonymous, web3 and an unknown method; an entry with no method;
+- **refused, `use_email_code`:** [oauth] for a non-Gmail address, also with an `otp` entry beside it;
+- **the email claim** is never logged (canary).
+
+### Falsification checks (T3)
+
+Apply the T2 checks above to every new table, plus:
+- the lookup returns only an ID, and only for the subject passed;
+- the race between two first requests for one subject creates one family;
+- a text version that has changed is refused, and nothing is written;
+- a stale settings version is refused;
+- two concurrent children with the same nickname leave one row;
+- each storage choice carries its wording version, including off and on again under the same wording (two rows, both traced);
+- a changed wording asks for agreement again, deletes nothing, and keeps the earlier rows;
+- the migration reruns unchanged, and the pinned inventory lists every new grant, policy and function after review.

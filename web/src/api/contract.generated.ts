@@ -24,6 +24,193 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who is signed in, and the next onboarding step
+         * @description The first call after Supabase sign-in, and after every page load. Needs a valid token but no family and no consent. `account` is false until POST /api/account has created the family. The server decides the next step (F01-A01); the client never works it out.
+         */
+        get: operations["getSession"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create the family for the signed-in parent, once
+         * @description Creates the family (with the browser's time zone), its one account and caregiver, and default settings, in one transaction. Needs a valid token only. If the family already exists, for example after a retry or a second tab, it returns it with 200 and changes nothing: one sign-in identity has exactly one family, whichever request wins.
+         */
+        post: operations["createAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/consent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Consent items, the storage wording and the parent's choices
+         * @description Needs a family, not consent (this is how consent is given). Each text is bundled with the app with SR-18 placeholder metadata; its `text_version` is the SHA-256 of the exact text, so agreement is always recorded against the words shown.
+         *
+         *     When approved wording changes (proposed rule; the founder and the legal reviewer confirm it before any wording changes for families). A changed required item: the parent agrees again before using anything that needs consent (`consent_required`, next step `consent`). Changed storage wording, including a new keeping period: the parent confirms their choice again (next step `storage`), and until then the same refusal applies. In both cases nothing is deleted, earlier agreements stay recorded with their dates, and Settings, sign-out, account deletion and Urgent help stay available.
+         */
+        get: operations["getConsent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/consent/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record agreement to the required items (F01-S02)
+         * @description Needs a family. Records each item with the text version the parent saw and the time. An item whose text has changed since it was read is refused (409, reason `text_changed`, with the item keys in `fields`) and nothing is recorded. Accepting an item again with the same version changes nothing.
+         */
+        post: operations["acceptConsentItems"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/consent/storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Choose saving on or off (F01-S03, F06-S02)
+         * @description Needs a family and the required items accepted. Records the choice with its time and the version of the storage wording shown, as a new consent version that supersedes the previous one. Every choice carries its own wording version, so turning saving off and on again under the same wording is traced to the words shown each time. `version` is the consent version read, or null for the first choice; a stale version returns 409 `conflict`. Turning saving off deletes nothing (D10, for building) and pauses the app.
+         */
+        put: operations["chooseStorage"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Country, check-ins, prompt hours and time zone (F01-S04, S09)
+         * @description Needs a family and every required item accepted at least once, in any version; until then 403 `consent_required` (F01 section 4). So a parent who agreed before a wording change keeps Settings while they agree again, and nothing is stored before first consent.
+         */
+        get: operations["getSettings"];
+        /**
+         * Save settings
+         * @description Sends the version read; a stale version returns 409 `conflict`. Same access rule as GET. Saving also marks the preferences step done. Allowed while saving is off. A country is only ever declared by the parent, never inferred (F01-AC07).
+         */
+        put: operations["putSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/onboarding/skip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Skip the preferences or the add-a-child step (F01-A05)
+         * @description A skipped step is not asked again at the next sign-in.
+         */
+        post: operations["skipOnboardingStep"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/children": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The family's children */
+        get: operations["listChildren"];
+        put?: never;
+        /**
+         * Add a child (F01-S05)
+         * @description Exactly three facts: nickname, birth year and birth month (F01-AC08). The client chooses the id, so a retry after a lost connection returns the same child (200) instead of `alias_taken`; the same id with different values returns 409 `id_reused`. A child under 5 or aged 16 or over is refused and nothing is written (F01-A02, AC04). A child in a band that is switched off is saved as `not_covered_yet` (F01-A03). Refused while saving is off (403 `storage_off`, decision J), and before storage is chosen (403 `consent_required`; `storage_off` only ever means saving was chosen off).
+         */
+        post: operations["createChild"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/children/{child_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Correct a child's nickname or birth month and year (F01-S08)
+         * @description Sends the version read. A stale version returns 409 `conflict` with the current child, so the screen can show it (F01-X05). An edit that makes the child younger than 5 is refused; an edit to 16 or over is saved and marked `out_of_cohort` (D42). Allowed while saving is off (decision J).
+         */
+        patch: operations["updateChild"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -32,9 +219,276 @@ export interface components {
             /** @constant */
             status: "ok";
         };
+        Error: {
+            /** @enum {string} */
+            code: "invalid_input" | "not_signed_in" | "not_allowed" | "not_found" | "conflict" | "sign_in_unavailable" | "storage_unavailable";
+            /** @description Written for the parent. Holds no submitted value. */
+            message: string;
+            /** @description Seconds, where a retry makes sense. */
+            retry_after?: number;
+            /**
+             * @description What the screen can act on.
+             * @enum {string}
+             */
+            reason?: "session_expired" | "sign_in_method_not_allowed" | "use_email_code" | "account_required" | "consent_required" | "storage_off" | "text_changed" | "alias_taken" | "alias_invalid" | "age_out_of_range" | "id_reused" | "stale_version" | "time_zone_unknown";
+            fields?: components["schemas"]["FieldErrors"];
+        };
+        /** @description The fields at fault, each with a message for the parent. */
+        FieldErrors: {
+            field: string;
+            message: string;
+        }[];
+        /** @description The Error fields, plus the current child for a stale version. */
+        ChildConflict: {
+            /** @constant */
+            code: "conflict";
+            message: string;
+            /** @enum {string} */
+            reason?: "stale_version" | "alias_taken";
+            fields?: components["schemas"]["FieldErrors"];
+            /** @description Present with `stale_version`, so the screen can show it (F01-X05). */
+            current?: components["schemas"]["Child"];
+        };
+        /**
+         * @description The first incomplete step: create the family, accept the required items, choose storage, preferences, a child, or none left. Skipped steps count as complete. While saving is off, `child` is never returned (adding a child is refused, decision J); the client shows the paused screen from `storage_on` false.
+         * @enum {string}
+         */
+        NextStep: "account" | "consent" | "storage" | "preferences" | "child" | "done";
+        Session: {
+            /** @description Whether this sign-in has a family yet. */
+            account: boolean;
+            /**
+             * Format: uuid
+             * @description An opaque id that tells one account from another, so the client can clear the screen when a different person signs in. Absent until the family exists.
+             */
+            account_ref?: string;
+            next_step: components["schemas"]["NextStep"];
+            /** @description Null until storage is chosen. */
+            storage_on: boolean | null;
+            limits: {
+                /** @description P_ALIAS_MAX_CHARS (40, approved 24 Dec for building), counted in Unicode code points after tidying (NFC, trimmed, single spaces); in JavaScript, `[...tidied].length`. Not bytes. */
+                alias_max_chars: number;
+                birth_year_min: number;
+                birth_year_max: number;
+            };
+            /** @description Reserved for T6 (CR-30). Always null in T3. */
+            family_safety_mark: null;
+        };
+        AccountCreate: {
+            /** @description The browser's IANA time zone, for example Asia/Karachi (CR-06). Every name in the server's time zone database is accepted, including older linked names such as Asia/Calcutta. An unknown name returns 400 `invalid_input` with reason `time_zone_unknown`, so the client can fall back. */
+            time_zone: string;
+        };
+        /** @description SHA-256 of the exact text shown, in lower-case hex. */
+        TextVersion: string;
+        /**
+         * @description The required items (D33, for building): an adult caring for the child; messages go to the model provider; not a medical or diagnostic product. The screen lists whatever items the server sends, so a change needs no new screen, but adding a key is a contract change. DECISION_PENDING D33.
+         * @enum {string}
+         */
+        ConsentItemKey: "adult_caregiver" | "provider_notice" | "not_medical";
+        Consent: {
+            items: {
+                key: components["schemas"]["ConsentItemKey"];
+                text: string;
+                text_version: components["schemas"]["TextVersion"];
+                /**
+                 * Format: date-time
+                 * @description When this version was accepted; null if not yet, or if the text changed since.
+                 */
+                accepted_at: string | null;
+                /**
+                 * Format: date-time
+                 * @description When the parent first agreed to this item, whatever the version; kept after a wording change, for Settings (F01-S09).
+                 */
+                first_accepted_at?: string | null;
+            }[];
+            storage_wording: components["schemas"]["StorageWording"];
+            storage: {
+                /** @description Null until chosen; neither choice is preselected (F01-AC02). */
+                storage_on: boolean | null;
+                version: number | null;
+                /** Format: date-time */
+                chosen_at: string | null;
+            };
+        };
+        /** @description The one explanation of the storage choice, shown at sign-up, in Settings and when turning saving off, in the same words as F06-S02 (F01-AC03, AC13). Each choice lists exactly what is kept, so the screen puts each list beside its own choice (F01-S03). Placeholder until reviewed. */
+        StorageWording: {
+            /** @description What is kept, and for how long, with saving on. */
+            on: string[];
+            /** @description What is kept with saving off; turning it off deletes nothing (D10). */
+            off: string[];
+            /** @description How long message words are kept while saving is on, as an ISO 8601 duration from the server's setting (P_RETENTION_RAW_TEXT; DECISION_PENDING D06; a test value while building). Part of the wording, so a new period is a new `text_version`. */
+            raw_text_period: string;
+            /** @description SHA-256 over the canonical JSON (sorted keys, UTF-8, no spaces) of `on`, `off` and `raw_text_period` together, so a change to any line or to the period is a new version. */
+            text_version: components["schemas"]["TextVersion"];
+        };
+        ConsentItemsAccept: {
+            items: {
+                key: components["schemas"]["ConsentItemKey"];
+                text_version: components["schemas"]["TextVersion"];
+            }[];
+        };
+        StorageChoice: {
+            storage_on: boolean;
+            text_version: components["schemas"]["TextVersion"];
+            /** @description The consent version read; null for the first choice. */
+            version: number | null;
+        };
+        /** @description Local times in the family's time zone; start before end. */
+        PromptHours: {
+            start: string;
+            end: string;
+        };
+        Settings: {
+            /** @description ISO 3166-1 alpha-2, declared by the parent; used only to choose verified safety contacts. */
+            country: string | null;
+            /** @description Every allowed code; the client shows the names. */
+            country_codes: string[];
+            /** @description Whether the country is in P_PILOT_COUNTRIES (D01); false for none (F01-A04). */
+            country_has_verified_contacts: boolean;
+            checkins_on: boolean;
+            prompt_hours: components["schemas"]["PromptHours"];
+            time_zone: string;
+            defaults: {
+                checkins_on: boolean;
+                /** @description P_DEFAULT_PROMPT_HOURS (09:00 to 20:00 for building, decision H). */
+                prompt_hours: components["schemas"]["PromptHours"];
+            };
+            version: number;
+        };
+        SettingsUpdate: {
+            country: string | null;
+            checkins_on: boolean;
+            prompt_hours: components["schemas"]["PromptHours"];
+            time_zone: string;
+            version: number;
+        };
+        OnboardingSkip: {
+            /** @enum {string} */
+            step: "preferences" | "child";
+        };
+        /** @description A nickname: 1 to P_ALIAS_MAX_CHARS characters of letters from any language with their marks, digits, spaces, hyphens, and the apostrophes ' and ’. No line breaks or markup. Stored normalised (NFC, trimmed, single spaces). Unique in the family, ignoring case and extra spaces (F01-A07). Never logged. */
+        Alias: string;
+        /**
+         * @description `covered`: aged 5 to 15 in a band that is switched on. `not_covered_yet`: aged 5 to 15 in a band that is off (F01-A03). `out_of_cohort`: 16 or over after an edit or by time passing (D42). Worked out by the server in months, in the family's time zone.
+         * @enum {string}
+         */
+        Coverage: "covered" | "not_covered_yet" | "out_of_cohort";
+        Child: {
+            /** Format: uuid */
+            id: string;
+            alias: components["schemas"]["Alias"];
+            birth_year: number;
+            birth_month: number;
+            version: number;
+            coverage: components["schemas"]["Coverage"];
+        };
+        ChildCreate: {
+            /**
+             * Format: uuid
+             * @description Chosen by the client, so a retry is safe.
+             */
+            id: string;
+            alias: components["schemas"]["Alias"];
+            birth_year: number;
+            birth_month: number;
+        };
+        ChildUpdate: {
+            version: number;
+            alias?: components["schemas"]["Alias"];
+            birth_year?: number;
+            birth_month?: number;
+        };
+        ChildPage: {
+            items: components["schemas"]["Child"][];
+            next_cursor: string | null;
+        };
     };
-    responses: never;
-    parameters: never;
+    responses: {
+        /** @description The process completed start-up and is serving. */
+        Healthy: {
+            headers: {
+                /** @description Always no-store, so no proxy caches liveness. */
+                "Cache-Control"?: "no-store";
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "status": "ok"
+                 *     }
+                 */
+                "application/json": components["schemas"]["Health"];
+            };
+        };
+        /** @description `invalid_input`, with `reason` and `fields` where a field is at fault. */
+        InvalidInput: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description `not_signed_in`: no token, an invalid or expired one (reason `session_expired`), a refused method (`sign_in_method_not_allowed`) or a non-Gmail Google sign-in (`use_email_code`). The client signs in again; it never says the sign-in expired for a 503. */
+        NotSignedIn: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description `sign_in_unavailable`: the token could not be checked because Supabase's signing keys could not be fetched and no cached key matches. Not the parent's fault; carries `retry_after`. */
+        SignInUnavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description `sign_in_unavailable` (as above) or `storage_unavailable` (the database), with `retry_after`. Nothing was saved. */
+        Unavailable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description `not_allowed`: no family yet (`account_required`), consent not recorded (`consent_required`, F01-AC01): the required items not accepted, storage not yet chosen, or wording changed since the parent agreed; or saving was chosen off for an operation that needs it (`storage_off`, which the client shows as the paused screen). */
+        NotAllowed: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description `not_found`: no such record in this family. */
+        NotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description `conflict`: a stale version, a changed text (`text_changed`), a nickname already used in the family (`alias_taken`), or a client id reused with different values (`id_reused`). */
+        Conflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+    };
+    parameters: {
+        Limit: number;
+        /** @description Opaque; the `next_cursor` of the previous page. */
+        Cursor: string;
+    };
     requestBodies: never;
     headers: never;
     pathItems: never;
@@ -50,22 +504,332 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The process completed start-up and is serving. */
+            200: components["responses"]["Healthy"];
+        };
+    };
+    getSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The signed-in parent's state. */
             200: {
                 headers: {
-                    /** @description Always no-store, so no proxy caches liveness. */
-                    "Cache-Control"?: "no-store";
                     [name: string]: unknown;
                 };
                 content: {
-                    /**
-                     * @example {
-                     *       "status": "ok"
-                     *     }
-                     */
-                    "application/json": components["schemas"]["Health"];
+                    "application/json": components["schemas"]["Session"];
                 };
             };
+            401: components["responses"]["NotSignedIn"];
+            503: components["responses"]["SignInUnavailable"];
+        };
+    };
+    createAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountCreate"];
+            };
+        };
+        responses: {
+            /** @description The family already existed; nothing changed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            /** @description The family was created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["NotSignedIn"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getConsent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Items, wording and current choices. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Consent"];
+                };
+            };
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["NotAllowed"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    acceptConsentItems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConsentItemsAccept"];
+            };
+        };
+        responses: {
+            /** @description Recorded. Returns the updated consent view. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Consent"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["NotAllowed"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    chooseStorage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StorageChoice"];
+            };
+        };
+        responses: {
+            /** @description Recorded. Returns the updated consent view. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Consent"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["NotAllowed"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    getSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current settings with the allowed values and defaults. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Settings"];
+                };
+            };
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["NotAllowed"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    putSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Settings"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["NotAllowed"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    skipOnboardingStep: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OnboardingSkip"];
+            };
+        };
+        responses: {
+            /** @description Recorded. Returns the session with the next step. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Session"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["NotAllowed"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    listChildren: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description Opaque; the `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of children, oldest profile first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChildPage"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["NotAllowed"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    createChild: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChildCreate"];
+            };
+        };
+        responses: {
+            /** @description A retry of the same request; the existing child. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Child"];
+                };
+            };
+            /** @description Saved. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Child"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["NotAllowed"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["Unavailable"];
+        };
+    };
+    updateChild: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                child_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChildUpdate"];
+            };
+        };
+        responses: {
+            /** @description Saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Child"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["NotAllowed"];
+            404: components["responses"]["NotFound"];
+            /** @description Stale version (`conflict`, with `current`) or nickname taken. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChildConflict"];
+                };
+            };
+            503: components["responses"]["Unavailable"];
         };
     };
 }
