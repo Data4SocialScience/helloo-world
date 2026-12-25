@@ -33,4 +33,38 @@ export interface Register {
   unfinished: readonly UnfinishedFeature[];
 }
 
-export const register: Register = { copy: [], unfinished: [] };
+// Wording the clinical reviewer has not written yet. The text is only a marker
+// and is never replaced here: approved wording is a new asset (SR-18, "Flags
+// are permanent"), entered with its own approval.
+const awaitingReviewer = {
+  type: "REVIEWER_COPY",
+  version: 1,
+  placeholder: true,
+  synthetic: false,
+  approval: { state: "unapproved", approverRole: null, approverStaffId: null, approvedAt: null },
+  reviewDate: null,
+} as const;
+
+export const register: Register = {
+  copy: [
+    {
+      ...awaitingReviewer,
+      assetId: "LANDING_EMERGENCY_LINE",
+      text: "[REVIEWER_COPY: LANDING_EMERGENCY_LINE]",
+      contentHash: "sha256:ceb9477ad3dbbfeabdc5bebb6584e1c2a3849febbf62d55f59ea96fefdee7183",
+    },
+    {
+      ...awaitingReviewer,
+      assetId: "SESSION_EXPIRED_SAFETY_LINE",
+      text: "[REVIEWER_COPY: SESSION_EXPIRED_SAFETY_LINE]",
+      contentHash: "sha256:9b9373bddea60866077e76786f0434ebee1cf09d6633656c2dc8e96061082714",
+    },
+    {
+      ...awaitingReviewer,
+      assetId: "URGENT_HELP_CARD",
+      text: "[REVIEWER_COPY: URGENT_HELP_CARD]",
+      contentHash: "sha256:d6e0478832eb79e14863e7fb0870642a9e7dc377b00bede361ee4fdb3c830a46",
+    },
+  ],
+  unfinished: [{ id: "product-screens", missing: "no product screen is built yet" }],
+};
