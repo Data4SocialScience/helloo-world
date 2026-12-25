@@ -128,6 +128,8 @@ export class FakeServices {
   tooManyCodes = false;
   /** The sign-in service refuses to renew a sign-in. */
   refuseRenewal = false;
+  /** The sign-in service answers every renewal with this status, in JSON or as a web page. */
+  renewalFault: { status: number; as: "json" | "html" } | null = null;
   /** Our API cannot check who is signed in. */
   cannotCheck = false;
   /** Ages 12 to 15 are switched off (D07). */
@@ -211,6 +213,14 @@ export class FakeServices {
   /** Every pass stops working, as after 15 minutes. */
   endPasses(): void {
     this.passes.clear();
+  }
+
+  /** The parent turns saving on or off elsewhere. */
+  setStorage(email: string, on: boolean): void {
+    const family = this.familyOf(email);
+    if (family?.storage) {
+      family.storage = { ...family.storage, on, version: family.storage.version + 1 };
+    }
   }
 
   /** Someone changes a child elsewhere. */
@@ -307,6 +317,12 @@ export class FakeServices {
       return waiting && (await sha256(String(body.code_verifier))) === waiting.challenge
         ? json(200, this.newSession({ person: waiting.person, method: "oauth" }))
         : failed(400, "bad_code_verifier");
+    }
+    if (this.renewalFault) {
+      const { status, as } = this.renewalFault;
+      return as === "json"
+        ? failed(status, "over_request_rate_limit")
+        : { status, headers: { "content-type": "text/html" }, body: "<p>Raw gateway page</p>" };
     }
     const key = String(body.refresh_token);
     const signedIn = this.renewalKeys.get(key);

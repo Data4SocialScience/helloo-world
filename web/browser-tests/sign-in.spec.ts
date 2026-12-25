@@ -371,6 +371,16 @@ test("the content policy blocks a script, picture, style or connection from anyw
   await page.close();
 });
 
+test("the hint under a button keeps its distance", async ({ page, fake }) => {
+  await page.goto("/sign-in");
+  await page.getByLabel("Email address").fill(emailOf("FAM-A"));
+  await page.getByRole("button", { name: "Email me a code" }).click();
+  const button = await page.getByRole("button", { name: "Sign in" }).boundingBox();
+  const hint = await page.getByText("No email yet?").boundingBox();
+  expect(fake.operations()).toEqual(["POST /otp"]);
+  expect((hint?.y ?? 0) - ((button?.y ?? 0) + (button?.height ?? 0))).toBeGreaterThanOrEqual(12);
+});
+
 test("the Google button follows Google's rules: words, colours, outline and logo", async ({
   page,
 }) => {

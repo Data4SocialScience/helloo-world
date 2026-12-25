@@ -65,7 +65,7 @@ export function createApi(signIn: SignIn, accountId: string, events: ApiEvents):
     body?: object,
     renew = false,
   ): Promise<Answer<T>> {
-    const pass = await signIn.passFor(accountId, renew);
+    const pass = await signIn.passFor(accountId, renew && "renew");
     if (pass.state === "someone_else") {
       events.onSomeoneElse(pass.who);
       return SIGNED_OUT;

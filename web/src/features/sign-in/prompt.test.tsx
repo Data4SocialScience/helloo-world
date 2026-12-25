@@ -1,8 +1,9 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { SIGN_IN_STORAGE_KEY } from "../../sign-in/settings";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FAKE_SIGN_IN, SIGN_IN_STORAGE_KEY } from "../../sign-in/settings";
+import { createSignIn } from "../../sign-in/sign-in";
 import { emailOf, FakeServices } from "../../test/fake";
-import { openApp } from "../../test/open-app";
+import { connect, openApp } from "../../test/open-app";
 
 const YEAR = String(new Date().getFullYear() - 8);
 const nickname = () => screen.getByLabelText<HTMLInputElement>("Nickname");
@@ -101,6 +102,37 @@ describe("F01-X02 the session-expired prompt", () => {
     await screen.findByRole("link", { name: "Change Bee's details" });
   });
 
+  it("shows the page as the account now stands, when that leaves the page open", async () => {
+    const fake = new FakeServices();
+    const as = fake.addFamily("FAM-A");
+    const app = openApp("/home", { fake, as });
+    await screen.findByText("Bee");
+    fake.endPasses();
+    fake.refuseRenewal = true;
+    await app.user.click(screen.getByRole("link", { name: "See your children" }));
+    const prompt = await findPrompt();
+    fake.refuseRenewal = false;
+    fake.setStorage(as, false);
+    await signInAgain({ ...app, as, prompt }, as);
+    await screen.findByRole("link", { name: "Change Bee's details" });
+    // Decision J: with saving off now, no child can be added.
+    expect(screen.queryByRole("link", { name: "Add a child" })).toBeNull();
+  });
+
+  it("keeps a half-filled page even when the account now belongs on another one", async () => {
+    const app = await endedOverForm();
+    app.fake.setStorage(app.as, false);
+    await signInAgain(app, app.as);
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(nickname().value).toBe("Canary");
+    // The server has the last word when the parent saves.
+    await app.user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("heading", { level: 1, name: "Parvarish is paused" });
+    expect(app.fake.childrenOf(app.as)).toEqual([]);
+  });
+
   it("keeps the text in another tab too, when the renewal is refused there", async () => {
     const fake = new FakeServices();
     const first = openApp("/children/new", { fake, as: fake.addFamily("FAM-E") });
@@ -144,6 +176,101 @@ describe("what is not an ended sign-in", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(nickname().value).toBe("Canary");
     expect(localStorage).toHaveLength(1);
+  });
+
+  describe("a renewal that meets a passing fault", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    /** Long enough for the client's own retries, of about half a minute. */
+    const settle = () => act(() => vi.advanceTimersByTimeAsync(45_000));
+
+    /** A sign-in whose pass has run out by the clock: then the client may delete it. */
+    function runOut(fake: FakeServices, email: string): string {
+      const session = fake.startSession(email);
+      localStorage.setItem(SIGN_IN_STORAGE_KEY, JSON.stringify({ ...session, expires_at: 1 }));
+      return session.refresh_token;
+    }
+
+    const FAULTS = [
+      { status: 429, as: "json" },
+      { status: 429, as: "html" },
+      { status: 500, as: "json" },
+      { status: 503, as: "html" },
+      { status: 507, as: "json" },
+      // A firewall or a café's sign-on page, not the sign-in service.
+      { status: 403, as: "html" },
+    ] as const;
+
+    it.each(FAULTS)("$status ($as) when the app opens keeps the sign-in", async (fault) => {
+      const fake = new FakeServices();
+      const key = runOut(fake, fake.addFamily("FAM-A"));
+      fake.renewalFault = fault;
+      openApp("/children", { fake });
+      await settle();
+      expect(screen.getByText("Sign-in isn't working right now. Please try again.")).toBeDefined();
+      expect(localStorage.getItem(SIGN_IN_STORAGE_KEY)).toContain(key);
+    });
+
+    it.each(FAULTS)("$status ($as) on an open page keeps the sign-in and the text", async (fault) => {
+      const fake = new FakeServices();
+      const as = fake.addFamily("FAM-E");
+      openApp("/children/new", { fake, as });
+      await settle();
+      fireEvent.change(nickname(), { target: { value: "Canary" } });
+      fireEvent.change(screen.getByLabelText("Birth month"), { target: { value: "3" } });
+      fireEvent.change(screen.getByLabelText("Birth year"), { target: { value: YEAR } });
+      const key = runOut(fake, as);
+      fake.renewalFault = fault;
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await settle();
+      expect(screen.getByText("Not saved. Try again.")).toBeDefined();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(nickname().value).toBe("Canary");
+      expect(localStorage.getItem(SIGN_IN_STORAGE_KEY)).toContain(key);
+    });
+
+    it("a real refusal when the app opens does end the sign-in, and says so", async () => {
+      const fake = new FakeServices();
+      runOut(fake, fake.addFamily("FAM-A"));
+      fake.refuseRenewal = true;
+      openApp("/children", { fake });
+      await settle();
+      expect(screen.getByText("You've been signed out. Please sign in again.")).toBeDefined();
+      expect(localStorage).toHaveLength(0);
+    });
+
+    it("a real refusal on an open page opens the prompt", async () => {
+      const fake = new FakeServices();
+      const as = fake.addFamily("FAM-A");
+      openApp("/home", { fake, as });
+      await settle();
+      runOut(fake, as);
+      fake.refuseRenewal = true;
+      fireEvent.click(screen.getByRole("link", { name: "See your children" }));
+      await settle();
+      expect(screen.getByRole("dialog", { name: "Please sign in again" })).toBeDefined();
+    });
+  });
+
+  it("uses the pass another tab has just renewed, instead of renewing it again", async () => {
+    const fake = new FakeServices();
+    connect(fake);
+    const old = fake.startSession("fam-a@example.test");
+    localStorage.setItem(SIGN_IN_STORAGE_KEY, JSON.stringify(old));
+    const signIn = createSignIn(FAKE_SIGN_IN);
+    const newer = fake.startSession("fam-a@example.test");
+    localStorage.setItem(SIGN_IN_STORAGE_KEY, JSON.stringify(newer));
+    await expect(signIn.passFor(old.user.id, old.access_token)).resolves.toEqual({
+      state: "ready",
+      token: newer.access_token,
+    });
+    expect(fake.operations()).not.toContain("POST /token");
+    signIn.close();
   });
 
   describe("with the sign-in service down when the app opens", () => {

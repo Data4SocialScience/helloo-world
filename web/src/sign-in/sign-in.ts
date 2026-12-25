@@ -49,7 +49,7 @@ export interface SignIn {
   /** Called when the separate Google window has finished, in the page that waits. */
   onGoogleWindow: (listener: (result: GoogleResult) => void) => () => void;
   /** The pass for `accountId`; `renew` asks for a new one first. */
-  passFor: (accountId: string, renew?: boolean) => Promise<Pass>;
+  passFor: (accountId: string, renew?: string | false) => Promise<Pass>;
   /** Ends this device's sign-in. `onPurpose` also clears every other open tab. */
   signOutHere: (onPurpose: boolean) => Promise<void>;
   close: () => void;
@@ -178,7 +178,7 @@ export function createSignIn({ address, key }: SignInSettings): SignIn {
       return () => windowListeners.delete(listener);
     },
 
-    async passFor(accountId, renew = false) {
+    async passFor(accountId, renew = "") {
       const { data, error } = renew ? await client.refreshSession() : await client.getSession();
       if (!data.session) {
         // The client does not always announce a refused renewal, so look here.

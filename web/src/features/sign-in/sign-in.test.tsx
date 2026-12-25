@@ -31,6 +31,13 @@ describe("welcome", () => {
   });
 });
 
+it("welcome does not suggest that the app works without saving", async () => {
+  openApp("/");
+  await heading("Parvarish");
+  expect(document.body.textContent).not.toMatch(/choose whether/i);
+  expect(screen.getByText("No password to remember")).toBeDefined();
+});
+
 describe("F01-S01 signing in with an emailed code", () => {
   it("creates one account for a new email, with the browser's time zone, and starts step 1", async () => {
     const app = openApp("/sign-in");
