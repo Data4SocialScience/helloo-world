@@ -195,7 +195,9 @@ paths:
       description: >-
         Needs a family and the required items accepted. Records the choice
         with its time and the version of the storage wording shown, as a new
-        consent version that supersedes the previous one. `version` is the
+        consent version that supersedes the previous one. Every choice
+        carries its own wording version, so turning saving off and on again
+        under the same wording is traced to the words shown each time. `version` is the
         consent version read, or null for the first choice; a stale version
         returns 409 `conflict`. Turning saving off deletes nothing
         (D10, for building) and pauses the app.
@@ -228,6 +230,9 @@ paths:
       x-status: planned
       x-task: T3 PR 3
       summary: Country, check-ins, prompt hours and time zone (F01-S04, S09)
+      description: >-
+        Needs a family but not consent, so Settings stays available after
+        approved wording changes and before the parent agrees again.
       responses:
         '200':
           description: Current settings with the allowed values and defaults.
@@ -248,7 +253,8 @@ paths:
       summary: Save settings
       description: >-
         Sends the version read; a stale version returns 409 `conflict`.
-        Saving also marks the preferences step done. Allowed while saving is
+        Needs a family but not consent, like GET. Saving also marks the
+        preferences step done. Allowed while saving is
         off. A country is only ever declared by the parent, never inferred
         (F01-AC07).
       requestBody:
@@ -429,20 +435,30 @@ components:
         (ES256) signature against the project's published keys, the issuer,
         audience `authenticated`, expiry, `role` authenticated,
         `is_anonymous` false, a UUID `sub` and a `session_id`. How this
-        sign-in was made is read from the token's `amr` list: entries with
-        method `token_refresh` are ignored (renewing a session never changes
-        how it was made), and the remaining entry with the latest timestamp
-        decides. Accepted: `otp` and `email/signup` (the email code, for an
-        existing and a brand-new address; the email template carries no
-        link and passwords are off, so a code is the only way to reach
-        either), and `oauth` (Google, the only provider switched on). A
-        token with no `amr`, only `token_refresh`, or any other method
-        (password, magic link, recovery, invite, email change, SSO, TOTP,
-        anonymous, web3) is refused with 401 `sign_in_method_not_allowed`.
-        These method names follow Supabase's documentation; the set-up
-        check (backend/db/SUPABASE.md step 12) records the actual entries
-        for a brand-new address, an existing one, Google, and a renewed
-        session, before T3 PR 2 merges. A difference changes this list by a
+        sign-in was made is read from the token's `amr` list, judged as a
+        whole, not by its latest entry. Every entry must be one of `otp` or
+        `email/signup` (the email code) or `oauth` (Google, the only
+        provider switched on); entries with method `token_refresh` are
+        ignored; and at least one approved entry must remain. A token with
+        no `amr`, nothing but `token_refresh`, or any other method anywhere
+        in the list (password, magic link, recovery, invite, email change,
+        SSO, TOTP or other second factors, passkey, anonymous, web3,
+        OAuth-server grants) is refused with 401
+        `sign_in_method_not_allowed`. A renewed session therefore keeps the
+        method it began with.
+
+
+        Evidence (Supabase Auth source, `supabase/auth` at 513f514, 22 Dec
+        2026): a session's `amr` lists the methods recorded for that
+        session, newest first. Verifying an emailed code records `otp` for a
+        brand-new and a returning address alike; `email/signup` is recorded
+        only when a sign-up confirmation link is exchanged in the PKCE flow
+        (our template sends no link); Google records `oauth`; renewing a
+        session records nothing new (`token_refresh` is only passed to the
+        custom access-token hook). `email/signup` and `token_refresh` are
+        handled anyway, so a change on Supabase's side cannot lock parents
+        out. The set-up check (backend/db/SUPABASE.md step 12) confirms
+        this on a real project; a difference changes this text by a
         contract update, never silently in code. An
         `oauth` sign-in is accepted only for an address ending in
         `@gmail.com` or `@googlemail.com` (decision C); any other returns

@@ -273,11 +273,11 @@ Run the [brief's proof matrix](../../docs/briefs/T2.md) on each change. Compare 
 
 ## T3 additions · migration 0002 (proposed)
 
-**For the founder's sign-off with the T3 contract (`api/openapi.yaml`). Not built.** Decisions A to J (25 Dec 2026, "Approve as recommended", `coordination/plans/T3-review-and-decisions.md`) apply. This section adds to the T2 contract; everything above still holds. The only change to a T2 object is the nickname rule on `child`.
+**For the founder's sign-off with the T3 contract (`api/openapi.yaml`). Not built.** Decisions A to J (25 Dec 2026, "Approve as recommended", `coordination/plans/T3-review-and-decisions.md`) apply. This section adds to the T2 contract; everything above still holds. The only changes to T2 objects are the nickname rule on `child` and the wording version on each `consent` row.
 
 ### What a parent can rely on (T3)
 
-Agreement is recorded against the exact words shown, item by item, with the time. The storage choice is dated and versioned and never deletes anything. Settings and sign-up progress are saved as soon as each step is done, so a parent who stops part-way resumes where they left off. Two children in one family never share a nickname. Our tables hold **no email, name, photo or sign-in token**: only Supabase's opaque user ID, as in T2.
+Agreement is recorded against the exact words shown, item by item, with the time; every storage choice records the wording it was made under. The storage choice is dated and versioned and never deletes anything. Settings and sign-up progress are saved as soon as each step is done, so a parent who stops part-way resumes where they left off. Two children in one family never share a nickname. Our tables hold **no email, name, photo or sign-in token**: only Supabase's opaque user ID, as in T2.
 
 ### Sign-in identity (founder record 17, decisions A, C, D)
 
@@ -292,9 +292,11 @@ There is no session table. Sessions are Supabase's: 15-minute access tokens (dec
 
 | Table | Required contract, in addition to shared columns | Kept until |
 | --- | --- | --- |
-| consent_item | item_key code (`adult_caregiver`, `provider_notice`, `not_medical`, `storage_explanation`), text_version (32-byte SHA-256 of the exact text shown; for `storage_explanation`, of both choices' lines and the keeping period together), accepted_at. U(item_key, text_version). Each wording change adds a row, so every earlier agreement stays with its date. Append-only: the app may insert and read, never update or delete. Not a correctable record, so no registry row or revision. Storing a storage choice inserts the `storage_explanation` row for the wording shown, in the same transaction as the new `consent` version. | The account is deleted (cascade from the family root). Consent evidence, kept for the life of the account. |
+| consent_item | item_key code (`adult_caregiver`, `provider_notice`, `not_medical`), text_version (32-byte SHA-256 of the exact text shown), accepted_at. U(item_key, text_version): the first agreement to a version is the one recorded, and agreeing to the same version again changes nothing. Each wording change adds a row, so every earlier agreement stays with its date. Append-only: the app may insert and read, never update or delete. Not a correctable record, so no registry row or revision. The storage wording is not an item here; see the next paragraph. | The account is deleted (cascade from the family root). Consent evidence, kept for the life of the account. |
 | settings | K() one per family. country? (ISO 3166-1 alpha-2, two upper-case letters; absent means not declared, never inferred), checkins_on flag, prompt_start and prompt_end (local `time` in the family's time zone, start before end), version, updated_at. Created with the family, using the configured defaults (`P_DEFAULT_PROMPT_HOURS`, decision H; check-ins on). The time zone stays on `family.family` (CR-06). A change must send the version read and advance it by exactly one (stale_version). Not a registry record. | The account is deleted |
 | onboarding_step | K(step) code `preferences` or `child`, outcome `done` or `skipped`, at. The app inserts the row, and may update the outcome once from `skipped` to `done` (a parent who skipped adding a child later adds one). The next step is worked out from these rows, the consent items, the latest consent and the children (F01-A01). | The account is deleted |
+
+**Storage wording on T2's `consent`:** each `consent` row (one per storage choice, T2) gains a required `wording_version`: the 32-byte SHA-256 of the storage wording shown (both choices' lines and the keeping period together, as in the contract's `StorageWording`). It is written in the same insert as the choice, so a parent who turns saving off and on again under the same wording gets two `consent` rows, each with its own time and the same wording version. Each choice is traced to the words shown, and no uniqueness rule can refuse a second choice. This replaces the earlier draft's `storage_explanation` row in `consent_item`, which would have broken U(item_key, text_version) the second time. It stores the same fact in a different place: what is kept, for how long and who reads it does not change.
 
 **Nickname rule on T2's `child`:** the stored alias is NFC-normalised, trimmed, has single spaces and no control characters (check constraints). A unique index on (family_id, lower(alias)) makes two children with the same nickname impossible, even from two tabs at once (F01-A07, reason `alias_taken`). The allowed characters and the maximum length (`P_ALIAS_MAX_CHARS`, 40 for building) are checked by the API; the database refuses the unsafe ones. Existing T2 rules on `child` are unchanged.
 
@@ -323,12 +325,20 @@ There is no session table. Sessions are Supabase's: 15-minute access tokens (dec
 | Email address; with Google, a name and photo link (decision D, an exception to blueprint §5 for Supabase's records only, which the legal reviewer confirms) | Supabase's own sign-in records, not our tables | Until the account is deleted. T13 must delete the Supabase sign-in record too, by a route that keeps the secret key out of the running service. **A Supabase record with no family** (someone who signs in but stops before the family is created, or a non-Gmail Google sign-in if one gets past the sign-up hook in SUPABASE.md step 10) has no account to delete: T13 also removes such records after a set period, proposed 7 days, for the founder to confirm. Until T13, they stay in Supabase | Supabase, and the operator through Supabase. Our API never reads or copies them, except the email claim checked once per request for decision C |
 | Supabase's anonymous user ID | `family.account.subject` | Until the account is deleted | The parent's own requests; `sign_in_lookup`, to find the family |
 | Consent items (which words, which version, when) | `family.consent_item` | Until the account is deleted | The parent's own requests |
-| Storage choice (on or off, when, version) | `family.consent` (T2) plus the wording version in `consent_item` | Until the account is deleted | The parent's own requests |
+| Storage choice (on or off, when, version, and the version of the wording shown) | `family.consent` (T2, with the new wording column) | Until the account is deleted | The parent's own requests |
 | Country, check-ins, prompt hours | `family.settings`; time zone on `family.family` | Until the account is deleted | The parent's own requests |
 | Sign-up progress | `family.onboarding_step` | Until the account is deleted | The parent's own requests |
 | Child nickname, birth month and year | `family.child` (T2) | Until the parent corrects it, or the account is deleted (D31: no deletion of a single child yet) | The parent's own requests |
 
 Staff can read none of it. One family can never read another's. Every row cascades from the family root when T13 deletes the account.
+
+### Sign-in tests T3 PR 2 must write
+
+Tokens are made by the test signing key (no Supabase). Each case is a test:
+- **accepted:** `amr` [otp] for a first sign-in with a new address, and for a returning one; [email/signup]; [oauth] with a Gmail address; each of these with a `token_refresh` entry added, newer or older, as after a renewal; and the same token after the 15-minute renewal in the browser fake;
+- **refused, `sign_in_method_not_allowed`:** no `amr`; an empty list; only [token_refresh]; [password]; [password, otp] and [otp, password] (an unapproved method anywhere); magiclink, recovery, invite, email_change, sso/saml, totp, mfa methods, passkey, anonymous, web3 and an unknown method; an entry with no method;
+- **refused, `use_email_code`:** [oauth] for a non-Gmail address, also with an `otp` entry beside it;
+- **the email claim** is never logged (canary).
 
 ### Falsification checks (T3)
 
@@ -338,6 +348,6 @@ Apply the T2 checks above to every new table, plus:
 - a text version that has changed is refused, and nothing is written;
 - a stale settings version is refused;
 - two concurrent children with the same nickname leave one row;
-- the storage choice and its wording row commit together or not at all;
+- each storage choice carries its wording version, including off and on again under the same wording (two rows, both traced);
 - a changed wording asks for agreement again, deletes nothing, and keeps the earlier rows;
 - the migration reruns unchanged, and the pinned inventory lists every new grant, policy and function after review.

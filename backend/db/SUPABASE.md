@@ -71,29 +71,42 @@ authorized project, and record what you set and what you saw.
     - Google: on, with our web OAuth client. Scopes stay at Supabase's
       defaults; Supabase stores a name and photo link (decision D).
     - Everything else off: anonymous sign-ins, phone, other OAuth and SSO
-      providers, and manual identity linking.
+      providers, passkeys, Web3, multi-factor methods and manual identity
+      linking. Supabase has no switch that turns passwords off for email
+      users; the API refuses `password` sessions (contract `bearerAuth`),
+      and step 12 checks that a password sign-up gives no access until the
+      emailed code is entered.
     - Turn on secure email change, so both the old and the new address must
       confirm.
     - Sign-up hook: a "before user created" hook refuses a new Google user
       whose address is not Gmail, so Supabase keeps no record of them
       (decision C). T3 PR 2 proposes the hook function; switching it on is a
       hosted step for the operator.
-    - The API also refuses any token whose sign-in method is not `otp` or
-      `email/signup` (email code) or `oauth` (Google), ignoring
-      `token_refresh` entries, and any `oauth` sign-in for a non-Gmail
-      address. Passwords therefore reach nothing even if one is set.
+    - The API refuses any token whose `amr` list holds a method other than
+      `otp` or `email/signup` (email code) or `oauth` (Google), wherever it
+      stands, ignoring `token_refresh` entries; and any `oauth` sign-in for
+      a non-Gmail address. A password therefore reaches nothing even if one
+      is set.
 11. **Addresses.** Set the site URL and an exact allow-list of redirect URLs (our
     sign-in return pages only; no wildcards beyond them). Before outside
     testers, configure a custom SMTP provider: the built-in one sends only to
     our own team, at 2 emails an hour. That needs the founder's authorization.
 12. **Hosted checks, with synthetic accounts.**
-    - Record the token's `amr` list, `aud`, `role` and `session_id` for: a
-      brand-new address by email code, an existing address by email code,
-      Google, and each of these after the session has renewed (wait past 15
-      minutes). Confirm that the API accepts all of them and refuses a
-      password sign-in and a non-Gmail Google sign-in. If the method names
-      differ from the contract's list, stop: the contract is updated before
-      T3 PR 2 merges.
+    - Record the token's `amr` list, `aud`, `role` and `session_id` for:
+      a first sign-in with a brand-new address by email code; a returning
+      address by email code; Google, first and returning; and each of
+      these after the session has renewed (wait past the 15 minutes, or
+      refresh). Confirm that the API accepts all of them. Supabase's source
+      (at 513f514) says each shows `otp` or `oauth` and that renewal adds
+      nothing.
+    - Confirm that a password sign-in is refused by the API, that a
+      password sign-up gives no session at all until its emailed code is
+      entered ("confirm email" is on), and that a non-Gmail Google sign-in
+      leaves no Supabase record and no access.
+    - If any `amr` differs from the contract, stop: the contract is updated
+      first. When this step runs (before T3 PR 2 merges, or before anyone
+      outside the team signs in) is the coordinator's and founder's
+      planning decision, because it needs an authorized project.
     - Confirm that the sign-up hook leaves no Supabase record for a refused
       non-Gmail Google sign-in.
     - Confirm that the same Gmail address used by email code and by Google

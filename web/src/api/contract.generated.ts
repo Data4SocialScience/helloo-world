@@ -116,7 +116,7 @@ export interface paths {
         get?: never;
         /**
          * Choose saving on or off (F01-S03, F06-S02)
-         * @description Needs a family and the required items accepted. Records the choice with its time and the version of the storage wording shown, as a new consent version that supersedes the previous one. `version` is the consent version read, or null for the first choice; a stale version returns 409 `conflict`. Turning saving off deletes nothing (D10, for building) and pauses the app.
+         * @description Needs a family and the required items accepted. Records the choice with its time and the version of the storage wording shown, as a new consent version that supersedes the previous one. Every choice carries its own wording version, so turning saving off and on again under the same wording is traced to the words shown each time. `version` is the consent version read, or null for the first choice; a stale version returns 409 `conflict`. Turning saving off deletes nothing (D10, for building) and pauses the app.
          */
         put: operations["chooseStorage"];
         post?: never;
@@ -133,11 +133,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Country, check-ins, prompt hours and time zone (F01-S04, S09) */
+        /**
+         * Country, check-ins, prompt hours and time zone (F01-S04, S09)
+         * @description Needs a family but not consent, so Settings stays available after approved wording changes and before the parent agrees again.
+         */
         get: operations["getSettings"];
         /**
          * Save settings
-         * @description Sends the version read; a stale version returns 409 `conflict`. Saving also marks the preferences step done. Allowed while saving is off. A country is only ever declared by the parent, never inferred (F01-AC07).
+         * @description Sends the version read; a stale version returns 409 `conflict`. Needs a family but not consent, like GET. Saving also marks the preferences step done. Allowed while saving is off. A country is only ever declared by the parent, never inferred (F01-AC07).
          */
         put: operations["putSettings"];
         post?: never;
