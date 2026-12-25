@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import zipfile
 from pathlib import Path
 
@@ -171,6 +172,78 @@ def test_IR04_build_check_allows_install_defined_in_hooks_module(tmp_path: Path)
         },
     )
     assert check_wheel(good) == []
+
+
+def test_IR04_build_check_allows_the_approved_runtime_packages(tmp_path: Path) -> None:
+    """Decision F (25 Dec 2026): PyJWT with cryptography, and httpx, run in
+    the production service to check Supabase's tokens and fetch its keys."""
+    from scripts.check_prod_build import check_wheel
+
+    good = _wheel(
+        tmp_path / "good.whl",
+        {
+            "app/__init__.py": "",
+            "parvarish_backend-0.1.0.dist-info/METADATA": (
+                "Requires-Dist: fastapi>=0.115\n"
+                "Requires-Dist: pyjwt[crypto]>=2.15.1\n"
+                "Requires-Dist: httpx>=0.28.1\n"
+            ),
+        },
+    )
+    assert check_wheel(good) == []
+
+
+def test_IR04_project_runtime_dependencies_are_the_approved_ones() -> None:
+    import tomllib
+
+    from scripts.check_prod_build import DEV_ONLY
+
+    project = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text())
+    names = {
+        re.split(r"[\s<>=!~;\[]", requirement)[0].lower()
+        for requirement in project["project"]["dependencies"]
+    }
+    assert {"pyjwt", "httpx"} <= names
+    assert any(r.startswith("pyjwt[crypto]") for r in project["project"]["dependencies"])
+    assert not names & DEV_ONLY
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "KID = 'parvarish-test-signing-key-1'\n",
+        "SEED = b'parvarish synthetic test signing key, never trusted outside test builds:'\n",
+        "from testhooks.signin import key_set\n",
+        "import testhooks.signin as s\n",
+    ],
+    ids=["key-id", "key-seed", "from-import", "module-import"],
+)
+def test_IR04_build_check_rejects_the_test_signing_key(tmp_path: Path, source: str) -> None:
+    """The fake sign-in (testhooks/signin.py) never reaches production: not
+    its module, not its key id, not the seed its key is derived from."""
+    from scripts.check_prod_build import check_wheel
+
+    bad = _wheel(
+        tmp_path / "bad.whl",
+        {
+            "app/__init__.py": "",
+            "app/auth/keys.py": source,
+            "parvarish_backend-0.1.0.dist-info/METADATA": "Requires-Dist: fastapi\n",
+        },
+    )
+    problems = check_wheel(bad)
+    assert any("app/auth/keys.py" in p for p in problems), problems
+    if "testhooks" not in source:
+        assert any("test signing key" in p for p in problems), problems
+
+
+def test_IR04_build_check_names_the_test_key_markers_from_testhooks() -> None:
+    """The markers the check looks for are the fake sign-in's own."""
+    from scripts.check_prod_build import TEST_KEY_MARKERS
+    from testhooks import signin
+
+    assert signin.TEST_KEY_ID in TEST_KEY_MARKERS
+    assert signin.TEST_KEY_SEED.decode() in TEST_KEY_MARKERS
 
 
 def test_IR04_build_check_accepts_a_clean_wheel(tmp_path: Path) -> None:

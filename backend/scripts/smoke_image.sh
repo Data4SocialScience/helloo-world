@@ -8,9 +8,12 @@
 #   bash backend/scripts/smoke_image.sh parvarish-api:ci
 #
 # Checks:
-#   1. the test-hook package, the tests and the dev packages are absent;
+#   1. the test-hook package (with the fake sign-in), the tests and the dev
+#      packages are absent; the approved runtime packages (decision F:
+#      PyJWT with cryptography, httpx) are present;
 #   2. the process starts as uid 10001 with the test configuration, answers
-#      /health, and drains cleanly on SIGTERM (exit 0, shutdown_clean);
+#      /api/health (and not the old /health), and drains cleanly on SIGTERM
+#      (exit 0, shutdown_clean);
 #   3. a queue volume the service user cannot write to, or does not own,
 #      exits 74 with queue_volume_unavailable, with or without the reset
 #      option, and its log is code records only (SR-21).
@@ -82,7 +85,7 @@ run_app() {
   echo "$code"
 }
 
-echo "smoke: 1. test hooks, tests and dev packages are absent from the image"
+echo "smoke: 1. test hooks, tests and dev packages are absent; runtime packages present"
 docker run --rm --entrypoint python "$IMAGE" -c '
 import importlib.metadata as md
 import importlib.util
@@ -90,11 +93,11 @@ import pathlib
 import site
 import sys
 
-modules = ["testhooks", "tests", "scripts", "pytest", "httpx", "ruff", "mypy",
+modules = ["testhooks", "tests", "scripts", "pytest", "ruff", "mypy",
            "openapi_spec_validator"]
 present = [m for m in modules if importlib.util.find_spec(m) is not None]
 dists = {d.metadata["Name"].lower() for d in md.distributions()}
-dev = {"pytest", "httpx", "ruff", "mypy", "openapi-spec-validator"}
+dev = {"pytest", "ruff", "mypy", "openapi-spec-validator"}
 present += sorted(dists & dev)
 for root in site.getsitepackages():
     for name in ("testhooks", "tests", "conftest.py"):
@@ -108,7 +111,10 @@ for path in pathlib.Path(app.origin).parent.rglob("*"):
         present.append(str(path))
 if present:
     sys.exit("present in the production image: " + ", ".join(present))
-' || fail "test-hook, test or dev code found in the image"
+missing = [m for m in ("jwt", "cryptography", "httpx") if importlib.util.find_spec(m) is None]
+if missing:
+    sys.exit("runtime packages missing from the production image: " + ", ".join(missing))
+' || fail "test-hook, test or dev code in the image, or a runtime package missing"
 
 echo "smoke: 2. starts as uid $SERVICE_UID with the test configuration"
 VOLUME="$WORK/queue"
@@ -121,14 +127,16 @@ CONTAINER="$(docker run -d --env-file "$ENV_FILE" \
 healthy=""
 for _ in $(seq 1 60); do
   if [[ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER")" != "true" ]]; then break; fi
-  if curl -fsS http://127.0.0.1:18000/health >/dev/null 2>&1; then
+  if curl -fsS http://127.0.0.1:18000/api/health >/dev/null 2>&1; then
     healthy=yes
     break
   fi
   sleep 0.5
 done
 docker logs "$CONTAINER" >"$WORK/start.log" 2>&1
-[[ -n "$healthy" ]] || { cat "$WORK/start.log" >&2; fail "the process never answered /health"; }
+[[ -n "$healthy" ]] || { cat "$WORK/start.log" >&2; fail "the process never answered /api/health"; }
+old="$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18000/health || true)"
+[[ "$old" == "404" ]] || fail "the old /health path answered $old, not 404"
 uids="$(docker exec "$CONTAINER" sh -c 'grep "^Uid:" /proc/1/status')"
 read -r _ real effective saved fs <<<"$uids"
 for id in "$real" "$effective" "$saved" "$fs"; do
