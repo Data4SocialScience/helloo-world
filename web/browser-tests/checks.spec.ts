@@ -115,6 +115,26 @@ test("AX-01 check reports a focus outline that cannot really be seen", async ({ 
   expect(report).not.toContain("button: One");
 });
 
+test("AX-01 check waits for a late scroll, and reports a control that stays off the screen", async ({
+  page,
+}) => {
+  // Focus brings no scroll here; the page itself scrolls later, or never.
+  const pageWith = (script: string) =>
+    testPage({
+      body: `<div style="height: 3000px"></div><button id="far">Far</button>
+        <script>far.addEventListener("focus", () => {
+          const back = () => scrollTo(0, 0); back(); requestAnimationFrame(back); ${script}
+        });</script>`,
+    });
+  await page.setContent(pageWith("setTimeout(() => far.scrollIntoView(), 300);"));
+  expect(await reportOf(expectKeyboardReachesEveryControl(page))).toBe("");
+
+  await page.setContent(pageWith("setInterval(back, 5);"));
+  expect(await reportOf(expectKeyboardReachesEveryControl(page))).toContain(
+    "button: Far is not on the screen when it has focus",
+  );
+});
+
 test("the watcher reports a request that leaves the app", async ({ page, baseURL }) => {
   const problems = watchPage(page, baseURL);
   // Answered here, so nothing really leaves the machine.

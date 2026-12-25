@@ -149,8 +149,30 @@ const REFUSED_STYLE = /^Refused to apply a stylesheet because/;
  * contrast when it loses focus. This sees what a person sees: an outline that
  * is declared but transparent, clipped, covered or too faint counts as nothing.
  */
-async function focusIndicator(page: Page): Promise<{ changed: number; needed: number }> {
+async function focusIndicator(
+  page: Page,
+): Promise<{ changed: number; needed: number; onScreen: boolean }> {
   const element = await page.evaluateHandle(() => document.activeElement as HTMLElement);
+  // A browser may scroll the focused control into view a moment after the key
+  // press. Wait until it is on screen and has kept still for two frames, or the
+  // pictures show another part of the page. One that never arrives is a fault.
+  const onScreen = await element.evaluate(async (el) => {
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    const until = performance.now() + 2000;
+    let last = Number.NaN;
+    let still = 0;
+    while (performance.now() < until) {
+      const { top, bottom } = el.getBoundingClientRect();
+      const isIn = bottom > 0 && top < innerHeight && (top >= 0 || bottom <= innerHeight);
+      still = isIn && top === last ? still + 1 : 0;
+      if (still === 2) {
+        return true;
+      }
+      last = top;
+      await frame();
+    }
+    return false;
+  });
   const area = await element.evaluate((el) => {
     const margin = 8;
     const box = el.getBoundingClientRect();
@@ -167,7 +189,7 @@ async function focusIndicator(page: Page): Promise<{ changed: number; needed: nu
   });
   const { perimeter, ...clip } = area;
   if (clip.width <= 0 || clip.height <= 0) {
-    return { changed: 0, needed: perimeter };
+    return { changed: 0, needed: perimeter, onScreen };
   }
   const shoot = async () => {
     beingPhotographed.add(page);
@@ -224,7 +246,7 @@ async function focusIndicator(page: Page): Promise<{ changed: number; needed: nu
     },
     [focused, unfocused] as const,
   );
-  return { changed, needed: perimeter };
+  return { changed, needed: perimeter, onScreen };
 }
 
 /**
@@ -275,8 +297,10 @@ export async function expectKeyboardReachesEveryControl(page: Page): Promise<str
       continue;
     }
     order.push(control.label);
-    const { changed, needed } = await focusIndicator(page);
-    if (changed < needed) {
+    const { changed, needed, onScreen } = await focusIndicator(page);
+    if (!onScreen) {
+      problems.push(`${control.label} is not on the screen when it has focus`);
+    } else if (changed < needed) {
       problems.push(
         `${control.label} has no visible focus: ${String(changed)} of ${needed.toFixed(0)}px`,
       );
