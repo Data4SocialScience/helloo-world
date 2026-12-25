@@ -24,13 +24,15 @@ LOCAL_QUEUE := $(CURDIR)/.local/queue
 .PHONY: help setup db-up db-down migrate test lint typecheck check-spec \
         check-contract check-prod-build run-api run-web register-status ci \
         setup-backend ci-backend web-setup web-lint web-typecheck web-test \
-        web-build ci-web
+        web-build web-api-types web-api-types-check web-browsers \
+        web-browser-test ci-web
 
 help:
 	@echo "setup db-up db-down migrate test lint typecheck check-spec"
 	@echo "check-contract check-prod-build run-api run-web register-status ci"
 	@echo "setup-backend ci-backend"
 	@echo "web-setup web-lint web-typecheck web-test web-build ci-web"
+	@echo "web-api-types web-api-types-check web-browsers web-browser-test"
 
 ## Install pinned backend and web dependencies
 setup: setup-backend web-setup
@@ -90,7 +92,9 @@ run-api:
 run-web:
 	cd $(WEB) && npm run dev
 
-## Web static checks, tests (jsdom; no network) and production build
+## Web static checks, tests (jsdom; no network) and the test-version build.
+## The plain production build (npm run build:release) refuses to run while
+## reviewer copy is a placeholder or a feature is unfinished (SR-18).
 web-lint:
 	cd $(WEB) && npm run lint
 
@@ -102,6 +106,28 @@ web-test:
 
 web-build:
 	cd $(WEB) && npm run build
+
+## Web: rewrite the types generated from api/openapi.yaml, or fail if the
+## committed file no longer matches the contract
+web-api-types:
+	cd $(WEB) && npm run api-types
+
+web-api-types-check:
+	cd $(WEB) && npm run api-types:check
+
+## Web: install the browsers for web-browser-test, at the versions the lock
+## file pins. In CI (GitHub sets CI=true) this also installs the system
+## libraries WebKit needs; elsewhere, run it once with
+## WEB_BROWSER_FLAGS=--with-deps if a browser reports a missing library.
+WEB_BROWSER_FLAGS ?= $(if $(CI),--with-deps)
+
+web-browsers:
+	cd $(WEB) && npm run browsers:install -- $(WEB_BROWSER_FLAGS)
+
+## Web: accessibility and phone-size tests in Chromium and WebKit (SR-23).
+## Builds and serves the app itself, on this machine only.
+web-browser-test:
+	cd $(WEB) && npm run test:browser
 
 ## Register status from committed run records (IR-12)
 register-status:
@@ -119,4 +145,5 @@ ci-backend: check-spec lint typecheck check-contract test check-prod-build
 
 ## CI's web job installs Node from web/.nvmrc, runs `make web-setup`, then
 ## this target.
-ci-web: web-lint web-typecheck web-test web-build
+ci-web: web-lint web-typecheck web-api-types-check web-test web-build \
+        web-browsers web-browser-test

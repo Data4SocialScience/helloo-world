@@ -82,5 +82,7 @@ jobs:
       - name: make web-setup
         run: make web-setup
 
+      # --keep-going: one run reports every failing check, not only the first.
+      # Any failure still fails the job.
       - name: make ci-web
-        run: make ci-web
+        run: make --keep-going ci-web
