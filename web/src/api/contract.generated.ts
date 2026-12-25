@@ -74,6 +74,8 @@ export interface paths {
         /**
          * Consent items, the storage wording and the parent's choices
          * @description Needs a family, not consent (this is how consent is given). Each text is bundled with the app with SR-18 placeholder metadata; its `text_version` is the SHA-256 of the exact text, so agreement is always recorded against the words shown.
+         *
+         *     When approved wording changes (proposed rule; the founder and the legal reviewer confirm it before any wording changes for families). A changed required item: the parent agrees again before using anything that needs consent (`consent_required`, next step `consent`). Changed storage wording, including a new keeping period: the parent confirms their choice again (next step `storage`), and until then the same refusal applies. In both cases nothing is deleted, earlier agreements stay recorded with their dates, and Settings, sign-out, account deletion and Urgent help stay available.
          */
         get: operations["getConsent"];
         put?: never;
@@ -177,7 +179,7 @@ export interface paths {
         put?: never;
         /**
          * Add a child (F01-S05)
-         * @description Exactly three facts: nickname, birth year and birth month (F01-AC08). The client chooses the id, so a retry after a lost connection returns the same child (200) instead of `alias_taken`; the same id with different values returns 409 `id_reused`. A child under 5 or aged 16 or over is refused and nothing is written (F01-A02, AC04). A child in a band that is switched off is saved as `not_covered_yet` (F01-A03). Refused while saving is off (403 `storage_off`, decision J).
+         * @description Exactly three facts: nickname, birth year and birth month (F01-AC08). The client chooses the id, so a retry after a lost connection returns the same child (200) instead of `alias_taken`; the same id with different values returns 409 `id_reused`. A child under 5 or aged 16 or over is refused and nothing is written (F01-A02, AC04). A child in a band that is switched off is saved as `not_covered_yet` (F01-A03). Refused while saving is off (403 `storage_off`, decision J), and before storage is chosen (403 `consent_required`; `storage_off` only ever means saving was chosen off).
          */
         post: operations["createChild"];
         delete?: never;
@@ -216,7 +218,7 @@ export interface components {
         };
         Error: {
             /** @enum {string} */
-            code: "invalid_input" | "not_signed_in" | "not_allowed" | "not_found" | "conflict" | "rate_limited" | "sign_in_unavailable" | "storage_unavailable";
+            code: "invalid_input" | "not_signed_in" | "not_allowed" | "not_found" | "conflict" | "sign_in_unavailable" | "storage_unavailable";
             /** @description Written for the parent. Holds no submitted value. */
             message: string;
             /** @description Seconds, where a retry makes sense. */
@@ -225,18 +227,27 @@ export interface components {
              * @description What the screen can act on.
              * @enum {string}
              */
-            reason?: "session_expired" | "sign_in_method_not_allowed" | "use_email_code" | "account_required" | "consent_required" | "storage_off" | "text_changed" | "alias_taken" | "alias_invalid" | "age_out_of_range" | "id_reused" | "stale_version";
-            /** @description The fields at fault, each with a message for the parent. */
-            fields?: {
-                field: string;
-                message: string;
-            }[];
+            reason?: "session_expired" | "sign_in_method_not_allowed" | "use_email_code" | "account_required" | "consent_required" | "storage_off" | "text_changed" | "alias_taken" | "alias_invalid" | "age_out_of_range" | "id_reused" | "stale_version" | "time_zone_unknown";
+            fields?: components["schemas"]["FieldErrors"];
         };
-        ChildConflict: components["schemas"]["Error"] & {
+        /** @description The fields at fault, each with a message for the parent. */
+        FieldErrors: {
+            field: string;
+            message: string;
+        }[];
+        /** @description The Error fields, plus the current child for a stale version. */
+        ChildConflict: {
+            /** @constant */
+            code: "conflict";
+            message: string;
+            /** @enum {string} */
+            reason?: "stale_version" | "alias_taken";
+            fields?: components["schemas"]["FieldErrors"];
+            /** @description Present with `stale_version`, so the screen can show it (F01-X05). */
             current?: components["schemas"]["Child"];
         };
         /**
-         * @description The first incomplete step: create the family, accept the required items, choose storage, preferences, a child, or none left. Skipped steps count as complete.
+         * @description The first incomplete step: create the family, accept the required items, choose storage, preferences, a child, or none left. Skipped steps count as complete. While saving is off, `child` is never returned (adding a child is refused, decision J); the client shows the paused screen from `storage_on` false.
          * @enum {string}
          */
         NextStep: "account" | "consent" | "storage" | "preferences" | "child" | "done";
@@ -252,7 +263,7 @@ export interface components {
             /** @description Null until storage is chosen. */
             storage_on: boolean | null;
             limits: {
-                /** @description P_ALIAS_MAX_CHARS (40, approved 24 Dec for building). */
+                /** @description P_ALIAS_MAX_CHARS (40, approved 24 Dec for building), counted in Unicode code points after tidying (NFC, trimmed, single spaces); in JavaScript, `[...tidied].length`. Not bytes. */
                 alias_max_chars: number;
                 birth_year_min: number;
                 birth_year_max: number;
@@ -261,13 +272,13 @@ export interface components {
             family_safety_mark: null;
         };
         AccountCreate: {
-            /** @description The browser's IANA time zone, for example Asia/Karachi (CR-06). */
+            /** @description The browser's IANA time zone, for example Asia/Karachi (CR-06). Every name in the server's time zone database is accepted, including older linked names such as Asia/Calcutta. An unknown name returns 400 `invalid_input` with reason `time_zone_unknown`, so the client can fall back. */
             time_zone: string;
         };
         /** @description SHA-256 of the exact text shown, in lower-case hex. */
         TextVersion: string;
         /**
-         * @description The required items (D33, for building): an adult caring for the child; messages go to the model provider; not a medical or diagnostic product. Kept as data, so adding or removing one needs no new screen. DECISION_PENDING D33.
+         * @description The required items (D33, for building): an adult caring for the child; messages go to the model provider; not a medical or diagnostic product. The screen lists whatever items the server sends, so a change needs no new screen, but adding a key is a contract change. DECISION_PENDING D33.
          * @enum {string}
          */
         ConsentItemKey: "adult_caregiver" | "provider_notice" | "not_medical";
@@ -281,12 +292,13 @@ export interface components {
                  * @description When this version was accepted; null if not yet, or if the text changed since.
                  */
                 accepted_at: string | null;
+                /**
+                 * Format: date-time
+                 * @description When the parent first agreed to this item, whatever the version; kept after a wording change, for Settings (F01-S09).
+                 */
+                first_accepted_at?: string | null;
             }[];
-            /** @description The one explanation shown at sign-up, in Settings and when turning saving off, describing both choices in the same words as F06-S02 (F01-AC03, AC13). Placeholder until reviewed. */
-            storage_wording: {
-                text: string;
-                text_version: components["schemas"]["TextVersion"];
-            };
+            storage_wording: components["schemas"]["StorageWording"];
             storage: {
                 /** @description Null until chosen; neither choice is preselected (F01-AC02). */
                 storage_on: boolean | null;
@@ -294,10 +306,17 @@ export interface components {
                 /** Format: date-time */
                 chosen_at: string | null;
             };
-            retention: {
-                /** @description How long message words are kept while saving is on, as an ISO 8601 duration from the server's setting (P_RETENTION_RAW_TEXT; DECISION_PENDING D06; a test value while building). */
-                raw_text_period: string;
-            };
+        };
+        /** @description The one explanation of the storage choice, shown at sign-up, in Settings and when turning saving off, in the same words as F06-S02 (F01-AC03, AC13). Each choice lists exactly what is kept, so the screen puts each list beside its own choice (F01-S03). Placeholder until reviewed. */
+        StorageWording: {
+            /** @description What is kept, and for how long, with saving on. */
+            on: string[];
+            /** @description What is kept with saving off; turning it off deletes nothing (D10). */
+            off: string[];
+            /** @description How long message words are kept while saving is on, as an ISO 8601 duration from the server's setting (P_RETENTION_RAW_TEXT; DECISION_PENDING D06; a test value while building). Part of the wording, so a new period is a new `text_version`. */
+            raw_text_period: string;
+            /** @description SHA-256 over the canonical JSON (sorted keys, UTF-8, no spaces) of `on`, `off` and `raw_text_period` together, so a change to any line or to the period is a new version. */
+            text_version: components["schemas"]["TextVersion"];
         };
         ConsentItemsAccept: {
             items: {
@@ -434,7 +453,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description `not_allowed`: no family yet (`account_required`), consent not recorded (`consent_required`, F01-AC01), the required items not yet accepted before the storage choice (`consent_required`), or saving is off for an operation that needs it (`storage_off`). */
+        /** @description `not_allowed`: no family yet (`account_required`), consent not recorded (`consent_required`, F01-AC01): the required items not accepted, storage not yet chosen, or wording changed since the parent agreed; or saving was chosen off for an operation that needs it (`storage_off`, which the client shows as the paused screen). */
         NotAllowed: {
             headers: {
                 [name: string]: unknown;

@@ -74,17 +74,28 @@ authorized project, and record what you set and what you saw.
       providers, and manual identity linking.
     - Turn on secure email change, so both the old and the new address must
       confirm.
-    - The API also refuses any token whose latest `amr` method is not `otp` or
-      `oauth`, and any `oauth` sign-in for a non-Gmail address. Passwords
-      therefore reach nothing even if one is set.
+    - Sign-up hook: a "before user created" hook refuses a new Google user
+      whose address is not Gmail, so Supabase keeps no record of them
+      (decision C). T3 PR 2 proposes the hook function; switching it on is a
+      hosted step for the operator.
+    - The API also refuses any token whose sign-in method is not `otp` or
+      `email/signup` (email code) or `oauth` (Google), ignoring
+      `token_refresh` entries, and any `oauth` sign-in for a non-Gmail
+      address. Passwords therefore reach nothing even if one is set.
 11. **Addresses.** Set the site URL and an exact allow-list of redirect URLs (our
     sign-in return pages only; no wildcards beyond them). Before outside
     testers, configure a custom SMTP provider: the built-in one sends only to
     our own team, at 2 emails an hour. That needs the founder's authorization.
 12. **Hosted checks, with synthetic accounts.**
-    - Sign in once each way and record the token's `amr`, `aud`, `role` and
-      `session_id`. Confirm that the API accepts both, and refuses a password
-      sign-in and a non-Gmail Google sign-in.
+    - Record the token's `amr` list, `aud`, `role` and `session_id` for: a
+      brand-new address by email code, an existing address by email code,
+      Google, and each of these after the session has renewed (wait past 15
+      minutes). Confirm that the API accepts all of them and refuses a
+      password sign-in and a non-Gmail Google sign-in. If the method names
+      differ from the contract's list, stop: the contract is updated before
+      T3 PR 2 merges.
+    - Confirm that the sign-up hook leaves no Supabase record for a refused
+      non-Gmail Google sign-in.
     - Confirm that the same Gmail address used by email code and by Google
       reaches the same Supabase user.
     - Confirm that Google shows the account chooser when the web client asks
@@ -96,5 +107,6 @@ authorized project, and record what you set and what you saw.
     Supabase user, which deletes its email, identities and sessions. Supabase's
     admin delete needs the secret key, which may not be in the running service.
     T13 proposes a route (a database deletion by a narrow role, or a separate
-    tool) for the founder's decision. We use no Supabase Storage, which would
-    block deletion.
+    tool) for the founder's decision. T13 also removes Supabase records that
+    never got a family, after a set period (proposed 7 days). We use no
+    Supabase Storage, which would block deletion.

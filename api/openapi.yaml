@@ -127,6 +127,17 @@ paths:
         is bundled with the app with SR-18 placeholder metadata; its
         `text_version` is the SHA-256 of the exact text, so agreement is
         always recorded against the words shown.
+
+
+        When approved wording changes (proposed rule; the founder and the
+        legal reviewer confirm it before any wording changes for families).
+        A changed required item: the parent agrees again before using
+        anything that needs consent (`consent_required`, next step
+        `consent`). Changed storage wording, including a new keeping period:
+        the parent confirms their choice again (next step `storage`), and
+        until then the same refusal applies. In both cases nothing is
+        deleted, earlier agreements stay recorded with their dates, and
+        Settings, sign-out, account deletion and Urgent help stay available.
       responses:
         '200':
           description: Items, wording and current choices.
@@ -327,7 +338,9 @@ paths:
         different values returns 409 `id_reused`. A child under 5 or aged 16
         or over is refused and nothing is written (F01-A02, AC04). A child in
         a band that is switched off is saved as `not_covered_yet` (F01-A03).
-        Refused while saving is off (403 `storage_off`, decision J).
+        Refused while saving is off (403 `storage_off`, decision J), and
+        before storage is chosen (403 `consent_required`; `storage_off`
+        only ever means saving was chosen off).
       requestBody:
         required: true
         content:
@@ -416,11 +429,21 @@ components:
         (ES256) signature against the project's published keys, the issuer,
         audience `authenticated`, expiry, `role` authenticated,
         `is_anonymous` false, a UUID `sub` and a `session_id`. How this
-        sign-in was made is read from the token's `amr` entry with the
-        latest timestamp: only `otp` (the email code) and `oauth` (Google,
-        the only provider switched on) are accepted. A token with no `amr`,
-        or any other method (password, magic link, recovery, invite, SSO,
-        anonymous), is refused with 401 `sign_in_method_not_allowed`. An
+        sign-in was made is read from the token's `amr` list: entries with
+        method `token_refresh` are ignored (renewing a session never changes
+        how it was made), and the remaining entry with the latest timestamp
+        decides. Accepted: `otp` and `email/signup` (the email code, for an
+        existing and a brand-new address; the email template carries no
+        link and passwords are off, so a code is the only way to reach
+        either), and `oauth` (Google, the only provider switched on). A
+        token with no `amr`, only `token_refresh`, or any other method
+        (password, magic link, recovery, invite, email change, SSO, TOTP,
+        anonymous, web3) is refused with 401 `sign_in_method_not_allowed`.
+        These method names follow Supabase's documentation; the set-up
+        check (backend/db/SUPABASE.md step 12) records the actual entries
+        for a brand-new address, an existing one, Google, and a renewed
+        session, before T3 PR 2 merges. A difference changes this list by a
+        contract update, never silently in code. An
         `oauth` sign-in is accepted only for an address ending in
         `@gmail.com` or `@googlemail.com` (decision C); any other returns
         401 `use_email_code`. The email claim is read for this check only and
@@ -495,9 +518,10 @@ components:
     NotAllowed:
       description: >-
         `not_allowed`: no family yet (`account_required`), consent not
-        recorded (`consent_required`, F01-AC01), the required items not yet
-        accepted before the storage choice (`consent_required`), or saving
-        is off for an operation that needs it (`storage_off`).
+        recorded (`consent_required`, F01-AC01): the required items not
+        accepted, storage not yet chosen, or wording changed since the
+        parent agreed; or saving was chosen off for an operation that needs
+        it (`storage_off`, which the client shows as the paused screen).
       content:
         application/json:
           schema:
@@ -542,7 +566,6 @@ components:
             - not_allowed
             - not_found
             - conflict
-            - rate_limited
             - sign_in_unavailable
             - storage_unavailable
         message:
@@ -568,34 +591,55 @@ components:
             - age_out_of_range
             - id_reused
             - stale_version
+            - time_zone_unknown
         fields:
-          type: array
-          maxItems: 20
-          description: The fields at fault, each with a message for the parent.
-          items:
-            type: object
-            additionalProperties: false
-            required:
-              - field
-              - message
-            properties:
-              field:
-                type: string
-              message:
-                type: string
+          $ref: '#/components/schemas/FieldErrors'
+    FieldErrors:
+      type: array
+      maxItems: 20
+      description: The fields at fault, each with a message for the parent.
+      items:
+        type: object
+        additionalProperties: false
+        required:
+          - field
+          - message
+        properties:
+          field:
+            type: string
+          message:
+            type: string
     ChildConflict:
-      allOf:
-        - $ref: '#/components/schemas/Error'
-        - type: object
-          properties:
-            current:
-              $ref: '#/components/schemas/Child'
+      type: object
+      additionalProperties: false
+      required:
+        - code
+        - message
+      description: The Error fields, plus the current child for a stale version.
+      properties:
+        code:
+          type: string
+          const: conflict
+        message:
+          type: string
+        reason:
+          type: string
+          enum:
+            - stale_version
+            - alias_taken
+        fields:
+          $ref: '#/components/schemas/FieldErrors'
+        current:
+          $ref: '#/components/schemas/Child'
+          description: Present with `stale_version`, so the screen can show it (F01-X05).
     NextStep:
       type: string
       description: >-
         The first incomplete step: create the family, accept the required
         items, choose storage, preferences, a child, or none left. Skipped
-        steps count as complete.
+        steps count as complete. While saving is off, `child` is never
+        returned (adding a child is refused, decision J); the client shows
+        the paused screen from `storage_on` false.
       enum:
         - account
         - consent
@@ -641,7 +685,10 @@ components:
             alias_max_chars:
               type: integer
               minimum: 1
-              description: P_ALIAS_MAX_CHARS (40, approved 24 Dec for building).
+              description: >-
+                P_ALIAS_MAX_CHARS (40, approved 24 Dec for building), counted
+                in Unicode code points after tidying (NFC, trimmed, single
+                spaces); in JavaScript, `[...tidied].length`. Not bytes.
             birth_year_min:
               type: integer
             birth_year_max:
@@ -659,7 +706,12 @@ components:
           type: string
           minLength: 1
           maxLength: 64
-          description: The browser's IANA time zone, for example Asia/Karachi (CR-06).
+          description: >-
+            The browser's IANA time zone, for example Asia/Karachi (CR-06).
+            Every name in the server's time zone database is accepted,
+            including older linked names such as Asia/Calcutta. An unknown
+            name returns 400 `invalid_input` with reason `time_zone_unknown`,
+            so the client can fall back.
     TextVersion:
       type: string
       pattern: '^[0-9a-f]{64}$'
@@ -669,8 +721,9 @@ components:
       description: >-
         The required items (D33, for building): an adult caring for the
         child; messages go to the model provider; not a medical or
-        diagnostic product. Kept as data, so adding or removing one needs no
-        new screen. DECISION_PENDING D33.
+        diagnostic product. The screen lists whatever items the server
+        sends, so a change needs no new screen, but adding a key is a
+        contract change. DECISION_PENDING D33.
       enum:
         - adult_caregiver
         - provider_notice
@@ -682,7 +735,6 @@ components:
         - items
         - storage_wording
         - storage
-        - retention
       properties:
         items:
           type: array
@@ -707,21 +759,16 @@ components:
                   - 'null'
                 format: date-time
                 description: When this version was accepted; null if not yet, or if the text changed since.
+              first_accepted_at:
+                type:
+                  - string
+                  - 'null'
+                format: date-time
+                description: >-
+                  When the parent first agreed to this item, whatever the
+                  version; kept after a wording change, for Settings (F01-S09).
         storage_wording:
-          type: object
-          additionalProperties: false
-          required:
-            - text
-            - text_version
-          description: >-
-            The one explanation shown at sign-up, in Settings and when turning
-            saving off, describing both choices in the same words as F06-S02
-            (F01-AC03, AC13). Placeholder until reviewed.
-          properties:
-            text:
-              type: string
-            text_version:
-              $ref: '#/components/schemas/TextVersion'
+          $ref: '#/components/schemas/StorageWording'
         storage:
           type: object
           additionalProperties: false
@@ -745,18 +792,46 @@ components:
                 - string
                 - 'null'
               format: date-time
-        retention:
-          type: object
-          additionalProperties: false
-          required:
-            - raw_text_period
-          properties:
-            raw_text_period:
-              type: string
-              description: >-
-                How long message words are kept while saving is on, as an ISO
-                8601 duration from the server's setting (P_RETENTION_RAW_TEXT;
-                DECISION_PENDING D06; a test value while building).
+    StorageWording:
+      type: object
+      additionalProperties: false
+      required:
+        - 'on'
+        - 'off'
+        - raw_text_period
+        - text_version
+      description: >-
+        The one explanation of the storage choice, shown at sign-up, in
+        Settings and when turning saving off, in the same words as F06-S02
+        (F01-AC03, AC13). Each choice lists exactly what is kept, so the
+        screen puts each list beside its own choice (F01-S03). Placeholder
+        until reviewed.
+      properties:
+        'on':
+          type: array
+          minItems: 1
+          items:
+            type: string
+          description: What is kept, and for how long, with saving on.
+        'off':
+          type: array
+          minItems: 1
+          items:
+            type: string
+          description: What is kept with saving off; turning it off deletes nothing (D10).
+        raw_text_period:
+          type: string
+          description: >-
+            How long message words are kept while saving is on, as an ISO
+            8601 duration from the server's setting (P_RETENTION_RAW_TEXT;
+            DECISION_PENDING D06; a test value while building). Part of the
+            wording, so a new period is a new `text_version`.
+        text_version:
+          $ref: '#/components/schemas/TextVersion'
+          description: >-
+            SHA-256 over the canonical JSON (sorted keys, UTF-8, no spaces)
+            of `on`, `off` and `raw_text_period` together, so a change to
+            any line or to the period is a new version.
     ConsentItemsAccept:
       type: object
       additionalProperties: false
