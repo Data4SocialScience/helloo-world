@@ -18,6 +18,8 @@ dev = [
     "ruff>=0.8",
     "mypy>=1.13",
     "openapi-spec-validator>=0.7",
+    "jsonschema>=4",
+    "referencing>=0.35",
 ]
 
 # uv's own build backend (part of the approved uv tooling; no extra package).

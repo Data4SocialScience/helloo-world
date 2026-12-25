@@ -148,8 +148,9 @@ def _run(settings: Settings, accept_reset: bool, progress: _Progress) -> int:
     try:
         from app.api import InFlight, create_app
         from app.server import build_server, drain_completed
+        from app.services import Services
 
-        app = InFlight(create_app())
+        app = InFlight(create_app(Services.from_settings(settings)))
         server = build_server(
             app,
             host=settings.bind_host,

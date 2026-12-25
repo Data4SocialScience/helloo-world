@@ -35,7 +35,7 @@ services:
     plan: FOUNDER_TO_CHOOSE
     numInstances: 1
     autoDeployTrigger: "off"
-    healthCheckPath: /health
+    healthCheckPath: /api/health
     disk:
       name: safety-queue
       mountPath: /var/lib/parvarish/queue

@@ -1,0 +1,114 @@
+{
+  "copy": [
+    {
+      "assetId": "CONSENT_ADULT_CAREGIVER",
+      "type": "POLICY_COPY",
+      "version": 1,
+      "text": "[POLICY_COPY: CONSENT_ADULT_CAREGIVER]",
+      "contentHash": "sha256:9fb26aaae8430f373f54c1e1d75d33d23a70a4d19923908199f1d904f7adb995",
+      "placeholder": true,
+      "synthetic": false,
+      "approval": {
+        "state": "unapproved",
+        "approverRole": null,
+        "approverStaffId": null,
+        "approvedAt": null
+      },
+      "reviewDate": null
+    },
+    {
+      "assetId": "CONSENT_PROVIDER_NOTICE",
+      "type": "POLICY_COPY",
+      "version": 1,
+      "text": "[POLICY_COPY: CONSENT_PROVIDER_NOTICE]",
+      "contentHash": "sha256:816a1bc65ad22ee1d45b7728ebabe6632d3268734624b8e18f43e547f0604660",
+      "placeholder": true,
+      "synthetic": false,
+      "approval": {
+        "state": "unapproved",
+        "approverRole": null,
+        "approverStaffId": null,
+        "approvedAt": null
+      },
+      "reviewDate": null
+    },
+    {
+      "assetId": "CONSENT_NOT_MEDICAL",
+      "type": "POLICY_COPY",
+      "version": 1,
+      "text": "[POLICY_COPY: CONSENT_NOT_MEDICAL]",
+      "contentHash": "sha256:25a9df0497d9f97f43f1ef01205765aacdf0e8c1b9e9f33187397f91fe9d2700",
+      "placeholder": true,
+      "synthetic": false,
+      "approval": {
+        "state": "unapproved",
+        "approverRole": null,
+        "approverStaffId": null,
+        "approvedAt": null
+      },
+      "reviewDate": null
+    },
+    {
+      "assetId": "STORAGE_ON_KEPT",
+      "type": "POLICY_COPY",
+      "version": 1,
+      "text": "[POLICY_COPY: STORAGE_ON_KEPT]",
+      "contentHash": "sha256:a615159407ab001ad58089824392fcfb092341dc02d9dc3f445bc4a2a3f328d0",
+      "placeholder": true,
+      "synthetic": false,
+      "approval": {
+        "state": "unapproved",
+        "approverRole": null,
+        "approverStaffId": null,
+        "approvedAt": null
+      },
+      "reviewDate": null
+    },
+    {
+      "assetId": "STORAGE_ON_KEEPING_PERIOD",
+      "type": "POLICY_COPY",
+      "version": 1,
+      "text": "[POLICY_COPY: STORAGE_ON_KEEPING_PERIOD]",
+      "contentHash": "sha256:9d10e8de8469afe434bbff7ed59fec36d63f0c70afb3da15e66066cf1301dbcf",
+      "placeholder": true,
+      "synthetic": false,
+      "approval": {
+        "state": "unapproved",
+        "approverRole": null,
+        "approverStaffId": null,
+        "approvedAt": null
+      },
+      "reviewDate": null
+    },
+    {
+      "assetId": "STORAGE_OFF_KEPT",
+      "type": "POLICY_COPY",
+      "version": 1,
+      "text": "[POLICY_COPY: STORAGE_OFF_KEPT]",
+      "contentHash": "sha256:6e1267304df2c7d94b02922fd609bb354351003053cb1936d82d62d859ef6764",
+      "placeholder": true,
+      "synthetic": false,
+      "approval": {
+        "state": "unapproved",
+        "approverRole": null,
+        "approverStaffId": null,
+        "approvedAt": null
+      },
+      "reviewDate": null
+    }
+  ],
+  "items": {
+    "adult_caregiver": "CONSENT_ADULT_CAREGIVER",
+    "provider_notice": "CONSENT_PROVIDER_NOTICE",
+    "not_medical": "CONSENT_NOT_MEDICAL"
+  },
+  "storage": {
+    "on": [
+      "STORAGE_ON_KEPT",
+      "STORAGE_ON_KEEPING_PERIOD"
+    ],
+    "off": [
+      "STORAGE_OFF_KEPT"
+    ]
+  }
+}

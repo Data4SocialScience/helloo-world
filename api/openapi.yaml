@@ -4,7 +4,7 @@ info:
   version: 0.2.0
   description: >-
     The API contract, written before each task's code (AGENTS.md section 5).
-    T1 defined GET /health. T3 adds sign-in identity, consent, the storage
+    T1 defined liveness (now GET /api/health). T3 adds sign-in identity, consent, the storage
     choice, settings, onboarding steps and child profiles (docs/spec/flows/F01.md;
     coordination plan T3-backend-lead.md with the founder's decisions A to J of
     25 Dec 2026). Status of the T3 part: PROPOSED, for the founder's sign-off.
@@ -29,10 +29,9 @@ info:
     15 minutes after sign-out.
 
 
-    All T3 operations are under /api. GET /health stays where it is in this
-    contract; T3 PR 2 moves it to /api/health, changing this file, the server,
-    its tests and the image check together (agreed with the frontend lead,
-    who then moves the web client's address; no page calls it).
+    All operations are under /api. T3 PR 2 moved liveness from GET /health to
+    GET /api/health (agreed with the frontend lead, who moves the web client's
+    address; no page calls it).
 
 
     Every family-data call needs a family (`account_required`) and recorded
@@ -40,7 +39,7 @@ info:
     Logs carry ids and codes only, never an email, nickname or token (SR-21).
     Ids are UUIDs and times UTC ISO 8601 (TD section 3).
 paths:
-  /health:
+  /api/health:
     get:
       operationId: getHealth
       summary: Liveness of an API process that has completed start-up
@@ -60,8 +59,6 @@ paths:
   /api/session:
     get:
       operationId: getSession
-      x-status: planned
-      x-task: T3 PR 2
       summary: Who is signed in, and the next onboarding step
       description: >-
         The first call after Supabase sign-in, and after every page load.
@@ -82,8 +79,6 @@ paths:
   /api/account:
     post:
       operationId: createAccount
-      x-status: planned
-      x-task: T3 PR 2
       summary: Create the family for the signed-in parent, once
       description: >-
         Creates the family (with the browser's time zone), its one account
@@ -119,8 +114,6 @@ paths:
   /api/consent:
     get:
       operationId: getConsent
-      x-status: planned
-      x-task: T3 PR 2
       summary: Consent items, the storage wording and the parent's choices
       description: >-
         Needs a family, not consent (this is how consent is given). Each text
@@ -154,8 +147,6 @@ paths:
   /api/consent/items:
     post:
       operationId: acceptConsentItems
-      x-status: planned
-      x-task: T3 PR 2
       summary: Record agreement to the required items (F01-S02)
       description: >-
         Needs a family. Records each item with the text version the parent
@@ -189,8 +180,6 @@ paths:
   /api/consent/storage:
     put:
       operationId: chooseStorage
-      x-status: planned
-      x-task: T3 PR 2
       summary: Choose saving on or off (F01-S03, F06-S02)
       description: >-
         Needs a family and the required items accepted. Records the choice

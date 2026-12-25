@@ -15,9 +15,12 @@ import os
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import time, timedelta
 from typing import Literal
+from urllib.parse import urlsplit
 
+import psycopg
+from psycopg.conninfo import conninfo_to_dict
 from pydantic import BaseModel, ConfigDict
 
 Kind = Literal["missing", "unparseable", "out_of_range", "relation"]
@@ -58,6 +61,12 @@ class Settings(BaseModel):
     admission_budget_s: int
     reply_deadline_s: int
     commit_budget_s: int
+    # Sign-in, consent and the database (T3)
+    supabase_url: str
+    app_database_url: str
+    alias_max_chars: int
+    retention_raw_text: timedelta  # DECISION_PENDING: D06
+    default_prompt_hours: tuple[time, time]
     # Infrastructure, also required with no default
     queue_volume_path: str
     port: int
@@ -69,6 +78,9 @@ DURATION = "duration"
 BOOLEAN = "boolean"
 ABSOLUTE_PATH = "absolute path"
 TEXT = "text"
+URL = "url"
+CONNINFO = "conninfo"
+HOURS = "hours"
 
 # setting -> (field, type)
 SR24_SETTINGS: dict[str, tuple[str, str]] = {
@@ -90,12 +102,21 @@ RELATION_INPUTS: dict[str, tuple[str, str]] = {
     "P_REPLY_DEADLINE_S": ("reply_deadline_s", INTEGER),
     "P_COMMIT_BUDGET_S": ("commit_budget_s", INTEGER),
 }
+T3_SETTINGS: dict[str, tuple[str, str]] = {
+    "SUPABASE_URL": ("supabase_url", URL),
+    "APP_DATABASE_URL": ("app_database_url", CONNINFO),
+    "P_ALIAS_MAX_CHARS": ("alias_max_chars", INTEGER),
+    "P_RETENTION_RAW_TEXT": ("retention_raw_text", DURATION),  # DECISION_PENDING: D06
+    "P_DEFAULT_PROMPT_HOURS": ("default_prompt_hours", HOURS),
+}
 INFRASTRUCTURE: dict[str, tuple[str, str]] = {
     "QUEUE_VOLUME_PATH": ("queue_volume_path", ABSOLUTE_PATH),
     "PORT": ("port", INTEGER),
     "BIND_HOST": ("bind_host", TEXT),
 }
-ALL_SETTINGS = {**SR24_SETTINGS, **RELATION_INPUTS, **INFRASTRUCTURE}
+ALL_SETTINGS = {**SR24_SETTINGS, **RELATION_INPUTS, **T3_SETTINGS, **INFRASTRUCTURE}
+# Plain http is allowed only here, for the test key server.
+_LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
 def _between(low: int, high: int | None) -> Callable[[object], bool]:
@@ -104,6 +125,17 @@ def _between(low: int, high: int | None) -> Callable[[object], bool]:
 
 def _positive_duration(v: object) -> bool:
     return isinstance(v, timedelta) and v > timedelta(0)
+
+
+def _secure_url(v: object) -> bool:
+    if not isinstance(v, str):
+        return False
+    parts = urlsplit(v)
+    return parts.scheme == "https" or parts.hostname in _LOOPBACK
+
+
+def _ordered_hours(v: object) -> bool:
+    return isinstance(v, tuple) and v[0] < v[1]
 
 
 # Standalone ranges: setting -> (check, rule text)
@@ -117,6 +149,10 @@ _RANGES: dict[str, tuple[Callable[[object], bool], str]] = {
     "P_REPLY_DEADLINE_S": (_between(1, None), "greater than zero"),
     "P_COMMIT_BUDGET_S": (_between(1, None), "greater than zero"),
     "PORT": (_between(1, 65535), "1 to 65535"),
+    "SUPABASE_URL": (_secure_url, "https, or http on a loopback address"),
+    "P_ALIAS_MAX_CHARS": (_between(1, None), "greater than zero"),
+    "P_RETENTION_RAW_TEXT": (_positive_duration, "greater than zero"),
+    "P_DEFAULT_PROMPT_HOURS": (_ordered_hours, "start before end"),
 }
 
 _INTEGER_RE = re.compile(r"-?[0-9]+")
@@ -125,6 +161,8 @@ _INTEGER_RE = re.compile(r"-?[0-9]+")
 _DURATION_RE = re.compile(
     r"P(?!$)(?:(?P<d>[0-9]+)D)?(?:T(?=[0-9])(?:(?P<h>[0-9]+)H)?(?:(?P<m>[0-9]+)M)?(?:(?P<s>[0-9]+)S)?)?"
 )
+
+_HOURS_RE = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])-([01][0-9]|2[0-3]):([0-5][0-9])")
 
 # Integer settings that are a number of seconds or milliseconds. Each must
 # also be usable as one: as a float (uvicorn's drain timeout is one) and as a
@@ -145,6 +183,9 @@ _TYPE_RULES = {
     BOOLEAN: "true or false",
     ABSOLUTE_PATH: "an absolute path",
     TEXT: "non-empty text",
+    URL: "an http or https address with a host and nothing after it",
+    CONNINFO: "a PostgreSQL connection string",
+    HOURS: "two times of day as HH:MM-HH:MM",
 }
 
 
@@ -169,7 +210,7 @@ def _parse(name: str, kind: str, raw: str) -> object | None:
     """
     try:
         return _parse_or_raise(name, kind, raw)
-    except (ValueError, OverflowError):
+    except (ValueError, OverflowError, psycopg.ProgrammingError):
         return None
 
 
@@ -195,7 +236,33 @@ def _parse_or_raise(name: str, kind: str, raw: str) -> object | None:
         return raw if os.path.isabs(raw) else None
     if kind == TEXT:
         return raw
+    if kind == URL:
+        return _parse_url(raw)
+    if kind == CONNINFO:
+        return raw if conninfo_to_dict(raw) else None
+    if kind == HOURS:
+        m = _HOURS_RE.fullmatch(raw)
+        if m is None:
+            return None
+        h1, m1, h2, m2 = (int(part) for part in m.groups())
+        return (time(h1, m1), time(h2, m2))
     raise AssertionError(f"unknown setting type {kind}")
+
+
+def _parse_url(raw: str) -> str | None:
+    """A project address: scheme and host, with no path, query or user."""
+    if any(c.isspace() or not c.isprintable() for c in raw) or "?" in raw or "#" in raw:
+        return None
+    parts = urlsplit(raw)  # ValueError on a malformed host
+    _ = parts.port  # ValueError on a malformed port
+    if (
+        parts.scheme not in ("http", "https")
+        or not parts.hostname
+        or "@" in parts.netloc
+        or parts.path not in ("", "/")
+    ):
+        return None
+    return raw.rstrip("/")
 
 
 def _default_warn(code: str, **fields: str) -> None:

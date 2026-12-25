@@ -1,4 +1,5 @@
-"""The FastAPI application. T1: `GET /health` only (api/openapi.yaml)."""
+"""The FastAPI application (api/openapi.yaml): liveness, and the routes of
+`app.routes`."""
 
 from __future__ import annotations
 
@@ -8,6 +9,9 @@ from typing import Literal
 from fastapi import FastAPI, Response
 from pydantic import BaseModel, ConfigDict
 from starlette.types import ASGIApp, Receive, Scope, Send
+
+from app.routes import add_routes
+from app.services import Services
 
 
 class Health(BaseModel):
@@ -44,8 +48,9 @@ class InFlight:
             self.count -= 1
 
 
-def create_app() -> FastAPI:
-    # No documentation or schema routes: the contract lists /health only.
+def create_app(services: Services | None = None) -> FastAPI:
+    """With no services, every route exists and the protected ones answer 503."""
+    # No documentation or schema routes: the contract lists none.
     app = FastAPI(
         title="Parvarish API",
         version="0.1.0",
@@ -53,10 +58,12 @@ def create_app() -> FastAPI:
         redoc_url=None,
         openapi_url=None,
     )
+    app.state.services = services
 
-    @app.get("/health", response_model=Health, operation_id="getHealth")
+    @app.get("/api/health", response_model=Health, operation_id="getHealth")
     def get_health(response: Response) -> Health:
         response.headers["Cache-Control"] = "no-store"
         return Health(status="ok")
 
+    add_routes(app)
     return app
