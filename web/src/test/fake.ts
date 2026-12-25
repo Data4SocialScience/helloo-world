@@ -128,6 +128,7 @@ export class FakeServices {
   tooManyCodes = false;
   /** The sign-in service refuses to renew a sign-in. */
   refuseRenewal = false;
+  refusalCode = "refresh_token_not_found";
   /** The sign-in service answers every renewal with this status, in JSON or as a web page. */
   renewalFault: { status: number; as: "json" | "html" } | null = null;
   /** Our API cannot check who is signed in. */
@@ -330,7 +331,7 @@ export class FakeServices {
       this.reusedKeys += 1;
     }
     if (!signedIn || this.refuseRenewal) {
-      return failed(400, "refresh_token_not_found");
+      return failed(400, this.refusalCode);
     }
     this.renewalKeys.delete(key);
     this.usedKeys.add(key);

@@ -1,6 +1,7 @@
 // Who is using the app and how far they are. It lives outside React, so that
 // a sign-in or sign-out in any tab clears the page before anything is drawn.
 import { createApi, type Api, type Session } from "../api/api";
+import { placeFor } from "../app/places";
 import type { GoogleReturn } from "../sign-in/google";
 import type { GoogleResult, SignIn, SignInChange, Who } from "../sign-in/sign-in";
 
@@ -34,6 +35,8 @@ export interface AccountOptions {
   googleReturn: GoogleReturn | null;
   /** Moves this tab to one of our own pages. */
   goTo: (path: string) => Promise<void>;
+  /** The page this tab is on. */
+  currentPath: () => string;
   /** Starts the page afresh, as the browser's reload button does. */
   reload: () => void;
 }
@@ -57,6 +60,7 @@ export function createAccount({
   signIn,
   googleReturn,
   goTo,
+  currentPath,
   reload,
 }: AccountOptions): Account {
   let state: AccountState = { status: "checking" };
@@ -109,7 +113,13 @@ export function createAccount({
     // Otherwise the server did not accept it, and askAgain has said why.
     if (open?.api === api && (answer.ok || answer.why !== "signed_out")) {
       const { status, who, session } = state;
-      set({ status, who, session, api });
+      // The account may have moved on meanwhile, for example with saving turned
+      // off elsewhere. Show it as it is now, unless that would take the parent to
+      // another page and lose what they typed: then the page stays as it was, and
+      // the server decides when they save.
+      const path = currentPath();
+      const staysOpen = answer.ok && placeFor(answer.data, path) === path;
+      set({ status, who, session: staysOpen ? answer.data : session, api });
     }
   }
 
@@ -207,6 +217,8 @@ export function createAccount({
       set({ status: "unavailable" });
     } else if (who === "nobody") {
       set({ status: "nobody" });
+    } else if (who === "ended") {
+      set({ status: "nobody", notice: "ended" });
     } else {
       await enter(who);
     }

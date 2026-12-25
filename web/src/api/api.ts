@@ -63,9 +63,9 @@ export function createApi(signIn: SignIn, accountId: string, events: ApiEvents):
     method: "GET" | "POST" | "PUT" | "PATCH",
     path: string,
     body?: object,
-    renew = false,
+    refusedToken?: string,
   ): Promise<Answer<T>> {
-    const pass = await signIn.passFor(accountId, renew && "renew");
+    const pass = await signIn.passFor(accountId, refusedToken);
     if (pass.state === "someone_else") {
       events.onSomeoneElse(pass.who);
       return SIGNED_OUT;
@@ -107,8 +107,8 @@ export function createApi(signIn: SignIn, accountId: string, events: ApiEvents):
         events.onNotAccepted(reason);
         return SIGNED_OUT;
       }
-      if (!renew) {
-        return call<T>(method, path, body, true);
+      if (refusedToken === undefined) {
+        return call<T>(method, path, body, pass.token);
       }
       events.onEnded();
       return SIGNED_OUT;

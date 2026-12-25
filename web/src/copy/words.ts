@@ -54,7 +54,7 @@ export const WORDS = {
   welcomePoints: [
     "Built for busy days: short steps, plain words",
     "About your child, only a nickname, birth month and birth year",
-    "You choose whether your conversations are saved",
+    "No password to remember",
   ],
   createAccount: "Create account",
   signIn: "Sign in",

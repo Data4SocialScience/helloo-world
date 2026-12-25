@@ -28,6 +28,7 @@ export function createApp({ settings, createRouter }: AppOptions): App {
     signIn,
     googleReturn,
     goTo: (path) => router.navigate(path, { replace: true }),
+    currentPath: () => router.state.location.pathname,
     reload: () => {
       window.location.reload();
     },

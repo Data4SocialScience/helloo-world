@@ -4,7 +4,9 @@
 import {
   AuthClient,
   isAuthApiError,
+  isAuthRefreshDiscardedError,
   isAuthRetryableFetchError,
+  isAuthSessionMissingError,
   type AuthError,
   type Session,
 } from "@supabase/auth-js";
@@ -38,7 +40,7 @@ export type SignInChange =
 
 export interface SignIn {
   /** Who is signed in on this device when the page opens. */
-  current: () => Promise<Who | "nobody" | "unavailable">;
+  current: () => Promise<Who | "nobody" | "ended" | "unavailable">;
   onChange: (listener: (change: SignInChange) => void) => void;
   sendCode: (email: string) => Promise<SendCodeResult>;
   checkCode: (email: string, code: string) => Promise<CheckCodeResult>;
@@ -48,8 +50,8 @@ export interface SignIn {
   finishGoogle: (back: GoogleReturn) => Promise<GoogleResult>;
   /** Called when the separate Google window has finished, in the page that waits. */
   onGoogleWindow: (listener: (result: GoogleResult) => void) => () => void;
-  /** The pass for `accountId`; `renew` asks for a new one first. */
-  passFor: (accountId: string, renew?: string | false) => Promise<Pass>;
+  /** The pass for `accountId`. After our server refused one, name it to get another. */
+  passFor: (accountId: string, refusedToken?: string) => Promise<Pass>;
   /** Ends this device's sign-in. `onPurpose` also clears every other open tab. */
   signOutHere: (onPurpose: boolean) => Promise<void>;
   close: () => void;
@@ -62,10 +64,45 @@ const GOOGLE_RESULTS: readonly GoogleResult[] = ["signed_in", "cancelled", "fail
 
 const whoOf = ({ user }: Session): Who => ({ id: user.id, email: user.email ?? "" });
 
-const isUnreachable = (error: AuthError) =>
-  isAuthRetryableFetchError(error) || !isAuthApiError(error) || error.status >= 500;
+/** No usable answer came, so nothing is known about the sign-in itself. */
+function isUnreachable(error: AuthError): boolean {
+  // The service says the sign-in is gone; or another tab changed it meanwhile.
+  if (isAuthSessionMissingError(error) || isAuthRefreshDiscardedError(error)) {
+    return false;
+  }
+  return isAuthRetryableFetchError(error) || !isAuthApiError(error) || error.status >= 500;
+}
+
+/** False too when the browser allows no storage; the client then uses memory. */
+function hasStoredSignIn(): boolean {
+  try {
+    return localStorage.getItem(SIGN_IN_STORAGE_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The client deletes the sign-in when a renewal fails with anything but the
+ * handful of server errors it knows: also after "too many requests", or a web
+ * page from a firewall or a café's sign-on. Only the sign-in service's own
+ * refusal may do that, so every other failure is passed on as a 503. The client
+ * then keeps the sign-in and tries again.
+ */
+async function fetchForClient(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const response = await fetch(input, init);
+  const address = new URL(input instanceof Request ? input.url : input);
+  if (response.ok || address.searchParams.get("grant_type") !== "refresh_token") {
+    return response;
+  }
+  const isJson = response.headers.get("Content-Type")?.includes("application/json") === true;
+  const isRefusal = isJson && response.status < 500 && ![408, 425, 429].includes(response.status);
+  return isRefusal ? response : new Response(null, { status: 503 });
+}
 
 export function createSignIn({ address, key }: SignInSettings): SignIn {
+  /** The client removes a refused sign-in while it starts, without a word to us. */
+  const hadSignIn = hasStoredSignIn();
   const client = new AuthClient({
     url: `${address}/auth/v1`,
     headers: { apikey: key },
@@ -73,6 +110,7 @@ export function createSignIn({ address, key }: SignInSettings): SignIn {
     flowType: "pkce",
     // Our one return page finishes a Google sign-in itself.
     detectSessionInUrl: false,
+    fetch: fetchForClient,
   });
   const tabs = new BroadcastChannel(TABS_CHANNEL);
   const listeners = new Set<(change: SignInChange) => void>();
@@ -117,7 +155,10 @@ export function createSignIn({ address, key }: SignInSettings): SignIn {
       if (data.session) {
         return whoOf(data.session);
       }
-      return error && isAuthRetryableFetchError(error) ? "unavailable" : "nobody";
+      if (error && isUnreachable(error)) {
+        return "unavailable";
+      }
+      return hadSignIn ? "ended" : "nobody";
     },
 
     onChange(listener) {
@@ -178,11 +219,23 @@ export function createSignIn({ address, key }: SignInSettings): SignIn {
       return () => windowListeners.delete(listener);
     },
 
-    async passFor(accountId, renew = "") {
-      const { data, error } = renew ? await client.refreshSession() : await client.getSession();
+    async passFor(accountId, refusedToken) {
+      let { data, error } = await client.getSession();
+      if (data.session && data.session.access_token === refusedToken) {
+        const renewed = await client.refreshSession();
+        error = renewed.error;
+        // Whatever the renewal says, what is stored now decides: another tab may
+        // have renewed at the same moment, or signed in as someone else.
+        if (!error || !isUnreachable(error)) {
+          ({ data } = await client.getSession());
+        }
+        if (data.session?.access_token === refusedToken) {
+          return { state: error && isUnreachable(error) ? "unavailable" : "ended" };
+        }
+      }
       if (!data.session) {
         // The client does not always announce a refused renewal, so look here.
-        return { state: error && isAuthRetryableFetchError(error) ? "unavailable" : "ended" };
+        return { state: error && isUnreachable(error) ? "unavailable" : "ended" };
       }
       const who = whoOf(data.session);
       return who.id === accountId

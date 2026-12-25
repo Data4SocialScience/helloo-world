@@ -234,8 +234,11 @@ describe("what is not an ended sign-in", () => {
       expect(localStorage.getItem(SIGN_IN_STORAGE_KEY)).toContain(key);
     });
 
-    it("a real refusal when the app opens does end the sign-in, and says so", async () => {
+    const REFUSALS = ["refresh_token_not_found", "session_not_found"];
+
+    it.each(REFUSALS)("a real refusal (%s) when the app opens ends it, and says so", async (code) => {
       const fake = new FakeServices();
+      fake.refusalCode = code;
       runOut(fake, fake.addFamily("FAM-A"));
       fake.refuseRenewal = true;
       openApp("/children", { fake });
@@ -244,8 +247,9 @@ describe("what is not an ended sign-in", () => {
       expect(localStorage).toHaveLength(0);
     });
 
-    it("a real refusal on an open page opens the prompt", async () => {
+    it.each(REFUSALS)("a real refusal (%s) on an open page opens the prompt", async (code) => {
       const fake = new FakeServices();
+      fake.refusalCode = code;
       const as = fake.addFamily("FAM-A");
       openApp("/home", { fake, as });
       await settle();

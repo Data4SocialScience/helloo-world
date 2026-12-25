@@ -185,7 +185,7 @@ header .button {
   margin-right: calc(-1 * var(--space-1));
 }
 
-.button + .hint:not(:empty),
+.button ~ .hint:not(:empty),
 form + .hint {
   margin-top: var(--space-2);
 }
