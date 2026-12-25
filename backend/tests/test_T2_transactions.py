@@ -36,14 +36,19 @@ def bound(tx):
 
 
 def outside(db):
-    """What is left on the connection once the transaction has ended."""
-    return db.execute(
+    """What is left on the connection once the transaction has ended. Without
+    autocommit this read opens a transaction of its own; it is closed again, as
+    the boundary refuses to bind a scope inside caller state (nested_scope)."""
+    state = db.execute(
         """SELECT current_user::text = session_user::text,
                   nullif(current_setting('app.family_id', true), ''),
                   nullif(current_setting('app.revision_expires_at', true), ''),
                   nullif(current_setting('app.job_id', true), ''),
                   nullif(current_setting('app.lease_token', true), '')"""
     ).fetchone()
+    if not db.autocommit:
+        db.rollback()
+    return state
 
 
 CLEAN = (True, None, None, None, None)
