@@ -174,18 +174,16 @@ describe("the code", () => {
 describe("a sign-in our server does not accept", () => {
   it("use_email_code: signs out on this device, says why kindly, and offers the email code", async () => {
     const fake = new FakeServices();
-    const app = openApp("/children", { fake });
     // As if Google had just sent back an account that isn't Gmail.
     localStorage.setItem(
       SIGN_IN_STORAGE_KEY,
       JSON.stringify(fake.startSession("someone@example.test", "oauth")),
     );
-    app.container.remove();
-    const again = openApp("/children", { fake });
-    await again.tab.findByText(
+    openApp("/children", { fake });
+    await screen.findByText(
       "Google sign-in works with Gmail addresses. Please use an email code instead.",
     );
-    expect(again.tab.getByLabelText("Email address")).toBeDefined();
+    expect(screen.getByLabelText("Email address")).toBeDefined();
     expect(localStorage).toHaveLength(0);
     expect(fake.operations()).toContain("POST /logout");
   });

@@ -66,5 +66,31 @@ export const register: Register = {
       contentHash: "sha256:d6e0478832eb79e14863e7fb0870642a9e7dc377b00bede361ee4fdb3c830a46",
     },
   ],
-  unfinished: [{ id: "product-screens", missing: "no product screen is built yet" }],
+  unfinished: [
+    {
+      id: "settings",
+      missing: "no Settings page, no way to turn saving off later, no sign-out on all devices",
+    },
+    { id: "delete-account", missing: "shown as not available; T13 builds it" },
+    {
+      id: "account-recovery",
+      missing: "[POLICY_COPY: UNREACHABLE_ACCOUNT] for a parent who has lost their email (F01-X03)",
+    },
+    { id: "talk", missing: "the ready page stands in for Talk, and one draft line mentions it (T9)" },
+    {
+      id: "sign-up-wording",
+      missing: "src/copy/words.ts holds draft copy and unreviewed labels; D01, D02, D06, D10, D33 and D40 are open",
+    },
+  ],
 };
+
+export type ReviewedLine = "LANDING_EMERGENCY_LINE" | "SESSION_EXPIRED_SAFETY_LINE" | "URGENT_HELP_CARD";
+
+/** A reviewer-owned line, exactly as the register holds it. */
+export function reviewedLine(assetId: ReviewedLine): string {
+  const entry = register.copy.find((one) => one.assetId === assetId);
+  if (!entry) {
+    throw new Error("reviewed wording is missing");
+  }
+  return entry.text;
+}

@@ -119,7 +119,8 @@ test("the watcher reports a request that leaves the app", async ({ page, baseURL
   const problems = watchPage(page, baseURL);
   // Answered here, so nothing really leaves the machine.
   await page.route("https://outside.invalid/**", (route) => route.fulfill({ body: "" }));
-  await page.goto("/");
+  // Not our own page: its content policy would stop the request first.
+  await page.setContent(testPage());
   await page.evaluate(() => fetch("https://outside.invalid/x", { mode: "no-cors" }));
   expect(problems).toEqual(["request left the app: https://outside.invalid"]);
 });

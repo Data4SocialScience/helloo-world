@@ -4,7 +4,7 @@
 // account, email or key exists. Synthetic people only (flow-fixtures.md). It
 // proves our side; it cannot prove that the real services behave the same.
 import type { components } from "../api/contract.generated";
-import { FAKE_SIGN_IN } from "../sign-in/settings";
+import { FAKE_SIGN_IN } from "../sign-in/settings.ts";
 
 type Schemas = components["schemas"];
 type ApiError = Schemas["Error"];

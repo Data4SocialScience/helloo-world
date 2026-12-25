@@ -1,9 +1,17 @@
 import { screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeServices, type FamilyName } from "../../test/fake";
 import { openApp } from "../../test/open-app";
 
-const THIS_YEAR = new Date().getFullYear();
+// Mid-year, so that "under 5" can still be chosen from the server's years.
+const THIS_YEAR = 2026;
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(THIS_YEAR, 5, 15, 12) });
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 const heading = (name: string) => screen.findByRole("heading", { level: 1, name });
 const save = () => screen.getByRole("button", { name: "Save" });
 

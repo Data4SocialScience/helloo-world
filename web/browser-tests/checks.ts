@@ -135,6 +135,14 @@ export async function expectNoAxeViolations(page: Page): Promise<void> {
 }
 
 /**
+ * Playwright adds a style of its own to a WebKit page while it takes a
+ * screenshot, and our content policy rightly refuses it. Only then is that
+ * message not the page's fault.
+ */
+const beingPhotographed = new WeakSet<Page>();
+const REFUSED_STYLE = /^Refused to apply a stylesheet because/;
+
+/**
  * Counts the pixels around the focused element that change by at least 3:1
  * contrast when it loses focus. This sees what a person sees: an outline that
  * is declared but transparent, clipped, covered or too faint counts as nothing.
@@ -160,8 +168,11 @@ async function focusIndicator(page: Page): Promise<{ changed: number; needed: nu
     return { changed: 0, needed: perimeter };
   }
   const shoot = async () => {
+    beingPhotographed.add(page);
     // Playwright returns a Node Buffer; @types/node is not an approved package.
-    const png = (await page.screenshot({ clip, animations: "disabled" })) as unknown as {
+    const png = (await page
+      .screenshot({ clip, animations: "disabled" })
+      .finally(() => beingPhotographed.delete(page))) as unknown as {
       toString(encoding: "base64"): string;
     };
     return png.toString("base64");
@@ -296,7 +307,8 @@ export function watchPage(page: Page, origin = ""): string[] {
     checkAddress(socket.url());
   });
   page.on("console", (message) => {
-    if (message.type() === "error") {
+    const isPlaywrights = beingPhotographed.has(page) && REFUSED_STYLE.test(message.text());
+    if (message.type() === "error" && !isPlaywrights) {
       problems.push(`console error: ${message.text()}`);
     }
   });

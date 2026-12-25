@@ -47,7 +47,7 @@ describe("a build", () => {
 
   it("carries the content policy: our own site, and the one sign-in address for connections", async () => {
     const page = await pageOf({ mode: "staging" });
-    const policy = /http-equiv="Content-Security-Policy"\s+content="([^"]+)"/.exec(page)?.[1] ?? "";
+    const policy = /http-equiv="Content-Security-Policy"\s+content="([^"]+)"/.exec(page)?.[1]?.replaceAll("&#39;", "'") ?? "";
     expect(Object.fromEntries(policy.split("; ").map((one) => one.split(/ (.*)/).slice(0, 2)))).toEqual({
         "default-src": "'none'",
         "script-src": "'self'",
