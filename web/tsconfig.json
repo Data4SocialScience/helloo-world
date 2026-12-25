@@ -17,5 +17,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "browser-tests", "vite.config.ts", "playwright.config.ts", "release-check.plugin.ts"]
+  "include": ["src", "browser-tests", "vite.config.ts", "playwright.config.ts", "release-check.plugin.ts", "sign-in-settings.plugin.ts"]
 }

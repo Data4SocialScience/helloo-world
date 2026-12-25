@@ -60,8 +60,14 @@ describe("SR-18 the register", () => {
     },
   );
 
-  it("says that the product screens are not built", () => {
-    expect(register.unfinished.map((feature) => feature.id)).toEqual(["product-screens"]);
+  it("lists what is still missing after the sign-up screens", () => {
+    expect(register.unfinished.map((feature) => feature.id)).toEqual([
+      "settings",
+      "delete-account",
+      "account-recovery",
+      "talk",
+      "sign-up-wording",
+    ]);
   });
 });
 
@@ -72,7 +78,8 @@ describe("SR-18 a release build", () => {
       "LANDING_EMERGENCY_LINE",
       "SESSION_EXPIRED_SAFETY_LINE",
       "URGENT_HELP_CARD",
-      "product-screens",
+      "settings",
+      "delete-account",
     ]) {
       expect(problems).toContain(id);
     }
