@@ -95,3 +95,104 @@ pull request; to be settled before T6).
 Exit code 2, which Python's `argparse` uses for a usage error, is never
 returned: usage errors are mapped to 64 and logged as `usage_invalid`
 without the usage text. Every failure leaves only code records on stderr.
+
+# Family database transactions (T2)
+
+Status: DRAFT, for the T2 PR C pull request. Nothing is deployed, and no
+service connects to a database yet: sign-in (T3), endpoints and the worker
+come later. This section covers the boundary they will all use,
+`app.records.family_transaction`, and how to check it.
+
+## What the boundary guarantees
+
+Every family read or write runs inside one `family_transaction`. At its start,
+before any family statement, it:
+
+- switches to the runtime role with `SET LOCAL ROLE` (`app_runtime` for the
+  API, `worker_runtime` for the worker; staff never get a family scope);
+- binds the trusted family ID, and either the app's revision expiry or the
+  worker's job lease, as transaction-local settings through bound parameters.
+
+The role and settings end with the transaction, at commit or at rollback, so
+a connection is safe to reuse afterwards, including after an error. Invalid
+inputs are refused with a fixed reason (`ScopeError.reason`) before any SQL
+runs. These include a family ID that is not a UUID object or is nil, a role
+other than the two runtime roles, and a missing or naive revision expiry. A
+nested scope on the same connection is refused too. So is a statement that
+changes the role or a binding partway through, and then the whole transaction
+rolls back, earlier writes included.
+
+The handle offers statements only, never savepoints. Three database checks
+recognise the transaction's own rows by xmin, and a savepoint would hide them
+(`backend/migrations/schema.md`, "No savepoints").
+
+**The family ID is not authentication.** The settings only carry a decision
+that sign-in (T3) has already made. Code must never build a `FamilyScope` from
+request data, and never give the browser SQL.
+
+## Role separation
+
+| Identity | Logs in | Can do |
+|---|---|---|
+| Service login (one per service) | Yes | Nothing by itself. `NOINHERIT` member of its runtime role; reaches family data only through `SET LOCAL ROLE` inside the boundary |
+| `app_runtime`, `worker_runtime` | No | What the T2 contract grants, within the bound family |
+| `staff_runtime` | No | Approved content work only; refused on every family table |
+| `migrator` | Yes | Migrations only (`make migrate`); never a service |
+| Administrator, `postgres`, `service_role` | — | Never used at runtime |
+
+The database refuses a login role that *inherits* a runtime role without
+switching to it (`runtime_identity`), so `NOINHERIT` is required, not just
+advised.
+
+## Checking it locally
+
+The local test database runs in Docker (`backend/compose.yaml`, synthetic
+credentials only):
+
+```text
+make setup-backend
+make db-up
+make migrate
+make test        # includes tests/test_T2_transactions.py
+make lint
+make typecheck
+make ci          # the full CI set
+make db-down
+```
+
+On a machine without Docker or Make, GitHub CI is the evidence: the backend
+job runs these same targets against a disposable PostgreSQL 17 with pgvector.
+
+`test_T2_transactions.py` creates a throwaway `NOINHERIT` login, with a
+random password, inside the test database. It proves that the login can
+reach nothing alone, can reach only its bound family through the boundary,
+and has nothing left over after commit, rollback or an error. Then it drops
+the login.
+
+## Hosted verification (needs the founder's approval first)
+
+Nothing here has been run against a hosted project. Before any family uses
+the app, with the operator's approval:
+
+1. Follow `backend/db/SUPABASE.md` steps 1 to 6 (roles, effective grants,
+   the managed roles, Data API closed, the D-A and D-B settings).
+2. Create one login per service, `NOINHERIT`, a member only of its runtime
+   role, with no other grants. Store its secret in the host's secret store,
+   never in the repository.
+3. Connect as that login and confirm a direct family query is refused. Then
+   run one synthetic read through the boundary and confirm it sees only its
+   own family. Use a synthetic family, and remove it afterwards.
+4. If a connection pooler is used, it must run in session or transaction
+   mode, keeping each transaction on one server connection. The boundary sets
+   nothing at session level, so a pooled connection carries no scope between
+   transactions.
+
+## Rollback limits and outstanding evidence
+
+- Rolling back PR C means removing `backend/app/records/`: no service calls
+  it yet. It changes no migration and no grant.
+- Not yet proven: hosted role attributes and effective memberships, pooler
+  behaviour on the host, and the T6 session lock (which stays separate from
+  this boundary). Sign-in binding the family is T3's.
+- The revision expiry the app passes is the retention period's job (T11).
+  The boundary only requires one and makes sure it carries a time zone.
