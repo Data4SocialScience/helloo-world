@@ -1182,8 +1182,10 @@ def test_T3_correction_keeps_prior_values_for_the_configured_period(api: Any, lo
     parent = onboarded(api)
     saved = add(parent, child(90))
     other = parent.with_api(client(database=database(login), P_RETENTION_RAW_TEXT="P400D"))
-    for who, version, alias in ((parent, 1, "Cee"), (other, 2, "Dee")):
-        assert edit(who, saved["id"], version=version, alias=alias).status_code == 200
+    assert edit(parent, saved["id"], version=1, alias="Cee").status_code == 200
+    # A new keeping period is new storage wording: the parent chooses again.
+    assert other.choose(True, 1).status_code == 200
+    assert edit(other, saved["id"], version=2, alias="Dee").status_code == 200
     rows = admin_rows(
         """SELECT version, prior_values, expires_at FROM family.revision
            WHERE family_id = %s AND record = %s ORDER BY version""",
