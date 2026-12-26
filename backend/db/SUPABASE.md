@@ -10,8 +10,18 @@ Do not run the disposable init directory there.
 2. Provision migrator, app_runtime, worker_runtime and staff_runtime as separate
    restricted database identities without membership, admin options, ownership
    outside their remit, superuser, BYPASSRLS, replication, CREATEDB or CREATEROLE.
-   Only migrator owns the empty private app, family, content and ops schemas.
-   Use the project's approved credential process. Leave managed roles unchanged.
+   Only migrator owns the empty private app, family, content, ops and signup
+   schemas. Use the project's approved credential process. Leave managed roles
+   unchanged.
+   For T3 (migration 0002), the administrator also creates, before migrating:
+   - `CREATE SCHEMA signup AUTHORIZATION migrator;` (holds only the sign-up hook);
+   - `CREATE ROLE sign_in_lookup NOLOGIN NOINHERIT;` with no other attribute,
+     membership or grant;
+   - `GRANT sign_in_lookup TO migrator WITH INHERIT FALSE, ADMIN FALSE;`, the one
+     membership any of these identities holds, used only to set the lookup
+     function's owner. On Postgres 16 and later an administrator that is not a
+     superuser also holds an admin-only membership in a role it creates; record
+     it and confirm it neither inherits nor can SET ROLE.
 3. Enable vector in extensions. Verify schema and type usage for migrator, staff
    and app. Check SR-09 advisory lock privileges and preserve the separate T6
    session lock. Remove direct CREATE and TEMP grants to runtimes only. Preserve
@@ -39,6 +49,9 @@ Do not run the disposable init directory there.
    Services must log in as their own identity and SET LOCAL ROLE to app_runtime
    or worker_runtime: the integrity checks refuse any other identity, including
    one that inherits a runtime role.
+   Check the text collation folds non-ASCII case, which the nickname rule relies
+   on: `SELECT lower('É') = 'é';` must return true in the application database
+   (record its collation and ctype). Stop if it does not.
 6. The D-A retention period and the D-B draft switch are database settings,
    changed only by appending a recorded row as staff_runtime (who, why; the
    database stamps when). Confirm the retention period with legal and clinical
@@ -80,8 +93,9 @@ authorized project, and record what you set and what you saw.
       confirm.
     - Sign-up hook: a "before user created" hook refuses a new Google user
       whose address is not Gmail, so Supabase keeps no record of them
-      (decision C). T3 PR 2 proposes the hook function; switching it on is a
-      hosted step for the operator.
+      (decision C). The function is `signup.before_user_created` (migration
+      0002), which only `supabase_auth_admin` may call. Switching it on
+      (Postgres hook, schema `signup`) is a hosted step for the operator.
     - The API refuses any token whose `amr` list holds a method other than
       `otp` or `email/signup` (email code) or `oauth` (Google), wherever it
       stands, ignoring `token_refresh` entries; and any `oauth` sign-in for

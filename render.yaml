@@ -35,7 +35,7 @@ services:
     plan: FOUNDER_TO_CHOOSE
     numInstances: 1
     autoDeployTrigger: "off"
-    healthCheckPath: /health
+    healthCheckPath: /api/health
     disk:
       name: safety-queue
       mountPath: /var/lib/parvarish/queue
@@ -75,6 +75,22 @@ services:
       - key: P_REPLY_DEADLINE_S
         sync: false
       - key: P_COMMIT_BUDGET_S
+        sync: false
+      # T3 sign-in, consent and the database (backend/OPERATIONS.md)
+      - key: SUPABASE_URL
+        sync: false
+      # A secret: set in the host's secret store.
+      - key: APP_DATABASE_URL
+        sync: false
+      - key: P_ALIAS_MAX_CHARS
+        sync: false
+      # DECISION_PENDING: D06
+      - key: P_RETENTION_RAW_TEXT
+        sync: false
+      - key: P_DEFAULT_PROMPT_HOURS
+        sync: false
+      # SR-18: false wherever real families use the app
+      - key: ALLOW_PLACEHOLDERS
         sync: false
 
   # One worker (Technical Design §6). Its process is built in T10 (jobs);
