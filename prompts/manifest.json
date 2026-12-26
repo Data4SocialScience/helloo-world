@@ -1,0 +1,11 @@
+{
+  "files": {
+    "classify_intent/v001.md": "36f9dfe923bd10c7071c305c5d61151765e8c22582388ab3350e74130d68b8c6",
+    "compose_reply/v001.md": "5e3c9e45d798d7a2f57c58c901ab8579e82adcd3eb214568ef2cc00e577e12d5",
+    "extract_moment/v001.md": "33d2c130c47e127330cfdc24d6fe104d4507ce82926dc4c573b2a363f52b90c3",
+    "propose_tags/v001.md": "10ba02ae50d27606922d52575c6aa77871db165cb050a0777900877ee198df41",
+    "rank_cards/v001.md": "deacfbc172e3fd3f928973fc576cb191e61ec92653a875fd1ccb9f5824674d4a",
+    "safety_assess/v001.md": "ee8fb8f7e48bfe9ff540921ed8ad5471d9a9be810fe1cd45b4db35dcfaa94117",
+    "verify_reply/v001.md": "2aaaa865f135e414adf8060c4fdd27cd371830edc2bfaaaadc812b38c2521107"
+  }
+}
