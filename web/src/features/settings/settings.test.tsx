@@ -307,10 +307,39 @@ describe("Settings stay open", () => {
     const agreed = await section("What you agreed to");
     expect(await agreed.findAllByText(/5 January 2026/)).toHaveLength(3);
     expect(agreed.getAllByText(/wording has changed since/)).toHaveLength(1);
-    // The server takes no new saving choice before the new words are agreed to.
-    expect(screen.queryByRole("button", { name: "Turn saving off" })).toBeNull();
     await user.click(agreed.getByRole("link", { name: "Read the new wording" }));
     await heading("Before you start");
+  });
+
+  it("saving can be turned off without agreeing to the new words, but not on again", async () => {
+    const fake = new FakeServices();
+    const as = fake.addFamily("FAM-A");
+    fake.changeWording("not_medical");
+    const { user } = openApp("/settings", { fake, as });
+    await user.click(await screen.findByRole("button", { name: "Turn saving off" }));
+    await heading("Turn saving off?");
+    await user.click(button("Turn saving off"));
+    await heading("Parvarish is paused");
+    expect(fake.storageOf(as)).toBe(false);
+    expect(fake.operations()).not.toContain("POST /api/consent/items");
+
+    await user.click(screen.getByRole("link", { name: "Turn saving on" }));
+    await heading("Before you start");
+    await user.click(await screen.findByRole("checkbox"));
+    await user.click(button("Agree and continue"));
+    await heading("Saving your conversations");
+  });
+
+  it("a parent who does not agree to new words is shown the way to turn saving off", async () => {
+    const fake = new FakeServices();
+    const as = fake.addFamily("FAM-A");
+    fake.changeWording("not_medical");
+    const { user } = openApp("/", { fake, as });
+    await heading("Before you start");
+    await user.click(await screen.findByRole("button", { name: "I don't agree" }));
+    await screen.findByText("You can also turn saving off in Settings.");
+    await user.click(screen.getByRole("link", { name: "Settings" }));
+    await screen.findByRole("button", { name: "Turn saving off" });
   });
 
   it("after the saving words changed, from the step that asks again", async () => {

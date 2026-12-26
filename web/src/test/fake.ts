@@ -653,7 +653,11 @@ export class FakeServices {
       }
       case "PUT /api/consent/storage": {
         const choice = body as unknown as Schemas["StorageChoice"];
-        if (step === "consent") {
+        // Saving on needs today's words agreed to; off, any earlier agreement.
+        const hasAgreed = choice.storage_on
+          ? step !== "consent"
+          : family.accepted.size >= ITEMS.length;
+        if (!hasAgreed) {
           return consentMissing;
         }
         if (choice.text_version !== this.storage().version) {
