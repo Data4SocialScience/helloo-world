@@ -10,9 +10,13 @@ Guarantees, in this file's order:
 2. The `amr` rule, judged as a whole: every case in schema.md.
 3. The key set: cached; an unknown key id causes exactly one refresh; the last
    good keys are kept when the key endpoint is down; no matching key and no
-   endpoint is 503 `sign_in_unavailable`, never 401.
+   endpoint is 503 `sign_in_unavailable`, never 401. Forced refreshes and
+   retries of a failing endpoint are at least 30 s apart; requests waiting
+   during one fetch share it, and the wait is bounded; only public P-256
+   signing keys count; the fetch follows no redirect and no proxy setting.
 4. The HTTP answers: 401 and 503 kept apart, checked before any body or
-   database work; the database down is 503 `storage_unavailable`.
+   database work; the database down is 503 `storage_unavailable`; a body
+   over 16 KiB is refused unread; the health check runs on the event loop.
 5. Only `app/auth/` builds a FamilyScope, and the family lookup receives the
    verified subject only.
 6. The shared fake sign-in (testhooks/signin.py) signs tokens the test-build
@@ -20,7 +24,8 @@ Guarantees, in this file's order:
 7. Accounts (database): the session before and after the family exists; 201
    then 200 with nothing changed; one family per subject under a race; the
    email code and Google for one Gmail address reach one family.
-8. Logs: no email, token or submitted value in any log line (SR-21).
+8. Logs: no email, token, submitted value or database error detail in any
+   log line (SR-21).
 
 Sections 1 to 6 and 8's first half run without a database. Synthetic data only.
 """
@@ -33,10 +38,13 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
+import psycopg
 import pytest
 
 from testhooks import signin
@@ -223,6 +231,13 @@ def test_T3_renewed_token_for_the_same_session_is_accepted() -> None:
     keys = Keys()
     assert refused(signin.sign(first), keys) == "session_expired"
     assert accepted(signin.sign(renewed), keys).subject == subject
+
+
+def test_T3_clock_difference_allowance_is_ten_seconds() -> None:
+    """A token expired a few seconds ago is still accepted (the two clocks may
+    differ); one expired well past the allowance is refused. Review m3."""
+    assert accepted(token(exp=int(time.time()) - 5)).subject
+    assert refused(token(exp=int(time.time()) - 20)) == "session_expired"
 
 
 # --- 2. The amr rule ---------------------------------------------------------
@@ -449,6 +464,218 @@ def test_T3_endpoint_recovers_after_being_down() -> None:
     assert check.verify(token()).subject
 
 
+def _unknown_kid_token(kid: str) -> str:
+    return signin.sign(_signed_payload(), kid=kid)
+
+
+def test_T3_unknown_key_ids_force_at_most_one_refresh_per_30_seconds() -> None:
+    """Review M1: a request with a made-up key id must not make the API fetch
+    Supabase's keys each time. Forced refreshes are at least 30 s apart."""
+    from app.auth import NotSignedIn
+
+    keys, clock = Keys(), Clock()
+    check = verifier(keys, clock)
+    check.verify(token())
+    assert len(keys.calls) == 1
+    with pytest.raises(NotSignedIn):
+        check.verify(_unknown_kid_token("made-up-1"))
+    assert len(keys.calls) == 2
+    clock.advance(29)
+    with pytest.raises(NotSignedIn):
+        check.verify(_unknown_kid_token("made-up-2"))
+    assert len(keys.calls) == 2, "a second unknown key id inside 30 s fetched again"
+    clock.advance(1)
+    with pytest.raises(NotSignedIn):
+        check.verify(_unknown_kid_token("made-up-3"))
+    assert len(keys.calls) == 3
+
+
+def test_T3_failing_key_endpoint_is_retried_no_sooner_than_30_seconds() -> None:
+    """Review M1: while cached keys still serve and the endpoint fails, it is
+    asked again only after 30 s, however many requests arrive."""
+    keys, clock = Keys(), Clock()
+    check = verifier(keys, clock)
+    check.verify(token())
+    keys.down = True
+    clock.advance(601)
+    assert check.verify(token()).subject
+    assert len(keys.calls) == 2
+    for _ in range(3):
+        clock.advance(9)
+        assert check.verify(token()).subject
+    assert len(keys.calls) == 2, "the failing endpoint was retried inside 30 s"
+    clock.advance(3)
+    assert check.verify(token()).subject
+    assert len(keys.calls) == 3
+
+
+def _private_jwk() -> dict[str, Any]:
+    import base64
+
+    value = signin.private_key().private_numbers().private_value
+    d = base64.urlsafe_b64encode(value.to_bytes(32, "big")).rstrip(b"=").decode("ascii")
+    return {**signin.public_jwk(), "d": d}
+
+
+@pytest.mark.parametrize(
+    "jwk",
+    [
+        pytest.param(_private_jwk(), id="private-key-entry"),
+        pytest.param({**signin.public_jwk(), "use": "enc"}, id="encryption-key"),
+        pytest.param({**signin.public_jwk(), "alg": "ES384"}, id="other-algorithm"),
+        pytest.param({**signin.public_jwk(), "crv": "P-384"}, id="other-curve"),
+    ],
+)
+def test_T3_key_set_entries_that_are_not_public_signing_keys_are_ignored(
+    jwk: dict[str, Any],
+) -> None:
+    """Review m3: only public EC P-256 signing keys count. A key set holding
+    nothing else has no usable key, so the token cannot be checked."""
+    from app.auth import SignInUnavailable
+
+    with pytest.raises(SignInUnavailable):
+        verifier(Keys(signin.key_set(jwk))).verify(token())
+
+
+class _PlainKeyServer:
+    """A loopback HTTP server: `/keys` answers the test key set, `/moved`
+    redirects to it."""
+
+    def __init__(self) -> None:
+        import http.server
+
+        document = json.dumps(signin.key_set()).encode("utf-8")
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                if self.path == "/moved":
+                    self.send_response(302)
+                    self.send_header("Location", "/keys")
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(document)
+
+            def log_message(self, format: str, *args: Any) -> None:
+                return None
+
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+@pytest.fixture
+def plain_server() -> Any:
+    server = _PlainKeyServer()
+    yield server
+    server.close()
+
+
+def test_T3_key_fetch_refuses_a_redirect(plain_server: Any) -> None:
+    """Review m3: the key set comes from the configured address or not at all."""
+    from app.auth import fetch_json
+
+    assert fetch_json(plain_server.url + "/keys")["keys"]
+    with pytest.raises(Exception):  # noqa: B017 - any failure; never the redirected keys
+        fetch_json(plain_server.url + "/moved")
+
+
+def test_T3_key_fetch_ignores_proxy_settings_in_the_environment(
+    plain_server: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review m3: a proxy named in the environment is never used for the keys."""
+    from app.auth import fetch_json
+
+    dead = f"http://127.0.0.1:{free_port()}"
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "all_proxy"):
+        monkeypatch.setenv(name, dead)
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    assert fetch_json(plain_server.url + "/keys")["keys"]
+
+
+class _SlowFailingKeys(Keys):
+    """A key endpoint that hangs until released, then fails."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    def fetch(self, url: str) -> Any:
+        self.calls.append(url)
+        self.entered.set()
+        self.release.wait(10)
+        raise ConnectionError("synthetic: the key endpoint timed out")
+
+
+def test_T3_requests_waiting_during_an_outage_share_one_key_fetch() -> None:
+    """Review m1: with no cached keys and a slow, failing endpoint, requests
+    that arrive during one fetch wait for its result instead of each queueing
+    a fetch of their own. All are 503-unavailable, never 401."""
+    from app.auth import SignInUnavailable
+
+    keys = _SlowFailingKeys()
+    check = verifier(keys)
+    outcomes: list[str] = []
+
+    def one() -> None:
+        try:
+            check.verify(token())
+            outcomes.append("accepted")
+        except SignInUnavailable:
+            outcomes.append("unavailable")
+        except Exception as error:  # noqa: BLE001 - recorded for the assertion
+            outcomes.append(type(error).__name__)
+
+    first = threading.Thread(target=one)
+    first.start()
+    assert keys.entered.wait(5)
+    others = [threading.Thread(target=one) for _ in range(7)]
+    for thread in others:
+        thread.start()
+    time.sleep(0.5)  # let the seven reach the wait for the running fetch
+    keys.release.set()
+    for thread in [first, *others]:
+        thread.join(15)
+    assert outcomes == ["unavailable"] * 8, outcomes
+    assert len(keys.calls) == 1, f"{len(keys.calls)} fetches for one outage"
+
+
+def test_T3_wait_for_a_running_key_fetch_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review m1: a request never waits without limit behind another's fetch;
+    past the bound it is 503-unavailable while that fetch still runs."""
+    import app.auth
+    from app.auth import SignInUnavailable
+
+    monkeypatch.setattr(app.auth, "KEY_WAIT_S", 0.3)
+    keys = _SlowFailingKeys()
+    check = verifier(keys)
+
+    def hold() -> None:
+        with pytest.raises(SignInUnavailable):
+            check.verify(token())
+
+    first = threading.Thread(target=hold)
+    first.start()
+    try:
+        assert keys.entered.wait(5)
+        started = time.monotonic()
+        with pytest.raises(SignInUnavailable):
+            check.verify(token())
+        assert time.monotonic() - started < 3
+        assert not keys.release.is_set() and len(keys.calls) == 1
+    finally:
+        keys.release.set()
+        first.join(15)
+
+
 # --- 4. HTTP answers (no database) -------------------------------------------
 
 
@@ -550,6 +777,40 @@ def test_T3_invalid_body_without_token_is_401_not_400() -> None:
     api = client()
     response = call(api, "POST", "/api/account", {"no": "time zone"})
     assert_error(response, 401, "not_signed_in")
+
+
+def test_T3_body_over_16_kib_is_400_before_any_database_work() -> None:
+    """Review m3: a valid body padded past 16 KiB is refused unread; one just
+    under the cap is read as usual."""
+    padded = b'{"time_zone": "Asia/Karachi"' + b" " * 16_384 + b"}"
+    db = Untouchable()
+    api = client(database=db)
+    headers = {**bearer(token()), "Content-Type": "application/json"}
+    response = api.post("/api/account", content=padded, headers=headers)
+    assert_error(response, 400, "invalid_input")
+    assert not db.touched
+    under = b'{"time_zone": 5' + b" " * 16_000 + b"}"  # read, then refused on its field
+    response = api.post("/api/account", content=under, headers=headers)
+    body = assert_error(response, 400, "invalid_input")
+    assert [f["field"] for f in body.get("fields", [])] == ["time_zone"], body
+
+
+def test_T3_health_check_never_waits_for_the_worker_threads() -> None:
+    """Review m1: the protected routes run in the worker thread pool, where
+    requests can wait on Supabase's keys. The host's health check must still
+    answer, so its handler runs on the event loop, not in that pool."""
+    import inspect
+
+    from app.api import create_app
+
+    app = create_app(None)
+    handlers = [
+        route.endpoint  # type: ignore[attr-defined]
+        for route in app.routes
+        if getattr(route, "path", None) == "/api/health"
+    ]
+    assert len(handlers) == 1
+    assert inspect.iscoroutinefunction(handlers[0])
 
 
 def test_T3_error_messages_never_repeat_submitted_values() -> None:
@@ -1074,6 +1335,70 @@ def test_T3_no_email_token_or_submitted_value_in_logs_without_database(
     for made in tokens:
         assert made not in out
         assert made.split(".")[2] not in out
+
+
+class _FailingDatabase:
+    """A database whose first statement fails with an error carrying data,
+    as Postgres puts row values and names into its messages."""
+
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+
+    @contextmanager
+    def connect(self) -> Iterator[Any]:
+        error = self.error
+
+        class Connection:
+            def execute(self, *args: Any, **kwargs: Any) -> Any:
+                raise error
+
+            def cursor(self, *args: Any, **kwargs: Any) -> Any:
+                raise error
+
+            def transaction(self, *args: Any, **kwargs: Any) -> Any:
+                raise error
+
+        yield Connection()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(
+            lambda: psycopg.errors.ForeignKeyViolation(
+                f'Key (subject)=({CANARY}) is not present in table "account"'
+            ),
+            id="foreign-key",
+        ),
+        pytest.param(
+            lambda: psycopg.errors.InternalError_(f"synthetic failure near {CANARY}"),
+            id="internal",
+        ),
+        pytest.param(
+            lambda: psycopg.OperationalError(f'connection to "{CANARY}" failed'),
+            id="operational",
+        ),
+    ],
+)
+def test_T3_database_error_detail_never_reaches_the_logs(
+    error: Any, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review M1 (SR-21): a database failure is 503 and is logged only as its
+    error type and SQLSTATE, never its message or detail."""
+    caplog.set_level("DEBUG")
+    raised = error()
+    api = client(database=_FailingDatabase(raised))
+    capsys.readouterr()
+    response = api.get("/api/session", headers=bearer(token()))
+    assert_error(response, 503, "storage_unavailable")
+    out = _all_output(capsys, caplog)
+    assert CANARY not in out
+    assert CANARY not in response.text
+    records = [json.loads(line) for line in out.splitlines() if line.startswith("{")]
+    failed = [r for r in records if r.get("code") == "storage_failed"]
+    assert len(failed) == 1, records
+    assert failed[0]["exception"] == type(raised).__name__
+    assert failed[0]["sqlstate"] == (raised.sqlstate or "none")
 
 
 @pytest.mark.database

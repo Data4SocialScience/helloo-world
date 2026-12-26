@@ -9,7 +9,9 @@ agree with a wrong implementation by construction:
 - P_ALIAS_MAX_CHARS: the nickname limit returned in Session.limits (40 for building);
 - P_RETENTION_RAW_TEXT: the raw-text keeping period in the storage wording
   (DECISION_PENDING: D06);
-- P_DEFAULT_PROMPT_HOURS: HH:MM-HH:MM, the settings default (decision H).
+- P_DEFAULT_PROMPT_HOURS: HH:MM-HH:MM, the settings default (decision H);
+- ALLOW_PLACEHOLDERS: true or false, whether placeholder or unapproved
+  content may be served (AGENTS.md section 3 rule 8; SR-18; review M2).
 
 Each must be set; a missing, unparseable or out-of-range value is a
 ConfigError naming the setting and its rule, never the value. In process,
@@ -28,6 +30,7 @@ T3_SETTINGS = [
     "P_ALIAS_MAX_CHARS",
     "P_RETENTION_RAW_TEXT",
     "P_DEFAULT_PROMPT_HOURS",
+    "ALLOW_PLACEHOLDERS",
 ]
 
 
@@ -88,11 +91,16 @@ INVALID: list[tuple[str, str, str]] = [
     # Years and months have no fixed length (proposal P5)
     ("P_RETENTION_RAW_TEXT", "P1Y", "unparseable"),
     ("P_RETENTION_RAW_TEXT", "PT0S", "out_of_range"),
+    # Review n1: a period no date can be moved by would fail every request.
+    ("P_RETENTION_RAW_TEXT", "P999999999D", "out_of_range"),
+    ("P_RETENTION_RAW_TEXT", "P36501D", "out_of_range"),
     ("P_DEFAULT_PROMPT_HOURS", "9-20", "unparseable"),
     ("P_DEFAULT_PROMPT_HOURS", "09:00", "unparseable"),
     ("P_DEFAULT_PROMPT_HOURS", "24:00-25:00", "unparseable"),
     ("P_DEFAULT_PROMPT_HOURS", "20:00-09:00", "out_of_range"),
     ("P_DEFAULT_PROMPT_HOURS", "09:00-09:00", "out_of_range"),
+    ("ALLOW_PLACEHOLDERS", "yes", "unparseable"),
+    ("ALLOW_PLACEHOLDERS", "True", "unparseable"),
 ]
 
 
@@ -126,3 +134,23 @@ def test_T3_setting_values_never_appear_in_problems() -> None:
     problems = _problems(env)
     assert {s for s, _, _ in problems} == {"APP_DATABASE_URL", "SUPABASE_URL"}
     assert CANARY not in repr(problems)
+
+
+def test_T3_retention_period_up_to_the_bound_is_accepted() -> None:
+    assert _problems(t3_env(P_RETENTION_RAW_TEXT="P36500D")) == []
+
+
+def test_T3_render_blueprint_lists_every_required_setting() -> None:
+    """Review m2 (SR-24): a blueprint deploy asks for every required setting.
+    PORT alone is provided by the host. Read as text (no YAML library is a
+    dependency): the web service's `- key: NAME` lines, before the worker."""
+    import re
+
+    from app.core.config import ALL_SETTINGS
+    from tests.support import BACKEND
+
+    text = (BACKEND.parent / "render.yaml").read_text(encoding="utf-8")
+    web = text[text.index("type: web") :]
+    web = web[: web.index("type: worker")] if "type: worker" in web else web
+    listed = set(re.findall(r"^\s*- key: ([A-Z0-9_]+)\s*$", web, re.MULTILINE))
+    assert set(ALL_SETTINGS) - {"PORT"} <= listed, sorted(set(ALL_SETTINGS) - {"PORT"} - listed)
