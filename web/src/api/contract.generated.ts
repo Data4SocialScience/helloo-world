@@ -75,7 +75,7 @@ export interface paths {
          * Consent items, the storage wording and the parent's choices
          * @description Needs a family, not consent (this is how consent is given). Each text is bundled with the app with SR-18 placeholder metadata; its `text_version` is the SHA-256 of the exact text, so agreement is always recorded against the words shown.
          *
-         *     When approved wording changes (proposed rule; the founder and the legal reviewer confirm it before any wording changes for families). A changed required item: the parent agrees again before using anything that needs consent (`consent_required`, next step `consent`). Changed storage wording, including a new keeping period: the parent confirms their choice again (next step `storage`), and until then the same refusal applies. In both cases nothing is deleted, earlier agreements stay recorded with their dates, and Settings, sign-out, account deletion and Urgent help stay available.
+         *     When approved wording changes (proposed rule; the founder and the legal reviewer confirm it before any wording changes for families). A changed required item: the parent agrees again before using anything that needs consent (`consent_required`, next step `consent`). Changed storage wording, including a new keeping period: the parent confirms their choice again (next step `storage`), and until then the same refusal applies. In both cases nothing is deleted, earlier agreements stay recorded with their dates, and Settings, sign-out, account deletion and Urgent help stay available. Turning saving off never waits for agreement to changed wording (see `chooseStorage`; founder, 26 Dec 2026).
          */
         get: operations["getConsent"];
         put?: never;
@@ -116,7 +116,7 @@ export interface paths {
         get?: never;
         /**
          * Choose saving on or off (F01-S03, F06-S02)
-         * @description Needs a family and the required items accepted. Records the choice with its time and the version of the storage wording shown, as a new consent version that supersedes the previous one. Every choice carries its own wording version, so turning saving off and on again under the same wording is traced to the words shown each time. `version` is the consent version read, or null for the first choice; a stale version returns 409 `conflict`. Turning saving off deletes nothing (D10, for building) and pauses the app.
+         * @description Needs a family. Saving on needs every required item accepted in its current version. Saving off needs every required item accepted at least once, in any version: a parent who agreed before a wording change can turn saving off while the changed wording waits for their agreement (founder, 26 Dec 2026, for now; the legal reviewer confirms before launch). Otherwise 403 `consent_required`. Either choice is made under the current storage wording, whose `text_version` it sends (409 `text_changed` if that has changed). Records the choice with its time and the version of the storage wording shown, as a new consent version that supersedes the previous one. Every choice carries its own wording version, so turning saving off and on again under the same wording is traced to the words shown each time. `version` is the consent version read, or null for the first choice; a stale version returns 409 `conflict`. Turning saving off deletes nothing (D10, for building) and pauses the app.
          */
         put: operations["chooseStorage"];
         post?: never;
