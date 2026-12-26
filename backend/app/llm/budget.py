@@ -23,8 +23,15 @@ class ReplyBudget:
         self.retry_used = False
 
     def time_left(self) -> float:
-        raise NotImplementedError
+        return self._ends_at - self._clock()
+
+    def may_retry(self, call: Call) -> bool:
+        """Whether the policy gives this call a retry at all."""
+        return call in RETRY_CALLS
 
     def take_retry(self, call: Call) -> bool:
         """True once per reply, for a call named in RETRY_CALLS."""
-        raise NotImplementedError
+        if self.retry_used or not self.may_retry(call):
+            return False
+        self.retry_used = True
+        return True

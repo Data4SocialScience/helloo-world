@@ -57,4 +57,4 @@ class UnconfiguredTransport:
     """Used until a provider is chosen: every call is `unavailable`."""
 
     async def send(self, request: TransportRequest) -> TransportResponse:
-        raise NotImplementedError
+        raise TransportError("unconfigured", retryable=False)

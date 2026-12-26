@@ -32,7 +32,8 @@ rejected in review.
 ## Placeholders
 
 A prompt is a placeholder if its status is not `REVIEWED` or it contains a
-`[REVIEWER_RULE: ...]`, `[REVIEWER_COPY: ...]` or `[POLICY_COPY: ...]` marker.
+`[REVIEWER_RULE: ...]`, `[REVIEWER_COPY: ...]`, `[POLICY_COPY: ...]` or
+`PLACEHOLDER_UNREVIEWED` marker.
 When placeholders are not allowed, the loader refuses it (AGENTS.md section 3).
 
 ## What never goes in a prompt
