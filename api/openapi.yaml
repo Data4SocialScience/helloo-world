@@ -7,7 +7,8 @@ info:
     T1 defined liveness (now GET /api/health). T3 adds sign-in identity, consent, the storage
     choice, settings, onboarding steps and child profiles (docs/spec/flows/F01.md;
     coordination plan T3-backend-lead.md with the founder's decisions A to J of
-    25 Dec 2026). Status of the T3 part: PROPOSED, for the founder's sign-off.
+    25 Dec 2026). The T3 part was signed off by the founder on 25 Dec 2026
+    (docs/spec/decisions.md).
 
 
     Operations marked `x-status: planned` are approved contract that no code

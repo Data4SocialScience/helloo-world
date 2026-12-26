@@ -21,7 +21,8 @@ Exit codes (backend/OPERATIONS.md):
   73  queue volume reset refused: the operator option is needed
   74  queue volume unusable
   75  admission lock held by another process
-  78  configuration invalid
+  78  configuration invalid, or content that may not be served with
+      ALLOW_PLACEHOLDERS off (SR-18)
 """
 
 from __future__ import annotations
@@ -91,6 +92,17 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as error:  # noqa: BLE001 - a traceback could print a setting value
         log_event("config_check_failed", "error", exception=type(error).__name__)
         log_event("startup_refused", "error", reason="config_invalid")
+        return EXIT_CONFIG
+
+    # SR-18: placeholder or unapproved content stops the start with
+    # ALLOW_PLACEHOLDERS off, before the queue volume is touched.
+    from app.consent import bundle_problems
+
+    problems = bundle_problems(allow_placeholders=settings.allow_placeholders)
+    if problems:
+        for asset, rule in problems:
+            log_event("content_refused", "error", asset=asset, rule=rule)
+        log_event("startup_refused", "error", reason="content_refused")
         return EXIT_CONFIG
 
     progress = _Progress()

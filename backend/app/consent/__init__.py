@@ -11,15 +11,18 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping, Sequence
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import timedelta
 from functools import cache
 from importlib import resources
-from typing import Literal
+from typing import Any, Literal
 
 __all__ = [
+    "ContentRefused",
     "Refusal",
     "Wording",
+    "bundle_problems",
     "bundled_wording",
     "item_version",
     "period_text",
@@ -39,17 +42,100 @@ class Wording:
     off: Sequence[str]
 
 
+class ContentRefused(Exception):
+    """The wording may not be served: (asset id, rule) for each failing entry."""
+
+    def __init__(self, problems: list[tuple[str, str]]) -> None:
+        super().__init__(f"{len(problems)} content problem(s)")
+        self.problems = problems
+
+
+# Text that stays a placeholder whatever its metadata says (AGENTS.md section 3).
+PLACEHOLDER_MARKERS = (
+    "PLACEHOLDER_UNREVIEWED",
+    "[REVIEWER_COPY:",
+    "[REVIEWER_RULE:",
+    "[POLICY_COPY:",
+)
+
+
 @cache
+def _bundled() -> dict[str, Any]:
+    text = resources.files(__name__).joinpath("wording.json").read_text(encoding="utf-8")
+    return dict(json.loads(text))
+
+
 def bundled_wording() -> Wording:
-    bundle = json.loads(
-        resources.files(__name__).joinpath("wording.json").read_text(encoding="utf-8")
-    )
+    return _wording(_bundled())
+
+
+def _wording(bundle: Mapping[str, Any]) -> Wording:
     text = {entry["assetId"]: entry["text"] for entry in bundle["copy"]}
     return Wording(
         items={key: text[asset] for key, asset in bundle["items"].items()},
         on=tuple(text[asset] for asset in bundle["storage"]["on"]),
         off=tuple(text[asset] for asset in bundle["storage"]["off"]),
     )
+
+
+def _used_assets(bundle: Mapping[str, Any]) -> list[str]:
+    storage = bundle["storage"]
+    return [*bundle["items"].values(), *storage["on"], *storage["off"]]
+
+
+def _well_formed(entry: Any) -> bool:
+    """SR-18's required metadata, present and of the right type."""
+    if not isinstance(entry, Mapping):
+        return False
+    approval = entry.get("approval")
+    return (
+        isinstance(entry.get("assetId"), str)
+        and isinstance(entry.get("type"), str)
+        and isinstance(entry.get("version"), int)
+        and isinstance(entry.get("text"), str)
+        and isinstance(entry.get("contentHash"), str)
+        and isinstance(entry.get("placeholder"), bool)
+        and isinstance(entry.get("synthetic"), bool)
+        and isinstance(approval, Mapping)
+        and approval.get("state") in ("approved", "unapproved")
+        and "reviewDate" in entry
+    )
+
+
+def bundle_problems(
+    *, allow_placeholders: bool, bundle: Mapping[str, Any] | None = None
+) -> list[tuple[str, str]]:
+    """Why the wording may not be served, as (asset id, rule); empty if it may.
+
+    Always: each entry the wording uses has SR-18 metadata ("metadata") and
+    its content hash matches its text ("hash"). With placeholders not
+    allowed, also: not a placeholder, not synthetic, approved, and no
+    placeholder marker in its text (AGENTS.md section 3 rule 8; SR-18).
+    """
+    source = deepcopy(dict(bundle)) if bundle is not None else _bundled()
+    entries = {e.get("assetId"): e for e in source.get("copy", []) if isinstance(e, Mapping)}
+    found: list[tuple[str, str]] = []
+    for asset in _used_assets(source):
+        entry = entries.get(asset)
+        if not _well_formed(entry):
+            found.append((asset, "metadata"))
+            continue
+        assert entry is not None  # noqa: S101 - checked by _well_formed
+        digest = "sha256:" + hashlib.sha256(entry["text"].encode("utf-8")).hexdigest()
+        if entry["contentHash"] != digest:
+            found.append((asset, "hash"))
+            continue
+        if allow_placeholders:
+            continue
+        if entry["placeholder"]:
+            found.append((asset, "placeholder"))
+        elif entry["synthetic"]:
+            found.append((asset, "synthetic"))
+        elif entry["approval"]["state"] != "approved":
+            found.append((asset, "unapproved"))
+        elif any(marker in entry["text"] for marker in PLACEHOLDER_MARKERS):
+            found.append((asset, "marker"))
+    return found
 
 
 def item_version(text: str) -> str:

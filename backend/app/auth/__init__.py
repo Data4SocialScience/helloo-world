@@ -41,6 +41,9 @@ REFRESH_AFTER_S = 600.0
 # retries while the key endpoint is failing and cached keys still serve.
 MIN_REFRESH_INTERVAL_S = 30.0
 FETCH_TIMEOUT_S = 5.0
+# Longest a request waits for another request's key fetch before it is
+# answered 503 sign_in_unavailable (review m1).
+KEY_WAIT_S = FETCH_TIMEOUT_S + 1.0
 # Allowance for the two clocks differing, on `iat` and `exp`.
 CLOCK_SKEW_S = 10
 
@@ -110,7 +113,9 @@ def _public_keys(document: Any) -> dict[str, Any]:
 
 class _KeyCache:
     """The project's signing keys, refreshed every ten minutes. The last good
-    keys are kept when a refresh fails. One refresh runs at a time."""
+    keys are kept when a refresh fails. One refresh runs at a time, and the
+    requests that waited for it use its result instead of fetching again, so
+    an outage costs one fetch, not one per waiting request (review m1)."""
 
     def __init__(self, url: str, fetch: Fetch, clock: Callable[[], float]) -> None:
         self._url = url
@@ -121,6 +126,7 @@ class _KeyCache:
         self._fetched_at = 0.0
         self._failed_at: float | None = None  # set while the latest fetch failed
         self._forced_at: float | None = None
+        self._attempts = 0  # fetches ended; read to see if one ran meanwhile
 
     def get(self, kid: str) -> Any:
         """The key with this id. Raises NotSignedIn if the project has none,
@@ -128,24 +134,29 @@ class _KeyCache:
         key = self._keys.get(kid)
         if key is not None and self._clock() - self._fetched_at < REFRESH_AFTER_S:
             return key
-        # A request whose key is cached never waits for another's refresh.
-        if not self._lock.acquire(blocking=key is None):
-            return key
+        attempts = self._attempts
+        if key is not None:
+            # A request whose key is cached never waits for another's refresh.
+            if not self._lock.acquire(blocking=False):
+                return key
+        elif not self._lock.acquire(timeout=KEY_WAIT_S):
+            raise SignInUnavailable()
         try:
-            return self._get_locked(kid)
+            return self._get_locked(kid, fetched=self._attempts != attempts)
         finally:
             self._lock.release()
 
-    def _get_locked(self, kid: str) -> Any:
+    def _get_locked(self, kid: str, *, fetched: bool) -> Any:
+        """`fetched`: a fetch ran while this request waited; its result is
+        the freshest there is, so no second fetch is made."""
         now = self._clock()
-        fetched = False
         stale = not self._keys or now - self._fetched_at >= REFRESH_AFTER_S
         backing_off = (
             bool(self._keys)
             and self._failed_at is not None
             and now - self._failed_at < MIN_REFRESH_INTERVAL_S
         )
-        if stale and not backing_off:
+        if stale and not backing_off and not fetched:
             self._refresh()
             fetched = True
         if kid not in self._keys and not fetched:
@@ -166,9 +177,14 @@ class _KeyCache:
             self._failed_at = self._clock()
             log_event("jwks_refresh_failed", "error", exception=type(error).__name__)
             return
-        self._keys = keys
-        self._fetched_at = self._clock()
-        self._failed_at = None
+        else:
+            self._keys = keys
+            self._fetched_at = self._clock()
+            self._failed_at = None
+        finally:
+            # Counted once the fetch has ended, so a request that waited
+            # through it sees the change and uses its result.
+            self._attempts += 1
 
 
 def _method(claims: Mapping[str, Any]) -> Method:

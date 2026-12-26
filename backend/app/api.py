@@ -60,8 +60,10 @@ def create_app(services: Services | None = None) -> FastAPI:
     )
     app.state.services = services
 
+    # On the event loop, not in the worker thread pool, where requests can
+    # wait on Supabase's keys: the host's health check always answers.
     @app.get("/api/health", response_model=Health, operation_id="getHealth")
-    def get_health(response: Response) -> Health:
+    async def get_health(response: Response) -> Health:
         response.headers["Cache-Control"] = "no-store"
         return Health(status="ok")
 

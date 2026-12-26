@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from app.auth import Fetch, TokenVerifier, fetch_json
-from app.consent import Wording, bundled_wording
+from app.consent import ContentRefused, Wording, bundle_problems, bundled_wording
 from app.core.config import Settings
 from app.db import Database
 
@@ -34,7 +34,12 @@ class Services:
         database: Connector | None = None,
         wording: Wording | None = None,
     ) -> Services:
-        """Each keyword replaces one production part; None keeps it."""
+        """Each keyword replaces one production part; None keeps it. The
+        bundled wording is refused unless it may be served (SR-18)."""
+        if wording is None:
+            problems = bundle_problems(allow_placeholders=settings.allow_placeholders)
+            if problems:
+                raise ContentRefused(problems)
         return cls(
             settings=settings,
             verifier=TokenVerifier(

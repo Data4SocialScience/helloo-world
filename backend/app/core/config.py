@@ -67,6 +67,10 @@ class Settings(BaseModel):
     alias_max_chars: int
     retention_raw_text: timedelta  # DECISION_PENDING: D06
     default_prompt_hours: tuple[time, time]
+    # Content (AGENTS.md section 3 rule 8; SR-18): whether placeholder,
+    # synthetic or unapproved content may be served. False wherever real
+    # families use the app.
+    allow_placeholders: bool
     # Infrastructure, also required with no default
     queue_volume_path: str
     port: int
@@ -108,6 +112,7 @@ T3_SETTINGS: dict[str, tuple[str, str]] = {
     "P_ALIAS_MAX_CHARS": ("alias_max_chars", INTEGER),
     "P_RETENTION_RAW_TEXT": ("retention_raw_text", DURATION),  # DECISION_PENDING: D06
     "P_DEFAULT_PROMPT_HOURS": ("default_prompt_hours", HOURS),
+    "ALLOW_PLACEHOLDERS": ("allow_placeholders", BOOLEAN),
 }
 INFRASTRUCTURE: dict[str, tuple[str, str]] = {
     "QUEUE_VOLUME_PATH": ("queue_volume_path", ABSOLUTE_PATH),
@@ -134,6 +139,15 @@ def _secure_url(v: object) -> bool:
     return parts.scheme == "https" or parts.hostname in _LOOPBACK
 
 
+# The longest keeping period a date can be moved by in any request: a limit
+# of representation (review n1), not a choice of period. DECISION_PENDING: D06
+_LONGEST_PERIOD = timedelta(days=36500)
+
+
+def _keeping_period(v: object) -> bool:
+    return _positive_duration(v) and isinstance(v, timedelta) and v <= _LONGEST_PERIOD
+
+
 def _ordered_hours(v: object) -> bool:
     return isinstance(v, tuple) and v[0] < v[1]
 
@@ -151,7 +165,7 @@ _RANGES: dict[str, tuple[Callable[[object], bool], str]] = {
     "PORT": (_between(1, 65535), "1 to 65535"),
     "SUPABASE_URL": (_secure_url, "https, or http on a loopback address"),
     "P_ALIAS_MAX_CHARS": (_between(1, None), "greater than zero"),
-    "P_RETENTION_RAW_TEXT": (_positive_duration, "greater than zero"),
+    "P_RETENTION_RAW_TEXT": (_keeping_period, "greater than zero and at most P36500D"),
     "P_DEFAULT_PROMPT_HOURS": (_ordered_hours, "start before end"),
 }
 
