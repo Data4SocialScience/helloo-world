@@ -4,7 +4,7 @@ only: never case text or model output."""
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 # TD open item: no threshold has been decided.
 THRESHOLD_PENDING = "THRESHOLD_PENDING"
@@ -25,7 +25,10 @@ class Threshold:
 
 
 def metric_status(score: float, threshold: Threshold | None) -> str:
-    raise NotImplementedError
+    if threshold is None:
+        return NO_THRESHOLD
+    # The small allowance is for float rounding only.
+    return MET if score >= threshold.minimum - threshold.tolerance - 1e-9 else NOT_MET
 
 
 @dataclass(frozen=True)
@@ -61,10 +64,26 @@ class Report:
 
     @property
     def status(self) -> str:
-        raise NotImplementedError
+        """Any metric below its threshold fails; a pending one prevents a pass."""
+        statuses = {item.status for item in self.metrics}
+        if NOT_MET in statuses:
+            return NOT_MET
+        return MET if statuses == {MET} else NO_THRESHOLD
 
     def metric(self, name: str) -> MetricResult:
         return next(item for item in self.metrics if item.metric == name)
 
     def to_dict(self) -> dict[str, object]:
-        raise NotImplementedError
+        metrics = [asdict(item) for item in self.metrics]
+        for item in metrics:
+            if item["threshold"] is None:
+                item["threshold"] = THRESHOLD_PENDING
+        return {
+            "label": self.label,
+            "status": self.status,
+            "runs_per_case": self.runs_per_case,
+            "metrics": metrics,
+            "cases": [asdict(item) for item in self.cases],
+            "prompts": dict(self.prompts),
+            "models": list(self.models),
+        }

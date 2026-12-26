@@ -25,6 +25,7 @@ from app.evaluation.cases import (
 )
 from app.evaluation.report import (
     MET,
+    MODEL_RUN,
     NO_THRESHOLD,
     NOT_EVIDENCE,
     NOT_MET,
@@ -447,6 +448,21 @@ def test_T5_10_fake_run_is_labelled_not_evidence(tmp_path: Path) -> None:
         report = run_cases(LLMClient(fake, prompts()), [case], runs=1)
         assert report.label == NOT_EVIDENCE
         assert report.to_dict()["label"] == NOT_EVIDENCE
+
+
+def test_T5_10_only_a_provider_adapter_is_a_model_evaluation(tmp_path: Path) -> None:
+    class Adapter(FakeLLM):
+        """Stands in for a provider adapter, to reach the other label."""
+
+    case = one_case(tmp_path, extract_record(), Task.EXTRACT_MOMENT)
+    adapter = Adapter()
+    adapter.script(Task.CLASSIFY_INTENT, {"intents": ["PH-INTENT-1"]})
+    adapter.script(Task.EXTRACT_MOMENT, GOOD)
+    adapter.script(Task.PROPOSE_TAGS, {"event_type": None})
+    client = LLMClient(adapter, prompts())
+    assert run_cases(client, [case], runs=1).label == NOT_EVIDENCE
+    Adapter.__module__ = "app.llm.providers.example"
+    assert run_cases(client, [case], runs=1).label == MODEL_RUN
 
 
 def test_T5_10_report_has_no_text(tmp_path: Path, capfd: pytest.CaptureFixture[str]) -> None:
