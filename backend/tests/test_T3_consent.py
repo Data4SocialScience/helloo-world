@@ -16,6 +16,9 @@ Guarantees, in this file's order:
    failed save leaves the step not done (AC09).
 4. A changed wording (database): asks for agreement again, deletes nothing,
    keeps every earlier agreement, and `first_accepted_at` survives.
+5. Saving off without accepting changed wording (database; founder, 26 Dec
+   2026): off needs every item accepted once, on needs the current versions.
+6. Two storage choices at the same moment (database).
 
 Synthetic data only. Wording is placeholder markers, never invented copy.
 """
@@ -24,6 +27,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from typing import Any
 
 import pytest
@@ -38,10 +42,12 @@ from tests.t3_support import (
     contract,
     database,
     family_of,
+    lock_waiters,
     service_login,
     sha256_hex,
     storage_text_version,
     unreachable,
+    wait_until,
 )
 
 ITEM_KEYS = ["adult_caregiver", "provider_notice", "not_medical"]
@@ -548,3 +554,99 @@ def test_T3_new_keeping_period_is_a_new_storage_wording(login: str, api: Any) ->
     assert wording["raw_text_period"] == "P400D"
     assert wording["text_version"] == storage_text_version(wording["on"], wording["off"], "P400D")
     assert longer.session()["next_step"] == "storage"
+
+
+# --- 5. Saving off without accepting changed wording (database) --------------
+
+
+def _item_changed(login: str, parent: Parent) -> Parent:
+    wording = _changed(items={"provider_notice": "[POLICY_COPY: PROVIDER_NOTICE_V2]"})
+    return parent.with_api(client(database=database(login), wording=wording))
+
+
+@pytest.mark.database
+def test_T3_off_allowed_after_an_item_wording_changed_and_on_refused(login: str, api: Any) -> None:
+    parent = started(api)
+    parent.accept()
+    parent.choose(True)
+    items = stored_items(parent)
+    first = stored_choices(parent)
+    changed = _item_changed(login, parent)
+    assert changed.session()["next_step"] == "consent"
+    wording = changed.consent()["storage_wording"]["text_version"]
+
+    off = changed.choose(False, 1, wording)
+    assert off.status_code == 200, off.text
+    assert_schema(off.json(), "Consent")
+    assert off.json()["storage"]["storage_on"] is False
+    assert stored_choices(changed) == [
+        (1, True, first[0][2], False),
+        (2, False, wording, True),
+    ]
+    # Nothing deleted, and the changed item still waits for agreement.
+    assert stored_items(changed) == items
+    assert changed.session()["next_step"] == "consent"
+
+    assert_error(changed.choose(True, 2, wording), 403, "not_allowed", "consent_required")
+    assert len(stored_choices(changed)) == 2
+    assert changed.accept(["provider_notice"]).status_code == 200
+    assert changed.choose(True, 2, wording).status_code == 200
+
+
+@pytest.mark.database
+def test_T3_off_after_changes_still_needs_the_current_storage_wording(login: str, api: Any) -> None:
+    parent = started(api)
+    parent.accept()
+    parent.choose(True)
+    changed = _item_changed(login, parent)
+    assert_error(changed.choose(False, 1, STALE), 409, "conflict", "text_changed")
+    assert len(stored_choices(changed)) == 1
+
+
+@pytest.mark.database
+@pytest.mark.parametrize("accepted", [[], ITEM_KEYS[:2]], ids=["none", "some"])
+def test_T3_off_refused_for_a_parent_who_never_accepted(
+    login: str, api: Any, accepted: list[str]
+) -> None:
+    parent = started(api)
+    if accepted:
+        assert parent.accept(accepted).status_code == 200
+    for who in (parent, _item_changed(login, parent)):
+        assert_error(who.choose(False), 403, "not_allowed", "consent_required")
+    assert stored_choices(parent) == []
+
+
+# --- 6. Two storage choices at the same moment (database) --------------------
+
+
+@pytest.mark.database
+@pytest.mark.parametrize("read", [None, 1], ids=["first-choice", "later-choice"])
+def test_T3_two_storage_choices_at_once_record_one(api: Any, read: int | None) -> None:
+    """A held lock lets both requests read the same version and stops their
+    writes until both are waiting."""
+    from tests.t2_support import connect
+
+    parent = started(api)
+    parent.accept()
+    wording = parent.consent()["storage_wording"]["text_version"]
+    if read is not None:
+        assert parent.choose(True, None, wording).status_code == 200
+    results: list[Any] = []
+
+    def choose(storage_on: bool) -> None:
+        results.append(parent.with_api(api).choose(storage_on, read, wording))
+
+    threads = [threading.Thread(target=choose, args=(on,)) for on in (True, False)]
+    baseline = lock_waiters()
+    with connect() as db, db.transaction():
+        db.execute("LOCK TABLE family.consent IN EXCLUSIVE MODE")
+        for thread in threads:
+            thread.start()
+        wait_until(lambda: lock_waiters() >= baseline + 2)
+    for thread in threads:
+        thread.join(30)
+    assert sorted(r.status_code for r in results) == [200, 409], [r.text for r in results]
+    assert_error(next(r for r in results if r.status_code == 409), 409, "conflict", "stale_version")
+    choices = stored_choices(parent)
+    assert [c[0] for c in choices] == list(range(1, (read or 0) + 2))
+    assert [c[3] for c in choices].count(True) == 1

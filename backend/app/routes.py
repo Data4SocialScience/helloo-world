@@ -155,6 +155,10 @@ def _items_accepted(services: Services, record: records.ConsentRecord) -> bool:
     )
 
 
+def _items_ever_accepted(services: Services, record: records.ConsentRecord) -> bool:
+    return all(record.first_accepted_at(key) is not None for key in services.wording.items)
+
+
 def _storage_current(services: Services, record: records.ConsentRecord) -> bool:
     return record.choice is not None and record.choice.wording_version == storage_version(
         services.wording, _period(services)
@@ -310,8 +314,11 @@ def choose_storage(
             with _transaction(services, conn, scope) as tx:
                 record = records.read_consent(tx)
                 # The required items come first; the choice itself may be new.
+                # Off needs each accepted once, in any version, so it never
+                # waits for changed wording (founder, 26 Dec 2026).
+                accepted = _items_accepted if body.storage_on else _items_ever_accepted
                 blocked = refusal(
-                    items_accepted=_items_accepted(services, record),
+                    items_accepted=accepted(services, record),
                     storage_on=body.storage_on,
                     storage_wording_current=True,
                     needs_storage=False,
