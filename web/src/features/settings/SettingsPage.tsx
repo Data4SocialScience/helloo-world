@@ -118,6 +118,8 @@ interface SavingNowProps {
 function SavingNow({ consent, notChanged, onTurnOff }: SavingNowProps) {
   const { session } = useParent();
   const { storage, storage_wording } = consent;
+  // Only for saving on. Off never waits for new wording (founder, 26 December
+  // 2026, for now; the legal reviewer confirms before launch).
   const mustAgreeFirst = session.next_step === "consent";
   if (storage.storage_on === null) {
     return (
@@ -138,8 +140,6 @@ function SavingNow({ consent, notChanged, onTurnOff }: SavingNowProps) {
           <Link className="button" to={mustAgreeFirst ? CONSENT : SAVING}>
             {WORDS.turnSavingOn}
           </Link>
-        ) : mustAgreeFirst ? (
-          <p className="hint">{WORDS.agreeBeforeChanging}</p>
         ) : (
           <Button kind="other" onClick={onTurnOff}>
             {WORDS.turnSavingOff}

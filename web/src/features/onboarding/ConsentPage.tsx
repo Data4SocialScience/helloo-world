@@ -15,15 +15,18 @@ import { DeleteAccount } from "./DeleteAccount";
  * server's, so adding or removing one needs no new screen.
  */
 export function ConsentPage() {
-  const { api, who, account } = useParent();
+  const { api, who, account, session } = useParent();
   const { data, waiting, again } = useLoad(api.getConsent);
   const [justChanged, setJustChanged] = useState(false);
   const [declined, setDeclined] = useState(false);
 
   if (declined) {
+    // Settings opens only for a parent who has agreed to everything before.
+    const agreedBefore = data?.items.every((item) => item.first_accepted_at) === true;
     return (
       <Page title={WORDS.declinedTitle}>
         <p>{WORDS.declinedText}</p>
+        {agreedBefore && session.storage_on && <p>{WORDS.declinedLater}</p>}
         <div className="actions">
           <Button
             onClick={() => {
@@ -32,6 +35,11 @@ export function ConsentPage() {
           >
             {WORDS.readAgain}
           </Button>
+          {agreedBefore && (
+            <Link className="button other" to={SETTINGS}>
+              {WORDS.settingsTitle}
+            </Link>
+          )}
         </div>
         <DeleteAccount />
       </Page>
