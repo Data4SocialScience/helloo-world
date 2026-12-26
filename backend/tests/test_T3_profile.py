@@ -193,9 +193,6 @@ REFUSED_ALIASES: list[tuple[str, str]] = [
     ("empty", ""),
     ("one-space", " "),
     ("only-spaces", "   "),
-    ("leading-space", " Bee"),
-    ("trailing-space", "Bee "),
-    ("two-spaces", "Bee  Ann"),
     ("no-break-space", "Bee\u00a0Ann"),
     ("em-space", "Bee\u2003Ann"),
     ("ideographic-space", "Bee\u3000Ann"),
@@ -244,6 +241,24 @@ def test_T3_F01_AC11_nickname_refused(alias: str) -> None:
     from app import children
 
     assert children.tidy_alias(alias, 40) is None
+
+
+# The contract's Alias: stored "NFC, trimmed, single spaces". Ordinary spaces
+# (U+0020) at the ends or in a row are tidied, not refused; any other space is.
+TIDIED_ALIASES = [
+    (" Bee", "Bee"),
+    ("Bee ", "Bee"),
+    ("Bee  Ann", "Bee Ann"),
+    ("  Mary   Jane  ", "Mary Jane"),
+    ("b" * 40 + "  ", "b" * 40),
+]
+
+
+@pytest.mark.parametrize("alias, stored", TIDIED_ALIASES, ids=[ascii(a) for a, _ in TIDIED_ALIASES])
+def test_T3_F01_AC11_ordinary_spaces_are_tidied(alias: str, stored: str) -> None:
+    from app import children
+
+    assert children.tidy_alias(alias, 40) == stored
 
 
 def test_T3_F01_AC11_nickname_is_normalised_then_counted() -> None:
@@ -928,7 +943,7 @@ def test_T3_retry_sent_twice_at_once_is_one_child(api: Any) -> None:
 
 
 @pytest.mark.database
-@pytest.mark.parametrize("second", ["Bee", "bee", "BEE"])
+@pytest.mark.parametrize("second", ["Bee", "bee", "BEE", " bee "])
 def test_T3_F01_A07_nickname_taken_in_the_family(api: Any, second: str) -> None:
     parent = onboarded(api)
     add(parent, child())
@@ -972,8 +987,28 @@ def test_T3_F01_A07_rename_to_a_taken_nickname(api: Any) -> None:
 @pytest.mark.database
 @pytest.mark.parametrize(
     "alias",
-    ["", " Bee", "Bee  Ann", "Bee\nAnn", "<b>Bee</b>", "B\u200bee", "Bee\ufe0f", "b" * 41],
-    ids=["empty", "space", "two-spaces", "line", "markup", "zero-width", "selector", "long"],
+    [
+        "",
+        "   ",
+        "\u00a0Bee",
+        "Bee\u2003Ann",
+        "Bee\nAnn",
+        "<b>Bee</b>",
+        "B\u200bee",
+        "Bee\ufe0f",
+        "b" * 41,
+    ],
+    ids=[
+        "empty",
+        "only-spaces",
+        "no-break-space",
+        "em-space",
+        "line",
+        "markup",
+        "zero-width",
+        "selector",
+        "long",
+    ],
 )
 def test_T3_F01_AC11_refused_nickname_writes_nothing(api: Any, alias: str) -> None:
     parent = onboarded(api)
@@ -994,6 +1029,12 @@ def test_T3_F01_AC11_nickname_is_stored_normalised(api: Any) -> None:
     assert got["alias"] == "Zo\u00eb"
     assert stored_children(parent)[0][1] == "Zo\u00eb"
     assert add(parent, child(alias="O\u2019Neil"))["alias"] == "O\u2019Neil"
+    assert add(parent, child(alias=" Mary   Jane "))["alias"] == "Mary Jane"
+    assert sorted(row[1] for row in stored_children(parent)) == [
+        "Mary Jane",
+        "O\u2019Neil",
+        "Zo\u00eb",
+    ]
 
 
 @pytest.mark.database
