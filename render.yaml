@@ -89,6 +89,9 @@ services:
         sync: false
       - key: P_DEFAULT_PROMPT_HOURS
         sync: false
+      # DECISION_PENDING: D01
+      - key: P_PILOT_COUNTRIES
+        sync: false
       # SR-18: false wherever real families use the app
       - key: ALLOW_PLACEHOLDERS
         sync: false

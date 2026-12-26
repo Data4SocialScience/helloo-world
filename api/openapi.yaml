@@ -226,8 +226,6 @@ paths:
   /api/settings:
     get:
       operationId: getSettings
-      x-status: planned
-      x-task: T3 PR 3
       summary: Country, check-ins, prompt hours and time zone (F01-S04, S09)
       description: >-
         Needs a family and every required item accepted at least once, in
@@ -249,8 +247,6 @@ paths:
           $ref: '#/components/responses/Unavailable'
     put:
       operationId: putSettings
-      x-status: planned
-      x-task: T3 PR 3
       summary: Save settings
       description: >-
         Sends the version read; a stale version returns 409 `conflict`.
@@ -284,8 +280,6 @@ paths:
   /api/onboarding/skip:
     post:
       operationId: skipOnboardingStep
-      x-status: planned
-      x-task: T3 PR 3
       summary: Skip the preferences or the add-a-child step (F01-A05)
       description: A skipped step is not asked again at the next sign-in.
       requestBody:
@@ -312,8 +306,6 @@ paths:
   /api/children:
     get:
       operationId: listChildren
-      x-status: planned
-      x-task: T3 PR 3
       summary: The family's children
       parameters:
         - $ref: '#/components/parameters/Limit'
@@ -335,8 +327,6 @@ paths:
           $ref: '#/components/responses/Unavailable'
     post:
       operationId: createChild
-      x-status: planned
-      x-task: T3 PR 3
       summary: Add a child (F01-S05)
       description: >-
         Exactly three facts: nickname, birth year and birth month (F01-AC08).
@@ -380,8 +370,6 @@ paths:
   /api/children/{child_id}:
     patch:
       operationId: updateChild
-      x-status: planned
-      x-task: T3 PR 3
       summary: Correct a child's nickname or birth month and year (F01-S08)
       description: >-
         Sends the version read. A stale version returns 409 `conflict` with

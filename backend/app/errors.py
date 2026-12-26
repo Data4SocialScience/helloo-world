@@ -38,6 +38,11 @@ _MESSAGES: dict[str, str] = {
     "storage_off": "Saving is off.",
     "time_zone_unknown": "That time zone is not recognised.",
     "conflict": "This changed since you read it. Please look again.",
+    "alias_invalid": "Use letters, numbers, spaces, hyphens or apostrophes for the nickname.",
+    "alias_taken": "You already have a child with this nickname.",
+    "age_out_of_range": "This version covers children aged 5 to 15.",
+    "id_reused": "This could not be saved. Please try again.",
+    "not_found": "That could not be found.",
     "text_changed": "The wording has changed. Please read it again.",
     "sign_in_unavailable": "Sign-in cannot be checked just now. Please try again shortly.",
     "storage_unavailable": "Your information cannot be reached just now. Please try again shortly.",
@@ -46,7 +51,12 @@ _MESSAGES: dict[str, str] = {
 
 class ApiError(Exception):
     def __init__(
-        self, code: Code, reason: str | None = None, fields: list[str] | None = None
+        self,
+        code: Code,
+        reason: str | None = None,
+        fields: list[str] | None = None,
+        *,
+        current: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(reason or code)
         self.status = STATUS[code]
@@ -56,6 +66,8 @@ class ApiError(Exception):
             body["reason"] = reason
         if fields:
             body["fields"] = [{"field": name, "message": message} for name in fields[:20]]
+        if current is not None:  # ChildConflict: what is saved now
+            body["current"] = current
         if self.status == 503:
             body["retry_after"] = RETRY_AFTER_S
         self.body = body

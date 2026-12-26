@@ -246,6 +246,7 @@ the value is never logged.
 | `P_ALIAS_MAX_CHARS` | Integer above zero | Nickname limit |
 | `P_RETENTION_RAW_TEXT` | ISO 8601 duration in days and smaller, above zero and at most `P36500D` (D06 not decided; the bound is only what a date can hold) | Keeping period in the storage wording. **Changing it is a wording change: every parent is asked to choose storage again** |
 | `P_DEFAULT_PROMPT_HOURS` | `HH:MM-HH:MM`, start before end | New families' prompt hours |
+| `P_PILOT_COUNTRIES` | ISO 3166-1 alpha-2 codes separated by commas, such as `NZ,IE` (D01 not decided) | Countries with verified safety contacts. A parent may still declare any country; guidance never depends on it |
 | `ALLOW_PLACEHOLDERS` | `true` or `false` | Whether placeholder, synthetic or unapproved content may be served (AGENTS.md §3 rule 8, SR-18). `true` only in local runs, tests and staging; **`false` wherever real families use the app** |
 
 ## Content check at start (SR-18)

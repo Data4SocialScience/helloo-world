@@ -23,6 +23,8 @@ import psycopg
 from psycopg.conninfo import conninfo_to_dict
 from pydantic import BaseModel, ConfigDict
 
+from app.countries import COUNTRY_CODES
+
 Kind = Literal["missing", "unparseable", "out_of_range", "relation"]
 
 
@@ -67,6 +69,7 @@ class Settings(BaseModel):
     alias_max_chars: int
     retention_raw_text: timedelta  # DECISION_PENDING: D06
     default_prompt_hours: tuple[time, time]
+    pilot_countries: frozenset[str]  # DECISION_PENDING: D01
     # Content (AGENTS.md section 3 rule 8; SR-18): whether placeholder,
     # synthetic or unapproved content may be served. False wherever real
     # families use the app.
@@ -85,6 +88,7 @@ TEXT = "text"
 URL = "url"
 CONNINFO = "conninfo"
 HOURS = "hours"
+COUNTRIES = "countries"
 
 # setting -> (field, type)
 SR24_SETTINGS: dict[str, tuple[str, str]] = {
@@ -113,6 +117,7 @@ T3_SETTINGS: dict[str, tuple[str, str]] = {
     "P_RETENTION_RAW_TEXT": ("retention_raw_text", DURATION),  # DECISION_PENDING: D06
     "P_DEFAULT_PROMPT_HOURS": ("default_prompt_hours", HOURS),
     "ALLOW_PLACEHOLDERS": ("allow_placeholders", BOOLEAN),
+    "P_PILOT_COUNTRIES": ("pilot_countries", COUNTRIES),  # DECISION_PENDING: D01
 }
 INFRASTRUCTURE: dict[str, tuple[str, str]] = {
     "QUEUE_VOLUME_PATH": ("queue_volume_path", ABSOLUTE_PATH),
@@ -152,6 +157,10 @@ def _ordered_hours(v: object) -> bool:
     return isinstance(v, tuple) and v[0] < v[1]
 
 
+def _known_countries(v: object) -> bool:
+    return isinstance(v, frozenset) and v <= frozenset(COUNTRY_CODES)
+
+
 # Standalone ranges: setting -> (check, rule text)
 _RANGES: dict[str, tuple[Callable[[object], bool], str]] = {
     "P_ADMITTING_PROCESSES": (_between(1, 1), "exactly 1 (D46)"),  # DECISION_PENDING: D46
@@ -167,8 +176,10 @@ _RANGES: dict[str, tuple[Callable[[object], bool], str]] = {
     "P_ALIAS_MAX_CHARS": (_between(1, None), "greater than zero"),
     "P_RETENTION_RAW_TEXT": (_keeping_period, "greater than zero and at most P36500D"),
     "P_DEFAULT_PROMPT_HOURS": (_ordered_hours, "start before end"),
+    "P_PILOT_COUNTRIES": (_known_countries, "ISO 3166-1 alpha-2 codes only"),
 }
 
+_COUNTRIES_RE = re.compile(r"[A-Z]{2}(,[A-Z]{2})*")
 _INTEGER_RE = re.compile(r"-?[0-9]+")
 # ISO 8601 durations with days, hours, minutes and seconds only (proposal P5):
 # years and months have no fixed length; weeks are written as days.
@@ -200,6 +211,7 @@ _TYPE_RULES = {
     URL: "an http or https address with a host and nothing after it",
     CONNINFO: "a PostgreSQL connection string",
     HOURS: "two times of day as HH:MM-HH:MM",
+    COUNTRIES: "two-letter country codes separated by commas",
 }
 
 
@@ -260,6 +272,8 @@ def _parse_or_raise(name: str, kind: str, raw: str) -> object | None:
             return None
         h1, m1, h2, m2 = (int(part) for part in m.groups())
         return (time(h1, m1), time(h2, m2))
+    if kind == COUNTRIES:
+        return frozenset(raw.split(",")) if _COUNTRIES_RE.fullmatch(raw) else None
     raise AssertionError(f"unknown setting type {kind}")
 
 
