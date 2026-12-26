@@ -1,0 +1,304 @@
+// The only file that uses Supabase's client. The browser calls the sign-in
+// service for signing in and nothing else (founder record 17). The client keeps
+// the sign-in in this browser's storage, renews it, and keeps tabs in step.
+import {
+  AuthClient,
+  isAuthApiError,
+  isAuthRefreshDiscardedError,
+  isAuthRetryableFetchError,
+  isAuthSessionMissingError,
+  type AuthError,
+  type Session,
+} from "@supabase/auth-js";
+import { GOOGLE_RETURN_PAGE, type GoogleReturn } from "./google";
+import { SIGN_IN_STORAGE_KEY, type SignInSettings } from "./settings";
+
+/** Who signed in. The client also holds a name and photo after Google: never read them. */
+export interface Who {
+  id: string;
+  email: string;
+}
+
+export type SendCodeResult = "sent" | "bad_email" | "too_many" | "unavailable";
+export type CheckCodeResult = "signed_in" | "wrong" | "too_many" | "unavailable";
+export type GoogleResult = "signed_in" | "cancelled" | "failed";
+
+/** The pass for one account's request to our API, or why there is none. */
+export type Pass =
+  | { state: "ready"; token: string }
+  /** The sign-in has ended, so the parent must sign in again. */
+  | { state: "ended" }
+  /** The service could not be reached. This is not an ended sign-in. */
+  | { state: "unavailable" }
+  /** Someone else is signed in on this device now. */
+  | { state: "someone_else"; who: Who };
+
+export type SignInChange =
+  | { kind: "signed_in"; who: Who }
+  /** `onPurpose` is false when the service refused to renew the sign-in. */
+  | { kind: "signed_out"; onPurpose: boolean };
+
+export interface SignIn {
+  /** Who is signed in on this device when the page opens. */
+  current: () => Promise<Who | "nobody" | "ended" | "unavailable">;
+  onChange: (listener: (change: SignInChange) => void) => void;
+  sendCode: (email: string) => Promise<SendCodeResult>;
+  checkCode: (email: string, code: string) => Promise<CheckCodeResult>;
+  /** The address that starts a Google sign-in, or null when it can't be made. */
+  googleAddress: () => Promise<string | null>;
+  /** Finishes a Google sign-in on the return page. */
+  finishGoogle: (back: GoogleReturn) => Promise<GoogleResult>;
+  /** Called when the separate Google window has finished, in the page that waits. */
+  onGoogleWindow: (listener: (result: GoogleResult) => void) => () => void;
+  /** The pass for `accountId`. After our server refused one, name it to get another. */
+  passFor: (accountId: string, refusedToken?: string) => Promise<Pass>;
+  /** Ends this device's sign-in. `onPurpose` also clears every other open tab. */
+  signOutHere: (onPurpose: boolean) => Promise<void>;
+  /**
+   * Ends every sign-in of `accountId`, this device's too. "failed" leaves this
+   * device signed in; "not_signed_in" has already been told to the listeners.
+   */
+  signOutEverywhere: (accountId: string) => Promise<"done" | "failed" | "not_signed_in">;
+  close: () => void;
+}
+
+/** Tells the parent's other open tabs what the client's own events cannot. */
+const TABS_CHANNEL = "parvarish-tabs";
+
+const GOOGLE_RESULTS: readonly GoogleResult[] = ["signed_in", "cancelled", "failed"];
+
+const whoOf = ({ user }: Session): Who => ({ id: user.id, email: user.email ?? "" });
+
+/** No usable answer came, so nothing is known about the sign-in itself. */
+function isUnreachable(error: AuthError): boolean {
+  // The service says the sign-in is gone; or another tab changed it meanwhile.
+  if (isAuthSessionMissingError(error) || isAuthRefreshDiscardedError(error)) {
+    return false;
+  }
+  return isAuthRetryableFetchError(error) || !isAuthApiError(error) || error.status >= 500;
+}
+
+/** False too when the browser allows no storage; the client then uses memory. */
+function hasStoredSignIn(): boolean {
+  try {
+    return localStorage.getItem(SIGN_IN_STORAGE_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The client deletes the sign-in when a renewal fails with anything but the
+ * handful of server errors it knows: also after "too many requests", or a web
+ * page from a firewall or a café's sign-on. Only the sign-in service's own
+ * refusal may do that, so every other failure is passed on as a 503. The client
+ * then keeps the sign-in and tries again.
+ *
+ * It also takes some refusals to sign out everywhere for a success, although
+ * no device was signed out. Those become a 503 too.
+ */
+async function fetchForClient(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const response = await fetch(input, init);
+  const { searchParams } = new URL(input instanceof Request ? input.url : input);
+  if (response.ok) {
+    return response;
+  }
+  if (searchParams.get("scope") === "global") {
+    return new Response(null, { status: 503 });
+  }
+  if (searchParams.get("grant_type") !== "refresh_token") {
+    return response;
+  }
+  const isJson = response.headers.get("Content-Type")?.includes("application/json") === true;
+  const isRefusal = isJson && response.status < 500 && ![408, 425, 429].includes(response.status);
+  return isRefusal ? response : new Response(null, { status: 503 });
+}
+
+export function createSignIn({ address, key }: SignInSettings): SignIn {
+  /** The client removes a refused sign-in while it starts, without a word to us. */
+  const hadSignIn = hasStoredSignIn();
+  const client = new AuthClient({
+    url: `${address}/auth/v1`,
+    headers: { apikey: key },
+    storageKey: SIGN_IN_STORAGE_KEY,
+    flowType: "pkce",
+    // Our one return page finishes a Google sign-in itself.
+    detectSessionInUrl: false,
+    fetch: fetchForClient,
+  });
+  const tabs = new BroadcastChannel(TABS_CHANNEL);
+  const listeners = new Set<(change: SignInChange) => void>();
+  const windowListeners = new Set<(result: GoogleResult) => void>();
+  const tell = (change: SignInChange) => {
+    for (const listener of listeners) {
+      listener(change);
+    }
+  };
+  /** Set while this tab signs out; called as soon as the device is clear. */
+  let deviceCleared: (() => void) | null = null;
+
+  // The callback must not wait for the client: it would wait for itself.
+  client.onAuthStateChange((event, session) => {
+    if (event === "SIGNED_OUT") {
+      if (deviceCleared) {
+        deviceCleared();
+      } else {
+        tell({ kind: "signed_out", onPurpose: false });
+      }
+    } else if (event !== "INITIAL_SESSION" && session) {
+      tell({ kind: "signed_in", who: whoOf(session) });
+    }
+  });
+  // A sign-out on purpose and a refused renewal send other tabs the same event.
+  // Only the first may clear what a parent has typed there.
+  tabs.onmessage = ({ data }: MessageEvent<unknown>) => {
+    if (data === "signed-out") {
+      tell({ kind: "signed_out", onPurpose: true });
+    }
+    const result = GOOGLE_RESULTS.find((one) => data === `google ${one}`);
+    if (result) {
+      for (const listener of windowListeners) {
+        listener(result);
+      }
+    }
+  };
+
+  async function passFor(accountId: string, refusedToken?: string): Promise<Pass> {
+    let { data, error } = await client.getSession();
+    if (data.session && data.session.access_token === refusedToken) {
+      const renewed = await client.refreshSession();
+      error = renewed.error;
+      // Whatever the renewal says, what is stored now decides: another tab may
+      // have renewed at the same moment, or signed in as someone else.
+      if (!error || !isUnreachable(error)) {
+        ({ data } = await client.getSession());
+      }
+      if (data.session?.access_token === refusedToken) {
+        return { state: error && isUnreachable(error) ? "unavailable" : "ended" };
+      }
+    }
+    if (!data.session) {
+      // The client does not always announce a refused renewal, so look here.
+      return { state: error && isUnreachable(error) ? "unavailable" : "ended" };
+    }
+    const who = whoOf(data.session);
+    return who.id === accountId
+      ? { state: "ready", token: data.session.access_token }
+      : { state: "someone_else", who };
+  }
+
+  return {
+    async current() {
+      const { data, error } = await client.getSession();
+      if (data.session) {
+        return whoOf(data.session);
+      }
+      if (error && isUnreachable(error)) {
+        return "unavailable";
+      }
+      return hadSignIn ? "ended" : "nobody";
+    },
+
+    onChange(listener) {
+      listeners.add(listener);
+    },
+
+    async sendCode(email) {
+      const { error } = await client.signInWithOtp({ email });
+      if (!error) {
+        return "sent";
+      }
+      if (isAuthApiError(error) && error.status === 429) {
+        return "too_many";
+      }
+      const isBadEmail =
+        error.code === "email_address_invalid" || error.code === "validation_failed";
+      return isBadEmail ? "bad_email" : "unavailable";
+    },
+
+    async checkCode(email, code) {
+      const { error } = await client.verifyOtp({ email, token: code, type: "email" });
+      if (!error) {
+        return "signed_in";
+      }
+      if (isUnreachable(error)) {
+        return "unavailable";
+      }
+      return error.status === 429 ? "too_many" : "wrong";
+    },
+
+    async googleAddress() {
+      const { data, error } = await client.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: `${window.location.origin}${GOOGLE_RETURN_PAGE}`,
+          // Families share devices, so Google always asks which account.
+          queryParams: { prompt: "select_account" },
+          skipBrowserRedirect: true,
+        },
+      });
+      return error ? null : data.url;
+    },
+
+    async finishGoogle({ result: returned, code, inWindow }) {
+      let result: GoogleResult = returned === "cancelled" ? "cancelled" : "failed";
+      if (code !== undefined) {
+        const { error } = await client.exchangeCodeForSession(code);
+        result = error ? "failed" : "signed_in";
+      }
+      if (inWindow) {
+        tabs.postMessage(`google ${result}`);
+      }
+      return result;
+    },
+
+    onGoogleWindow(listener) {
+      windowListeners.add(listener);
+      return () => windowListeners.delete(listener);
+    },
+
+    passFor,
+
+    async signOutEverywhere(accountId) {
+      const pass = await passFor(accountId);
+      if (pass.state === "someone_else") {
+        tell({ kind: "signed_in", who: pass.who });
+      } else if (pass.state === "ended") {
+        tell({ kind: "signed_out", onPurpose: false });
+      }
+      if (pass.state !== "ready") {
+        return pass.state === "unavailable" ? "failed" : "not_signed_in";
+      }
+      // Our own "signed out" event is no news here: the answer decides.
+      deviceCleared = () => undefined;
+      const { error } = await client.signOut({ scope: "global" });
+      deviceCleared = null;
+      if (error) {
+        return "failed";
+      }
+      tabs.postMessage("signed-out");
+      return "done";
+    },
+
+    async signOutHere(onPurpose) {
+      if (onPurpose) {
+        // Before the client's own event, so that other tabs know which kind it is.
+        tabs.postMessage("signed-out");
+      }
+      // The client clears this device before it tells the service, so a slow or
+      // unreachable service does not keep the parent waiting.
+      const cleared = new Promise<void>((resolve) => {
+        deviceCleared = resolve;
+      });
+      // The default scope would sign the parent out on every device.
+      await Promise.race([cleared, client.signOut({ scope: "local" })]);
+      deviceCleared = null;
+    },
+
+    close() {
+      listeners.clear();
+      tabs.close();
+      void client.dispose();
+    },
+  };
+}
