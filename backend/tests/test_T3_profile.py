@@ -615,6 +615,8 @@ def test_T3_F01_AC01_saving_gate(operation: str, state: str, api: Any, login: st
         # updateChild names a child that does not exist: past the gate, 404.
         expected = {"createChild": 201, "updateChild": 404}.get(operation, 200)
         assert response.status_code == expected, response.text
+        if expected == 404:  # the contract's answer, not a missing route's
+            assert_error(response, 404, "not_found")
         return
     assert_error(response, 403, "not_allowed", reason)
     if state != "no-account":
