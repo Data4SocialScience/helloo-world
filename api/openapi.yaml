@@ -132,6 +132,8 @@ paths:
         until then the same refusal applies. In both cases nothing is
         deleted, earlier agreements stay recorded with their dates, and
         Settings, sign-out, account deletion and Urgent help stay available.
+        Turning saving off never waits for agreement to changed wording (see
+        `chooseStorage`; founder, 26 Dec 2026).
       responses:
         '200':
           description: Items, wording and current choices.
@@ -183,7 +185,14 @@ paths:
       operationId: chooseStorage
       summary: Choose saving on or off (F01-S03, F06-S02)
       description: >-
-        Needs a family and the required items accepted. Records the choice
+        Needs a family. Saving on needs every required item accepted in its
+        current version. Saving off needs every required item accepted at
+        least once, in any version: a parent who agreed before a wording
+        change can turn saving off while the changed wording waits for their
+        agreement (founder, 26 Dec 2026, for now; the legal reviewer confirms
+        before launch). Otherwise 403 `consent_required`. Either choice is
+        made under the current storage wording, whose `text_version` it
+        sends (409 `text_changed` if that has changed). Records the choice
         with its time and the version of the storage wording shown, as a new
         consent version that supersedes the previous one. Every choice
         carries its own wording version, so turning saving off and on again
@@ -217,8 +226,6 @@ paths:
   /api/settings:
     get:
       operationId: getSettings
-      x-status: planned
-      x-task: T3 PR 3
       summary: Country, check-ins, prompt hours and time zone (F01-S04, S09)
       description: >-
         Needs a family and every required item accepted at least once, in
@@ -240,8 +247,6 @@ paths:
           $ref: '#/components/responses/Unavailable'
     put:
       operationId: putSettings
-      x-status: planned
-      x-task: T3 PR 3
       summary: Save settings
       description: >-
         Sends the version read; a stale version returns 409 `conflict`.
@@ -275,8 +280,6 @@ paths:
   /api/onboarding/skip:
     post:
       operationId: skipOnboardingStep
-      x-status: planned
-      x-task: T3 PR 3
       summary: Skip the preferences or the add-a-child step (F01-A05)
       description: A skipped step is not asked again at the next sign-in.
       requestBody:
@@ -303,8 +306,6 @@ paths:
   /api/children:
     get:
       operationId: listChildren
-      x-status: planned
-      x-task: T3 PR 3
       summary: The family's children
       parameters:
         - $ref: '#/components/parameters/Limit'
@@ -326,8 +327,6 @@ paths:
           $ref: '#/components/responses/Unavailable'
     post:
       operationId: createChild
-      x-status: planned
-      x-task: T3 PR 3
       summary: Add a child (F01-S05)
       description: >-
         Exactly three facts: nickname, birth year and birth month (F01-AC08).
@@ -371,8 +370,6 @@ paths:
   /api/children/{child_id}:
     patch:
       operationId: updateChild
-      x-status: planned
-      x-task: T3 PR 3
       summary: Correct a child's nickname or birth month and year (F01-S08)
       description: >-
         Sends the version read. A stale version returns 409 `conflict` with
