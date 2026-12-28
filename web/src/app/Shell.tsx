@@ -1,4 +1,4 @@
-import { useEffect, useRef, type MouseEvent } from "react";
+import { useLayoutEffect, useRef, type MouseEvent } from "react";
 import { SignInPrompt } from "../features/sign-in/SignInPrompt";
 import { Navigate, Outlet, useLocation } from "react-router";
 import { useAccount, useAccountState } from "../account/use-account";
@@ -19,8 +19,8 @@ export function Shell() {
 
   // AX-01: a new page starts at its heading, as a page load would, so keyboard
   // and screen-reader users are not left where the old page was. The first
-  // page is left to the browser.
-  useEffect(() => {
+  // page is left to the browser. As the page is drawn, as in Page.
+  useLayoutEffect(() => {
     const before = shown.current;
     shown.current = { pathname, status };
     const isBack = before.status === "unavailable" && status !== "unavailable";

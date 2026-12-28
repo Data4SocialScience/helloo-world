@@ -202,6 +202,8 @@ export const test = base.extend<Fixtures>({
   page: async ({ page, baseURL }, provide) => {
     const problems = watchPage(page, baseURL, SIGN_IN_PATHS);
     await provide(page);
+    // A request may still be on its way when a test ends.
+    await page.context().unrouteAll({ behavior: "ignoreErrors" });
     expect(problems, "requests outside the app, and console errors").toEqual([]);
   },
 });

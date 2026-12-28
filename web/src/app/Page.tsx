@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { WORDS } from "../copy/words";
 
 export const PRODUCT_NAME = "Parvarish";
@@ -19,7 +19,9 @@ export function Page({ title, step, children }: PageProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   const shownTitle = useRef(title);
 
-  useEffect(() => {
+  // As the page is drawn, not a moment later: what a parent or their phone types
+  // in that moment would go nowhere.
+  useLayoutEffect(() => {
     document.title = title === PRODUCT_NAME ? title : `${title} | ${PRODUCT_NAME}`;
     // The same page moved on, for example from the email to the code (AX-01).
     if (shownTitle.current !== title) {

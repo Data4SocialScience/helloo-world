@@ -133,3 +133,36 @@ test("the code step: nothing moves when a new code can be asked for", async ({ p
   await expect(page.getByRole("button", { name: "Send a new code" })).toBeVisible();
   expect(await other.boundingBox()).toEqual(before);
 });
+
+/** What had the focus at the very moment each new heading was drawn. */
+async function watchHeadings(page: Page) {
+  await page.evaluate(() => {
+    const seen: string[] = [];
+    Object.assign(window, { seen });
+    let last = document.querySelector("h1")?.textContent;
+    new MutationObserver(() => {
+      const heading = document.querySelector("h1");
+      if (heading && heading.textContent !== last) {
+        last = heading.textContent;
+        seen.push(`${last}: ${document.activeElement === heading ? "focused" : "not yet"}`);
+      }
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  });
+  return () => page.evaluate(() => (window as unknown as { seen: string[] }).seen);
+}
+
+test("the focus never moves after a step is drawn, so a code filled in at once isn't lost", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("link", { name: "Create account" }).waitFor();
+  const seen = await watchHeadings(page);
+  await page.getByRole("link", { name: "Create account" }).click();
+  await page.getByLabel("Email address").fill("fam-a@example.test");
+  await page.getByRole("button", { name: "Email me a code" }).click();
+  await expect(title(page, "Enter your code")).toBeFocused();
+  expect(await seen()).toEqual([
+    "Sign in or create an account: focused",
+    "Enter your code: focused",
+  ]);
+});
