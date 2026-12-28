@@ -18,6 +18,7 @@
     "test": "vitest run",
     "browsers:install": "playwright install --only-shell chromium webkit",
     "test:browser": "playwright test",
+    "test:real-api": "playwright test --config playwright.real-api.config.ts",
     "pictures": "npm run build && node browser-tests/pictures.ts"
   },
   "dependencies": {
