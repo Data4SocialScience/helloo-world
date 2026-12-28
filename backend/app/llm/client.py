@@ -10,7 +10,7 @@ import asyncio
 import re
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 from pydantic import BaseModel
 
@@ -136,7 +136,7 @@ class LLMClient:
             attempt = await self._attempt(request, lists, min(call_left, reply_left))
             if attempt.reason is None and budget.time_left() <= 0:
                 # Valid, but too late to use (SR-22).
-                attempt = replace(attempt, reason=FailureReason.TIMEOUT, outputs={})
+                attempt = _Attempt(FailureReason.TIMEOUT, attempt.latency_ms, answer=attempt.answer)
             self._log(call, number, attempt)
             provenance = tuple(
                 Provenance(
