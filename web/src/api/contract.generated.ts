@@ -211,6 +211,198 @@ export interface paths {
         patch: operations["updateChild"];
         trace?: never;
     };
+    "/api/admin/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Resolve the active roster entry without a family context */
+        get: operations["getStaffSession"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/cards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List latest versions and the currently serving version separately */
+        get: operations["listCards"];
+        put?: never;
+        /** Author creates a Draft or copies a published version into a new Draft */
+        post: operations["createCard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/cards/{version_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read a version with evidence, blockers and decision history */
+        get: operations["getCardVersion"];
+        /** Author replaces the editable Draft fields at the expected revision */
+        put: operations["saveCardDraft"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/cards/{version_id}/transition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply one permitted lifecycle or clinical decision to this exact version */
+        post: operations["transitionCard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find versioned questions, templates, contacts, bundle entries and rules */
+        get: operations["listReviewAssets"];
+        put?: never;
+        /** Author creates an unapproved asset version without changing its predecessor */
+        post: operations["createReviewAsset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/assets/{version_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inspect the exact asset, approval requirements and dependent versions */
+        get: operations["getReviewAsset"];
+        /** Author replaces an editable asset draft before submission */
+        put: operations["saveReviewDraft"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/assets/{version_id}/transition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit, request changes, return or approve for the next release */
+        post: operations["transitionReviewAsset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/imports/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Author validates the declared selection without writing content */
+        post: operations["checkDraftFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Author resubmits the complete checked selection for atomic Draft creation */
+        post: operations["commitDraftFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/imports/{receipt_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Author retrieves an immutable receipt by client request ID */
+        get: operations["getImportReceipt"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/draft-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Publisher reads current global and exact-version exception settings */
+        get: operations["getDraftAccess"];
+        put?: never;
+        /** Publisher appends one setting decision with a reason */
+        post: operations["changeDraftAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -402,6 +594,446 @@ export interface components {
             items: components["schemas"]["Child"][];
             next_cursor: string | null;
         };
+        /** @enum {string} */
+        StaffRole: "author" | "reviewer" | "clinical_reviewer" | "publisher" | "product_owner";
+        StaffSession: {
+            /** Format: uuid */
+            staff_id: string;
+            roles: components["schemas"]["StaffRole"][];
+            review_classes: number[];
+        };
+        StaffIssue: {
+            code: string;
+            pointer: string;
+            external_id?: string;
+            row?: number;
+            affected_cards?: string[];
+        };
+        StaffIssues: {
+            issues: components["schemas"]["StaffIssue"][];
+        };
+        /** @enum {string} */
+        CardState: "draft" | "in_review" | "approved" | "published" | "withdrawn";
+        VersionGuard: {
+            /** Format: uuid */
+            version_id: string;
+            revision: number;
+            hash: string;
+            state: components["schemas"]["CardState"];
+        };
+        /** @enum {string} */
+        WithdrawalClass: "superseded_minor" | "superseded_material" | "safety" | "evidence" | "error" | "expired_unclassified" | "expired_no_change" | "expired_material";
+        DecisionEvent: {
+            /** Format: uuid */
+            event_id: string;
+            /** @enum {string} */
+            actor: "staff" | "system";
+            /** Format: uuid */
+            staff_id?: string;
+            /** Format: date-time */
+            at: string;
+            action: string;
+            reason?: string;
+            before: components["schemas"]["CardState"];
+            after: components["schemas"]["CardState"];
+            revision: number;
+            hash: string;
+            classification?: components["schemas"]["WithdrawalClass"];
+            /** Format: uuid */
+            replacement_id?: string;
+        };
+        CardSummary: {
+            /** Format: uuid */
+            version_id: string;
+            revision: number;
+            hash: string;
+            state: components["schemas"]["CardState"];
+            /** Format: uuid */
+            card_id: string;
+            version: number;
+            title: string;
+            content_class: number;
+            placeholder: boolean;
+            synthetic: boolean;
+            held: boolean;
+            /** Format: date */
+            review_date?: string;
+            /** Format: uuid */
+            serving_version_id?: string;
+            serving_version?: number;
+        };
+        CardList: {
+            items: components["schemas"]["CardSummary"][];
+            next_cursor: string | null;
+        };
+        CardStart: {
+            title: string;
+            content_class: number;
+            age_min_months: number;
+            age_max_months: number;
+            placeholder: boolean;
+            synthetic: boolean;
+            copy_from?: components["schemas"]["VersionGuard"];
+        };
+        EvidenceLink: {
+            /** Format: uuid */
+            source_version_id: string;
+            passage: string;
+            location: string;
+        };
+        SourceView: {
+            /** Format: uuid */
+            source_version_id: string;
+            source_key: string;
+            citation: string;
+            url: string;
+            population: string;
+            limitations: string;
+            licence: string;
+            /** Format: uuid */
+            rights_revision: string;
+            flag: string;
+            decision?: string;
+            decision_reference?: string;
+            /** Format: date */
+            decided_on?: string;
+            notes?: string;
+            permitted_uses: string[];
+        };
+        CardClaim: {
+            number: number;
+            /** @enum {string} */
+            kind: "explanation" | "wording" | "action" | "caution" | "exclusion" | "uncertainty";
+            variant: components["schemas"]["Variant"];
+            wording: string;
+            locked: boolean;
+            evidence?: components["schemas"]["EvidenceLink"];
+            uses_disclosure: boolean;
+            notes?: string;
+        };
+        /** @enum {string} */
+        Variant: "general" | "less_time" | "no_cost" | "multiple_caregivers";
+        VariantRule: {
+            variant: components["schemas"]["Variant"];
+            conditions: number[];
+        };
+        Condition: {
+            number: number;
+            /** @enum {string} */
+            kind: "safety_critical" | "applicability" | "personalisation";
+            /** Format: uuid */
+            fact_version_id: string;
+            /** Format: uuid */
+            question_version_id: string;
+            /** @enum {string} */
+            operator: "eq" | "gte" | "lte" | "in" | "exists";
+            value: (string | number | boolean | null) | string[];
+            plain_words: string;
+            exclusion: boolean;
+            caution_claim?: number;
+            notes?: string;
+        };
+        CardFields: {
+            title: string;
+            content_class: number;
+            age_min_months: number;
+            age_max_months: number;
+            /** Format: uuid */
+            situation_version_id?: string;
+            events: string[];
+            facets: string[];
+            contexts: string[];
+            exclusions: string[];
+            red_flags: string[];
+            techniques: string[];
+            programme?: string;
+            licence?: string;
+            disclosure?: string;
+            claims: components["schemas"]["CardClaim"][];
+            conditions: components["schemas"]["Condition"][];
+            variants: components["schemas"]["VariantRule"][];
+            adaptations: string[];
+            examples: string[];
+            incompatible_cards: string[];
+            /** Format: uuid */
+            goal_template_version_id?: string;
+            notes?: string;
+        };
+        CardSave: {
+            expected: components["schemas"]["VersionGuard"];
+            fields: components["schemas"]["CardFields"];
+        };
+        HoldRecord: {
+            /** Format: uuid */
+            hold_id: string;
+            /** @enum {string} */
+            origin: "import" | "clinician";
+            /** @enum {string} */
+            scope: "all" | "versions";
+            versions: string[];
+            reason: string;
+            /** Format: uuid */
+            placed_by: string;
+            /** Format: date-time */
+            placed_at: string;
+            /** Format: uuid */
+            lifted_by?: string;
+            /** Format: date-time */
+            lifted_at?: string;
+            resolution?: string;
+        };
+        SituationView: {
+            /** Format: uuid */
+            version_id: string;
+            external_id: string;
+            description: string;
+            risk: string;
+            evidence: components["schemas"]["EvidenceLink"][];
+        };
+        CardDetail: {
+            summary: components["schemas"]["CardSummary"];
+            fields: components["schemas"]["CardFields"];
+            sources: components["schemas"]["SourceView"][];
+            situation?: components["schemas"]["SituationView"];
+            questions: components["schemas"]["ReviewDetail"][];
+            holds: components["schemas"]["HoldRecord"][];
+            prior_review?: string[];
+            actions: string[];
+            issues: components["schemas"]["StaffIssue"][];
+            history: components["schemas"]["DecisionEvent"][];
+            contributors: string[];
+            /** Format: uuid */
+            approved_by?: string;
+            /** Format: date-time */
+            approved_at?: string;
+            approver_role?: components["schemas"]["StaffRole"];
+            versions: components["schemas"]["CardSummary"][];
+            /** Format: date-time */
+            saved_at: string;
+            approval_cycle?: number;
+        };
+        CardMove: {
+            expected: components["schemas"]["VersionGuard"];
+            reason?: string;
+            /** Format: date */
+            review_date?: string;
+            /** @enum {string} */
+            action: "submit" | "request_changes" | "approve" | "return_to_draft" | "publish" | "withdraw" | "classify" | "confirm_class" | "hold" | "lift_hold";
+            classification?: components["schemas"]["WithdrawalClass"];
+            /** Format: uuid */
+            replacement_id?: string;
+            /** Format: uuid */
+            hold_id?: string;
+            covered_versions?: string[];
+            replaces?: components["schemas"]["VersionGuard"];
+            changes_step?: boolean;
+        } & (unknown & unknown & unknown & unknown);
+        /** @enum {string} */
+        ReviewKind: "question" | "goal_template" | "template" | "bundle_entry" | "referral_contact" | "rule";
+        FactDefinition: {
+            /** Format: uuid */
+            fact_version_id: string;
+            key: string;
+            definition: string;
+            /** @enum {string} */
+            value_type: "boolean" | "number" | "code" | "list";
+        };
+        FixedOption: {
+            code: string;
+            label: string;
+            value: string | number | boolean;
+        };
+        ReviewFields: {
+            key: string;
+            /** @enum {string} */
+            category: "clinical" | "product_copy";
+            wording?: string;
+            fact?: components["schemas"]["FactDefinition"];
+            options?: components["schemas"]["FixedOption"][];
+            country?: string;
+            service?: string;
+            /** Format: date */
+            verified_date?: string;
+            definition?: {
+                [key: string]: unknown;
+            };
+            behaviour?: string;
+            criteria?: string;
+        };
+        ReviewStart: {
+            kind: components["schemas"]["ReviewKind"];
+            placeholder: boolean;
+            synthetic: boolean;
+            fields: components["schemas"]["ReviewFields"];
+            predecessor?: components["schemas"]["VersionGuard"];
+        };
+        ReviewSave: {
+            expected: components["schemas"]["VersionGuard"];
+            fields: components["schemas"]["ReviewFields"];
+        };
+        ReviewMove: {
+            expected: components["schemas"]["VersionGuard"];
+            reason?: string;
+            /** Format: date */
+            review_date?: string;
+            /** Format: date */
+            next_check_date?: string;
+            /** @enum {string} */
+            action: "submit" | "request_changes" | "approve" | "return_to_draft";
+        } & (unknown & unknown);
+        ReviewSummary: {
+            /** Format: uuid */
+            version_id: string;
+            revision: number;
+            hash: string;
+            state: components["schemas"]["CardState"];
+            /** Format: date */
+            review_date?: string;
+            /** Format: date */
+            next_check_date?: string;
+            placeholder: boolean;
+            synthetic: boolean;
+            /** Format: uuid */
+            asset_id: string;
+            version: number;
+            kind: components["schemas"]["ReviewKind"];
+            key: string;
+            required_role: components["schemas"]["StaffRole"];
+        };
+        ReviewList: {
+            items: components["schemas"]["ReviewSummary"][];
+            next_cursor: string | null;
+        };
+        ReviewDetail: {
+            summary: components["schemas"]["ReviewSummary"];
+            fields: components["schemas"]["ReviewFields"];
+            dependent_versions: string[];
+            actions: string[];
+            issues: components["schemas"]["StaffIssue"][];
+            history: components["schemas"]["DecisionEvent"][];
+            contributors: string[];
+            /** Format: uuid */
+            approved_by?: string;
+            /** Format: date-time */
+            approved_at?: string;
+            approver_role?: components["schemas"]["StaffRole"];
+            versions: components["schemas"]["ReviewSummary"][];
+        };
+        SelectedCard: {
+            card_id: string;
+            version: number;
+            fingerprint: string;
+        };
+        /** @description Complete UTF-8 workbook export as a JSON string plus original data. At most 32 MiB per HTTP request. See schema.md T4 for validation and file identity. */
+        DraftFile: {
+            selection: components["schemas"]["SelectedCard"][];
+            workbook_rows: string;
+            dependencies: components["schemas"]["DraftDependencies"];
+        };
+        FileCheck: {
+            fingerprint: string;
+            ready: components["schemas"]["SelectedCard"][];
+            held: components["schemas"]["SelectedCard"][];
+            unchanged: components["schemas"]["SelectedCard"][];
+            blocked: components["schemas"]["SelectedCard"][];
+            omitted: components["schemas"]["SelectedCard"][];
+            issues: components["schemas"]["StaffIssue"][];
+        };
+        FileCommit: {
+            /** Format: uuid */
+            receipt_id: string;
+            checked_fingerprint: string;
+            file: components["schemas"]["DraftFile"];
+        };
+        ReceiptItem: {
+            source: components["schemas"]["SelectedCard"];
+            /** Format: uuid */
+            card_id: string;
+            /** Format: uuid */
+            version_id: string;
+            /** @enum {string} */
+            outcome: "created" | "unchanged";
+            held_at_import: boolean;
+        };
+        ImportReceipt: {
+            /** Format: uuid */
+            receipt_id: string;
+            fingerprint: string;
+            /** Format: date-time */
+            committed_at: string;
+            /** Format: uuid */
+            author_id: string;
+            items: components["schemas"]["ReceiptItem"][];
+        };
+        AccessTarget: {
+            /** @enum {string} */
+            scope: "global" | "card" | "question";
+            /** Format: uuid */
+            version_id?: string;
+        };
+        /** @description Publisher only. Zero for an absent log. Reject a stale sequence with 409. */
+        AccessChange: {
+            target: components["schemas"]["AccessTarget"];
+            expected_sequence: number;
+            enabled: boolean;
+            reason: string;
+        };
+        AccessEntry: {
+            target: components["schemas"]["AccessTarget"];
+            sequence: number;
+            enabled: boolean;
+            /** Format: uuid */
+            changed_by?: string;
+            /** Format: date-time */
+            changed_at?: string;
+            reason?: string;
+        };
+        AccessList: {
+            items: components["schemas"]["AccessEntry"][];
+            next_cursor: string | null;
+        };
+        /** @description Logical external ID, lowercase SHA-256 of the exact UTF-8 body and original text, never a filesystem path. */
+        ExternalDocument: {
+            key: string;
+            fingerprint: string;
+            body: string;
+        };
+        InventoryRow: {
+            source: components["schemas"]["SelectedCard"];
+            /** @enum {string} */
+            status: "held" | "clear";
+            issues: components["schemas"]["ImportHold"][];
+            editors: string[];
+            prior_review?: string[];
+        };
+        ImportHold: {
+            reference: string;
+            note_pointer: string;
+            reason: string;
+        };
+        QuestionBinding: {
+            source: components["schemas"]["SelectedCard"];
+            condition_number: number;
+            fact_key: string;
+            definition: string;
+            /** @enum {string} */
+            value_type: "boolean" | "number" | "code" | "list";
+            question_key: string;
+            version: number;
+            wording: string;
+            options: components["schemas"]["FixedOption"][];
+            caution_claim?: number;
+        };
+        DraftDependencies: {
+            cards: components["schemas"]["ExternalDocument"][];
+            situations: components["schemas"]["ExternalDocument"][];
+            sources: components["schemas"]["ExternalDocument"][];
+            captures: components["schemas"]["ExternalDocument"][];
+            codebook: components["schemas"]["ExternalDocument"][];
+            rights_register: components["schemas"]["ExternalDocument"];
+            inventory: components["schemas"]["InventoryRow"][];
+            bindings: components["schemas"]["QuestionBinding"][];
+        };
     };
     responses: {
         /** @description The process completed start-up and is serving. */
@@ -456,7 +1088,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description `not_allowed`: no family yet (`account_required`), consent not recorded (`consent_required`, F01-AC01): the required items not accepted, storage not yet chosen, or wording changed since the parent agreed; or saving was chosen off for an operation that needs it (`storage_off`, which the client shows as the paused screen). */
+        /** @description `not_allowed`: reserved staff subject (no reason), no family yet (`account_required`), consent not recorded (`consent_required`, F01-AC01): the required items not accepted, storage not yet chosen, or wording changed since the parent agreed; or saving was chosen off for an operation that needs it (`storage_off`, which the client shows as the paused screen). */
         NotAllowed: {
             headers: {
                 [name: string]: unknown;
@@ -476,6 +1108,51 @@ export interface components {
         };
         /** @description `conflict`: a stale version, a changed text (`text_changed`), a nickname already used in the family (`alias_taken`), or a client id reused with different values (`id_reused`). */
         Conflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description not_allowed without identity, role or resource details. Check before body and path validation. */
+        StaffDenied: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description not_found for an authorised staff member only. */
+        StaffMissing: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description invalid_input for a request above the published size bound. */
+        StaffTooLarge: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description No change. Return all applicable fixed codes and field pointers without submitted text. */
+        StaffBlocked: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["StaffIssues"];
+            };
+        };
+        /** @description Sign-in or storage unavailable. On uncertain outcome read back the receipt or current revision before retry. */
+        StaffUnavailable: {
             headers: {
                 [name: string]: unknown;
             };
@@ -526,6 +1203,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["StaffDenied"];
             503: components["responses"]["SignInUnavailable"];
         };
     };
@@ -562,6 +1240,7 @@ export interface operations {
             };
             400: components["responses"]["InvalidInput"];
             401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["StaffDenied"];
             503: components["responses"]["Unavailable"];
         };
     };
@@ -830,6 +1509,494 @@ export interface operations {
                 };
             };
             503: components["responses"]["Unavailable"];
+        };
+    };
+    getStaffSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current result. A mutation is acknowledged only after commit. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffSession"];
+                };
+            };
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["StaffDenied"];
+            503: components["responses"]["StaffUnavailable"];
+        };
+    };
+    listCards: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description Opaque; the `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+                state?: components["schemas"]["CardState"];
+                age_band?: "5-8" | "9-11" | "12-15";
+                content_class?: number;
+                due_by?: string;
+                placeholder?: boolean;
+                held?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current result. A mutation is acknowledged only after commit. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardList"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["StaffDenied"];
+            503: components["responses"]["StaffUnavailable"];
+        };
+    };
+    createCard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardStart"];
+            };
+        };
+        responses: {
+            /** @description Current result. A mutation is acknowledged only after commit. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardDetail"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["StaffDenied"];
+            404: components["responses"]["StaffMissing"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["StaffTooLarge"];
+            422: components["responses"]["StaffBlocked"];
+            503: components["responses"]["StaffUnavailable"];
+        };
+    };
+    getCardVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current result. A mutation is acknowledged only after commit. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardDetail"];
+                };
+            };
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["StaffDenied"];
+            404: components["responses"]["StaffMissing"];
+            503: components["responses"]["StaffUnavailable"];
+        };
+    };
+    saveCardDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardSave"];
+            };
+        };
+        responses: {
+            /** @description Current result. A mutation is acknowledged only after commit. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardDetail"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["StaffDenied"];
+            404: components["responses"]["StaffMissing"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["StaffTooLarge"];
+            422: components["responses"]["StaffBlocked"];
+            503: components["responses"]["StaffUnavailable"];
+        };
+    };
+    transitionCard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardMove"];
+            };
+        };
+        responses: {
+            /** @description Current result. A mutation is acknowledged only after commit. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardDetail"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["StaffDenied"];
+            404: components["responses"]["StaffMissing"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["StaffTooLarge"];
+            422: components["responses"]["StaffBlocked"];
+            503: components["responses"]["StaffUnavailable"];
+        };
+    };
+    listReviewAssets: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description Opaque; the `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+                kind?: components["schemas"]["ReviewKind"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current result. A mutation is acknowledged only after commit. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewList"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["StaffDenied"];
+            503: components["responses"]["StaffUnavailable"];
+        };
+    };
+    createReviewAsset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewStart"];
+            };
+        };
+        responses: {
+            /** @description Current result. A mutation is acknowledged only after commit. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewDetail"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["StaffDenied"];
+            404: components["responses"]["StaffMissing"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["StaffTooLarge"];
+            422: components["responses"]["StaffBlocked"];
+            503: components["responses"]["StaffUnavailable"];
+        };
+    };
+    getReviewAsset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current result. A mutation is acknowledged only after commit. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewDetail"];
+                };
+            };
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["StaffDenied"];
+            404: components["responses"]["StaffMissing"];
+            503: components["responses"]["StaffUnavailable"];
+        };
+    };
+    saveReviewDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewSave"];
+            };
+        };
+        responses: {
+            /** @description Current result. A mutation is acknowledged only after commit. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewDetail"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["StaffDenied"];
+            404: components["responses"]["StaffMissing"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["StaffTooLarge"];
+            422: components["responses"]["StaffBlocked"];
+            503: components["responses"]["StaffUnavailable"];
+        };
+    };
+    transitionReviewAsset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewMove"];
+            };
+        };
+        responses: {
+            /** @description Current result. A mutation is acknowledged only after commit. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewDetail"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["StaffDenied"];
+            404: components["responses"]["StaffMissing"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["StaffTooLarge"];
+            422: components["responses"]["StaffBlocked"];
+            503: components["responses"]["StaffUnavailable"];
+        };
+    };
+    checkDraftFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftFile"];
+            };
+        };
+        responses: {
+            /** @description Complete diagnostic report, including rejected selections. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileCheck"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["StaffDenied"];
+            404: components["responses"]["StaffMissing"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["StaffTooLarge"];
+            422: components["responses"]["StaffBlocked"];
+            503: components["responses"]["StaffUnavailable"];
+        };
+    };
+    commitDraftFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileCommit"];
+            };
+        };
+        responses: {
+            /** @description Current result. A mutation is acknowledged only after commit. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportReceipt"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["StaffDenied"];
+            404: components["responses"]["StaffMissing"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["StaffTooLarge"];
+            422: components["responses"]["StaffBlocked"];
+            503: components["responses"]["StaffUnavailable"];
+        };
+    };
+    getImportReceipt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                receipt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current result. A mutation is acknowledged only after commit. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportReceipt"];
+                };
+            };
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["StaffDenied"];
+            404: components["responses"]["StaffMissing"];
+            503: components["responses"]["StaffUnavailable"];
+        };
+    };
+    getDraftAccess: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description Opaque; the `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current result. A mutation is acknowledged only after commit. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessList"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["StaffDenied"];
+            503: components["responses"]["StaffUnavailable"];
+        };
+    };
+    changeDraftAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessChange"];
+            };
+        };
+        responses: {
+            /** @description Current result. A mutation is acknowledged only after commit. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessEntry"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["StaffDenied"];
+            404: components["responses"]["StaffMissing"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["StaffTooLarge"];
+            422: components["responses"]["StaffBlocked"];
+            503: components["responses"]["StaffUnavailable"];
         };
     };
 }
