@@ -335,6 +335,55 @@ test.describe("Google, from the session-expired prompt", () => {
   });
 });
 
+/** After leaving, a late answer changes nothing, now or when the app is next opened. */
+async function staysOut(page: Page, arrive: () => void) {
+  await page.getByRole("button", { name: "Leave without saving" }).click();
+  await expect(page.getByRole("link", { name: "Create account" })).toBeVisible();
+  // The answer has come once the service is told to end what it made.
+  const ended = page.waitForRequest(
+    (request) => request.method() === "POST" && request.url().endsWith("/logout?scope=local"),
+  );
+  arrive();
+  await ended;
+  expect(await page.evaluate(() => localStorage.length)).toBe(0);
+  await page.goto("/children");
+  await expect(title(page, "Sign in or create an account")).toBeVisible();
+}
+
+test.describe("leaving while a sign-in is still being checked", () => {
+  test("an email code: the late answer signs nobody in", async ({ page, fake }) => {
+    const email = fake.addFamily("FAM-A");
+    await endedOverForm(page, fake, email);
+    const arrive = fake.hold("POST /verify");
+    await page.getByRole("button", { name: "Email me a code" }).click();
+    await page.getByLabel("Code from the email").fill(fake.code);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect.poll(() => fake.operations()).toContain("POST /verify");
+    await staysOut(page, arrive);
+  });
+
+  test("the Google window: the late answer signs nobody in", async ({ page, fake }) => {
+    const email = fake.gmailFamily("parent-a");
+    await endedOverForm(page, fake, email);
+    const opening = page.waitForEvent("popup");
+    await google(page).click();
+    const popup = await opening;
+    const renewals = () => fake.operations().filter((one) => one === "POST /token").length;
+    const before = renewals();
+    const arrive = fake.hold("POST /token");
+    await popup.getByRole("link", { name: email }).click();
+    await expect.poll(renewals).toBe(before + 1);
+    await page.getByRole("button", { name: "Leave without saving" }).click();
+    await expect(page.getByRole("link", { name: "Create account" })).toBeVisible();
+    arrive();
+    // It has nothing left to do, so it closes.
+    await expect.poll(() => popup.isClosed()).toBe(true);
+    expect(await page.evaluate(() => localStorage.length)).toBe(0);
+    await page.goto("/children");
+    await expect(title(page, "Sign in or create an account")).toBeVisible();
+  });
+});
+
 test("Escape does not close the session-expired prompt", async ({ page, fake }) => {
   await endedOverForm(page, fake, fake.addFamily("FAM-A"));
   await page.keyboard.press("Escape");
