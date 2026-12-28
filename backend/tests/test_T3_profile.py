@@ -162,6 +162,13 @@ def test_T3_F01_A04_bad_pilot_countries_stops_the_start(value: str) -> None:
     assert problems[0][2] and CANARY not in repr(problems)
 
 
+@pytest.mark.parametrize("value", ["UK", "ZZ", "NZ,UK"])
+def test_T3_F01_A04_well_formed_but_unknown_country_stops_the_start(value: str) -> None:
+    """Review of PR 3, m2: only ISO 3166-1 codes the app knows."""
+    problems = _problems(t3_env(P_PILOT_COUNTRIES=value))
+    assert [(s, k) for s, k, _ in problems] == [("P_PILOT_COUNTRIES", "out_of_range")], problems
+
+
 def test_T3_pilot_countries_is_listed_for_deployment() -> None:
     render = (BACKEND.parent / "render.yaml").read_text(encoding="utf-8")
     assert re.search(r"- key: P_PILOT_COUNTRIES\s*\n\s*sync: false", render)
@@ -223,6 +230,14 @@ REFUSED_ALIASES: list[tuple[str, str]] = [
     ("full-stop", "Dr. Bee"),
     ("at-sign", "bee@hive"),
     ("emoji", "\U0001f41d"),
+    # Review of PR 3, m1: marks that show nothing, alone or hidden in a name
+    ("khmer-inherent-aq", "\u17b4"),
+    ("khmer-inherent-aq-inside", "B\u17b4ee"),
+    ("khmer-inherent-aa", "Bee\u17b5"),
+    ("khitan-filler", "\U00016fe4"),
+    ("lone-combining-mark", "\u0301"),
+    ("only-marks", "\u0301\u0308"),
+    ("mark-between-spaces", " \u0301 "),
     ("too-long", "b" * 41),
 ]
 
@@ -316,6 +331,23 @@ def test_T3_F01_A03_cover_by_age_and_band(
     five, nine, twelve = switches
     got = children.coverage(months, band_5_8=five, band_9_11=nine, band_12_15=twelve)
     assert got == expected
+
+
+def test_T3_saved_child_reading_59_months_stays_covered() -> None:
+    """Review of PR 3, m2: a child saved at 5 can read as 59 months after the
+    family's time zone changes at the turn of a month. It was 5 when saved,
+    so it is shown as covered, never as a child under 5."""
+    from app.profile_routes import _child_view
+    from app.records.children import Child
+    from app.services import Services
+    from tests.t3_support import Keys
+    from tests.t3_support import settings as t3_settings
+
+    services = Services.from_settings(
+        t3_settings(), fetch_keys=Keys().fetch, database=Untouchable()
+    )
+    view = _child_view(services, Child(uuid4(), "Bee", 2021, 3, 1), date(2026, 2, 28))
+    assert view["coverage"] == "covered"
 
 
 # --- 3. Answers that come before the database --------------------------------
@@ -953,6 +985,24 @@ def test_T3_F01_A07_nickname_taken_in_the_family(api: Any, second: str) -> None:
 
 
 @pytest.mark.database
+@pytest.mark.parametrize(
+    "first, second",
+    [("Zo\u00eb", "ZO\u00cb"), ("\u0141ukasz", "\u0142UKASZ"), ("\u00c9lise", "\u00e9LISE")],
+    ids=["diaeresis", "l-stroke", "e-acute"],
+)
+def test_T3_F01_A07_nickname_taken_ignoring_case_of_any_letter(
+    api: Any, first: str, second: str
+) -> None:
+    """Review of PR 3, m5: the database's case folding covers letters beyond
+    English, so two nicknames that differ only in case are one."""
+    parent = onboarded(api)
+    add(parent, child(alias=first))
+    response = parent.call("POST", "/api/children", child(alias=second))
+    assert_error(response, 409, "conflict", "alias_taken")
+    assert rows_of(parent, "child") == 1
+
+
+@pytest.mark.database
 def test_T3_F01_A07_two_tabs_adding_one_nickname_save_one(api: Any) -> None:
     parent = onboarded(api)
     results = together(
@@ -1153,6 +1203,24 @@ def test_T3_F01_A02_edit_to_under_5_is_refused(api: Any) -> None:
     assert_error(response, 400, "invalid_input", "age_out_of_range")
     assert listed(parent)["items"] == [saved]
     assert rows_of(parent, "revision") == 0
+
+
+@pytest.mark.database
+def test_T3_child_reading_under_5_can_still_be_renamed(
+    api: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of PR 3, m2: a saved child that reads as under 5 (after a change
+    of time zone) can still have its nickname corrected; only an edit of the
+    birth facts is judged by age."""
+    from app import children
+
+    parent = onboarded(api)
+    saved = add(parent, child(90))
+    monkeypatch.setattr(children, "age_months", lambda year, month, today: 59)
+    response = edit(parent, saved["id"], version=1, alias="Cee")
+    assert response.status_code == 200, response.text
+    assert response.json()["alias"] == "Cee"
+    assert response.json()["coverage"] == "covered"
 
 
 @pytest.mark.database

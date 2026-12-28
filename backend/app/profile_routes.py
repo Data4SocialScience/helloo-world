@@ -315,6 +315,7 @@ def create_child(
         except psycopg.errors.UniqueViolation as error:
             # The nickname is taken, or another request used the id first.
             with _transaction(services, conn, scope) as tx:
+                _require_consent(services, tx, needs_storage=True)  # decision J
                 existing = child_records.read_child(tx, new.id)
                 today = child_records.family_today(tx)
             if existing is not None:
