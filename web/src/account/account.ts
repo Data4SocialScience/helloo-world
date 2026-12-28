@@ -11,7 +11,8 @@ export type SignInNotice =
   | "use_email_code"
   | "sign_in_method_not_allowed"
   | "google_cancelled"
-  | "google_failed";
+  | "google_failed"
+  | "others_unknown";
 
 /** Over a page whose sign-in ended: asking for a new one, or checking it. */
 export type Ended = { state: "asking"; notice?: SignInNotice } | { state: "checking" };
@@ -72,6 +73,8 @@ export function createAccount({
   let open: { who: Who; api: Api } | null = null;
   /** The client could not renew the sign-in, and remembers that. */
   let renewalFailed = false;
+  /** Set while the service is asked to sign out every device. */
+  let endingAll = false;
   const listeners = new Set<() => void>();
 
   const set = (next: AccountState) => {
@@ -87,10 +90,18 @@ export function createAccount({
     set({ status: "checking" });
     if (clearDevice) {
       // Only the parent's own sign-out clears what is typed in other tabs.
-      await signIn.signOutHere(notice === undefined);
+      await signIn.signOutHere(notice === undefined || notice === "others_unknown");
     }
     await goTo(path);
     set({ status: "nobody", ...(notice && { notice }) });
+  }
+
+  /** The parent's own sign-out, in this tab or another. */
+  function leaveOnPurpose(path: string, clearDevice: boolean) {
+    // Never let them believe that the other devices are signed out as well.
+    return endingAll
+      ? leave("/sign-in", clearDevice, "others_unknown")
+      : leave(path, clearDevice);
   }
 
   /** The sign-in ended under an open page: keep the page, and ask again over it. */
@@ -204,7 +215,7 @@ export function createAccount({
     } else if (news.onPurpose) {
       // The client's own event may arrive first and look like an ended sign-in.
       if (open || (state.status === "nobody" && state.notice === "ended")) {
-        void leave("/", false);
+        void leaveOnPurpose("/", false);
       }
     } else if (open) {
       // The client has cleared the device already.
@@ -272,10 +283,17 @@ export function createAccount({
         await load();
       }
     },
-    signOut: (path = "/") => leave(path, true),
+    signOut: (path = "/") => leaveOnPurpose(path, true),
     async signOutEverywhere() {
-      const result = open ? await signIn.signOutEverywhere(open.who.id) : "not_signed_in";
-      if (result === "done") {
+      const mine = open;
+      if (!mine) {
+        return "not_signed_in";
+      }
+      endingAll = true;
+      const result = await signIn.signOutEverywhere(mine.who.id);
+      endingAll = false;
+      // The parent may have left meanwhile, and someone else come.
+      if (result === "done" && open === mine) {
         await leave("/", false);
       }
       return result;

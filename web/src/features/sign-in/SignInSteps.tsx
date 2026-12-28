@@ -88,6 +88,12 @@ export function CodeStep({ email, onOtherEmail }: { email: string; onOtherEmail:
     };
   }, [sent]);
 
+  // Going back from this step gives up the code. Its late answer must not sign
+  // anyone in on a page the parent has left.
+  useEffect(() => () => {
+    signIn.giveUpCode();
+  }, [signIn]);
+
   async function check() {
     const digits = code.replace(/\s/g, "");
     setProblem(undefined);

@@ -93,6 +93,8 @@ export const WORDS = {
   emailWorksEverywhere: "Works with any email address, in every browser.",
   tooMany: "Too many tries. Please wait a few minutes, then try again.",
   methodNotAllowed: "That way of signing in doesn't work here. Please use an email code.",
+  othersUnknown:
+    "You're signed out on this device. We don't know if your other devices are signed out too. To be sure, sign in again and choose “Sign out on all devices” in Settings.",
   signInEnded: "You've been signed out. Please sign in again.",
 
   codeTitle: "Enter your code",

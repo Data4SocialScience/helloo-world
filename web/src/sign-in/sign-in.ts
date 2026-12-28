@@ -12,7 +12,7 @@ import {
 } from "@supabase/auth-js";
 import { fetchInTime } from "../api/time-limit";
 import { GOOGLE_RETURN_PAGE, type GoogleReturn } from "./google";
-import { SIGN_IN_STORAGE_KEY, type SignInSettings } from "./settings";
+import { ATTEMPT_STORAGE_PREFIX, SIGN_IN_STORAGE_KEY, type SignInSettings } from "./settings";
 
 /** Who signed in. The client also holds a name and photo after Google: never read them. */
 export interface Who {
@@ -45,6 +45,8 @@ export interface SignIn {
   onChange: (listener: (change: SignInChange) => void) => void;
   sendCode: (email: string) => Promise<SendCodeResult>;
   checkCode: (email: string, code: string) => Promise<CheckCodeResult>;
+  /** The parent went back from a code being checked: its answer may do nothing. */
+  giveUpCode: () => void;
   /** The address that starts a Google sign-in, or null when it can't be made. */
   googleAddress: () => Promise<string | null>;
   /** Finishes a Google sign-in on the return page. */
@@ -57,7 +59,8 @@ export interface SignIn {
   signOutHere: (onPurpose: boolean) => Promise<void>;
   /**
    * Ends every sign-in of `accountId`, this device's too. "failed" leaves this
-   * device signed in; "not_signed_in" has already been told to the listeners.
+   * device signed in; "not_signed_in" has already been told to the listeners. If
+   * the parent signs out here meanwhile, the late answer changes nothing here.
    */
   signOutEverywhere: (accountId: string) => Promise<"done" | "failed" | "not_signed_in">;
   close: () => void;
@@ -106,26 +109,52 @@ function takeStoredSignIn(): Partial<Session> | null {
   }
 }
 
+/** Notes a sign-in being checked. False when this browser doesn't keep the note. */
+function noteAttempt(key: string): boolean {
+  try {
+    localStorage.setItem(key, "");
+    return localStorage.getItem(key) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** Removes the notes of every sign-in being checked, in any tab or window. */
+function removeAttempts(): void {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(ATTEMPT_STORAGE_PREFIX)) {
+        localStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // Nothing was noted either.
+  }
+}
+
+/** The client takes this as the service's own refusal, and keeps nothing. */
+const givenUp = () =>
+  new Response(JSON.stringify({ code: 403, error_code: "given_up", msg: "Given up" }), {
+    status: 403,
+    headers: { "Content-Type": "application/json" },
+  });
+
+/** The two requests whose answer signs someone in. A renewal has its own guard. */
+function startsSignIn({ pathname, searchParams }: URL): boolean {
+  return pathname.endsWith("/verify") || searchParams.get("grant_type") === "pkce";
+}
+
 /**
  * The client deletes the sign-in when a renewal fails with anything but the
  * handful of server errors it knows: also after "too many requests", or a web
  * page from a firewall or a café's sign-on. Only the sign-in service's own
  * refusal may do that, so every other failure is passed on as a 503. The client
  * then keeps the sign-in and tries again.
- *
- * It also takes some refusals to sign out everywhere for a success, although
- * no device was signed out. Those become a 503 too.
  */
 async function fetchForClient(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const response = await fetchInTime(input, init);
   const { searchParams } = new URL(input instanceof Request ? input.url : input);
-  if (response.ok) {
-    return response;
-  }
-  if (searchParams.get("scope") === "global") {
-    return new Response(null, { status: 503 });
-  }
-  if (searchParams.get("grant_type") !== "refresh_token") {
+  if (response.ok || searchParams.get("grant_type") !== "refresh_token") {
     return response;
   }
   const isJson = response.headers.get("Content-Type")?.includes("application/json") === true;
@@ -143,7 +172,10 @@ export function createSignIn({ address, key }: SignInSettings): SignIn {
     flowType: "pkce",
     // Our one return page finishes a Google sign-in itself.
     detectSessionInUrl: false,
-    fetch: fetchForClient,
+    fetch: (input: RequestInfo | URL, init?: RequestInit) => {
+      const address = new URL(input instanceof Request ? input.url : input);
+      return startsSignIn(address) ? attempt(input, init) : fetchForClient(input, init);
+    },
   });
   const tabs = new BroadcastChannel(TABS_CHANNEL);
   const listeners = new Set<(change: SignInChange) => void>();
@@ -155,6 +187,67 @@ export function createSignIn({ address, key }: SignInSettings): SignIn {
   };
   /** Set while this tab signs out; called as soon as the device is clear. */
   let deviceCleared: (() => void) | null = null;
+  /** Gives up each sign-in that this page is having checked. */
+  const attempts = new Set<() => void>();
+  /** Counts the times that someone left on purpose, in this tab or another. */
+  let departures = 0;
+  /** The request to end every sign-in, while it is out. True if it worked. */
+  let endingAll: Promise<boolean> | null = null;
+
+  const giveUpAttempts = () => {
+    for (const giveUp of attempts) {
+      giveUp();
+    }
+  };
+  const departed = () => {
+    departures += 1;
+    giveUpAttempts();
+  };
+
+  /**
+   * Asks the service to sign someone in. If they leave before the answer, in any
+   * tab, it signs nobody in: the client gets a refusal at once, and the sign-in
+   * that the service may still have made is ended there.
+   */
+  async function attempt(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    const note = `${ATTEMPT_STORAGE_PREFIX}${crypto.randomUUID()}`;
+    const isNoted = noteAttempt(note);
+    let isGivenUp = false;
+    let giveUp: () => void = () => undefined;
+    const refusal = new Promise<Response>((resolve) => {
+      giveUp = () => {
+        isGivenUp = true;
+        resolve(givenUp());
+      };
+    });
+    attempts.add(giveUp);
+
+    async function answer(): Promise<Response> {
+      const response = await fetchForClient(input, init);
+      if (!response.ok) {
+        return response;
+      }
+      const body = (await response.json()) as Partial<Session>;
+      // The note is what another tab or window removes, so it decides too.
+      if (isGivenUp || (isNoted && localStorage.getItem(note) === null)) {
+        endAtService(body).catch(() => undefined);
+        return givenUp();
+      }
+      // Read already, so that the client keeps it before any press can come between.
+      return Object.assign(new Response(null, { headers: response.headers }), {
+        json: () => Promise.resolve(body),
+      });
+    }
+
+    try {
+      return await Promise.race([answer(), refusal]);
+    } finally {
+      attempts.delete(giveUp);
+      if (isNoted) {
+        localStorage.removeItem(note);
+      }
+    }
+  }
 
   // The callback must not wait for the client: it would wait for itself.
   client.onAuthStateChange((event, session) => {
@@ -172,6 +265,7 @@ export function createSignIn({ address, key }: SignInSettings): SignIn {
   // Only the first may clear what a parent has typed there.
   tabs.onmessage = ({ data }: MessageEvent<unknown>) => {
     if (data === "signed-out") {
+      departed();
       tell({ kind: "signed_out", onPurpose: true });
     }
     const result = GOOGLE_RESULTS.find((one) => data === `google ${one}`);
@@ -211,20 +305,48 @@ export function createSignIn({ address, key }: SignInSettings): SignIn {
    * Nothing waits for it, and nothing it gets back is kept.
    */
   async function endAtService({ access_token, refresh_token, expires_at = 0 }: Partial<Session>) {
-    let token = access_token;
-    if (expires_at * 1000 <= Date.now()) {
-      // The service takes only a pass that still works, so ask for one last pass.
-      const renewed = await fetchInTime(`${address}/auth/v1/token?grant_type=refresh_token`, {
-        method: "POST",
-        headers: { apikey: key, "Content-Type": "application/json" },
-        body: JSON.stringify({ refresh_token }),
-      });
-      token = renewed.ok ? ((await renewed.json()) as Session).access_token : undefined;
+    // The default scope would sign the parent out on every device.
+    const end = (pass: string) => client.admin.signOut(pass, "local");
+    if (access_token !== undefined && expires_at * 1000 > Date.now()) {
+      const { error } = await end(access_token);
+      if (!error || isUnreachable(error)) {
+        return;
+      }
     }
-    if (token !== undefined) {
-      // The default scope would sign the parent out on every device.
-      await client.admin.signOut(token, "local");
+    // The service takes only a pass that still works, and this phone's clock may
+    // be wrong about that. So ask for one last pass.
+    const renewed = await fetchInTime(`${address}/auth/v1/token?grant_type=refresh_token`, {
+      method: "POST",
+      headers: { apikey: key, "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token }),
+    });
+    if (renewed.ok) {
+      await end(((await renewed.json()) as Session).access_token);
     }
+  }
+
+  /** Takes the sign-in off this device, in the press itself. Returns what was there. */
+  function clearDevice(onPurpose: boolean): { ended: Partial<Session> | null; cleared: Promise<unknown> } {
+    if (onPurpose) {
+      // Before the client's own event, so that other tabs know which kind it is.
+      tabs.postMessage("signed-out");
+      removeAttempts();
+      departed();
+    }
+    // First, and in the press itself. With a pass that has run out, the client
+    // would try to renew it for half a minute before clearing anything, and the
+    // next person to open the app would be signed in as this parent. It would
+    // then clear whatever sign-in it found, even the next person's.
+    const ended = takeStoredSignIn();
+    // The client finds nothing now, so it only tells this page and other tabs.
+    // Where the browser allows no storage, it clears its own memory here.
+    const isClear = new Promise<void>((resolve) => {
+      deviceCleared = resolve;
+    });
+    const cleared = Promise.race([isClear, client.signOut({ scope: "local" })]).finally(() => {
+      deviceCleared = null;
+    });
+    return { ended, cleared };
   }
 
   return {
@@ -267,6 +389,8 @@ export function createSignIn({ address, key }: SignInSettings): SignIn {
       return error.status === 429 ? "too_many" : "wrong";
     },
 
+    giveUpCode: giveUpAttempts,
+
     async googleAddress() {
       const { data, error } = await client.signInWithOAuth({
         provider: "google",
@@ -300,7 +424,11 @@ export function createSignIn({ address, key }: SignInSettings): SignIn {
     passFor,
 
     async signOutEverywhere(accountId) {
+      const before = departures;
       const pass = await passFor(accountId);
+      if (departures !== before) {
+        return "not_signed_in";
+      }
       if (pass.state === "someone_else") {
         tell({ kind: "signed_in", who: pass.who });
       } else if (pass.state === "ended") {
@@ -309,37 +437,25 @@ export function createSignIn({ address, key }: SignInSettings): SignIn {
       if (pass.state !== "ready") {
         return pass.state === "unavailable" ? "failed" : "not_signed_in";
       }
-      // Our own "signed out" event is no news here: the answer decides.
-      deviceCleared = () => undefined;
-      const { error } = await client.signOut({ scope: "global" });
-      deviceCleared = null;
-      if (error) {
-        return "failed";
+      // Not the client's own `signOut`: it takes some refusals for a success, and
+      // it clears whoever is signed in here by the time the answer comes.
+      endingAll = client.admin.signOut(pass.token, "global").then(({ error }) => !error);
+      const isDone = await endingAll;
+      endingAll = null;
+      if (isDone && departures === before) {
+        await clearDevice(true).cleared;
       }
-      tabs.postMessage("signed-out");
-      return "done";
+      return isDone ? "done" : "failed";
     },
 
     async signOutHere(onPurpose) {
-      if (onPurpose) {
-        // Before the client's own event, so that other tabs know which kind it is.
-        tabs.postMessage("signed-out");
-      }
-      // First, and in the press itself. With a pass that has run out, the client
-      // would try to renew it for half a minute before clearing anything, and the
-      // next person to open the app would be signed in as this parent. It would
-      // then clear whatever sign-in it found, even the next person's.
-      const ended = takeStoredSignIn();
+      const { ended, cleared } = clearDevice(onPurpose);
       if (ended) {
-        endAtService(ended).catch(() => undefined);
+        // Signing out everywhere includes this device, and needs the same pass.
+        const isEnded = endingAll ?? Promise.resolve(false);
+        isEnded.then((done) => (done ? undefined : endAtService(ended))).catch(() => undefined);
       }
-      // The client finds nothing now, so it only tells this page and other tabs.
-      // Where the browser allows no storage, it clears its own memory here.
-      const cleared = new Promise<void>((resolve) => {
-        deviceCleared = resolve;
-      });
-      await Promise.race([cleared, client.signOut({ scope: "local" })]);
-      deviceCleared = null;
+      await cleared;
     },
 
     close() {

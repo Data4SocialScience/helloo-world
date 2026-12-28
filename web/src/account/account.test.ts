@@ -29,6 +29,7 @@ function setUp(first: FamilyName) {
     signOutHere,
     sendCode: () => Promise.resolve("sent"),
     checkCode: () => Promise.resolve("signed_in"),
+    giveUpCode: () => undefined,
     googleAddress: () => Promise.resolve(null),
     finishGoogle: () => Promise.resolve("failed"),
     onGoogleWindow: () => () => undefined,

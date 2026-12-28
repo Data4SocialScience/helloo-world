@@ -11,6 +11,9 @@ export interface SignInSettings {
 /** Where Supabase's client keeps the sign-in in the browser. Nothing else uses it. */
 export const SIGN_IN_STORAGE_KEY = "parvarish-sign-in";
 
+/** Starts the name of the note that each sign-in keeps while it is being checked. */
+export const ATTEMPT_STORAGE_PREFIX = "parvarish-attempt-";
+
 /** For the test version only. No service answers here and the key opens nothing. */
 export const FAKE_SIGN_IN: SignInSettings = {
   address: "http://127.0.0.1:9999",

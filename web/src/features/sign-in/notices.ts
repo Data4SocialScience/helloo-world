@@ -7,5 +7,6 @@ export const NOTICES: Record<SignInNotice, string> = {
   use_email_code: PLANNED.useEmailCode,
   sign_in_method_not_allowed: WORDS.methodNotAllowed,
   google_cancelled: PLANNED.googleCancelled,
+  others_unknown: WORDS.othersUnknown,
   google_failed: PLANNED.googleFailed,
 };
