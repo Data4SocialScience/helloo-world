@@ -185,6 +185,8 @@ describe("the code", () => {
         screen.getByRole("button", { name: "Email me a code" }).click();
       });
       await vi.waitFor(() => screen.getByLabelText("Code from the email"));
+      // The minute starts in an effect, which React may still have to run.
+      await act(() => Promise.resolve());
       expect(screen.queryByRole("button", { name: "Send a new code" })).toBeNull();
       act(() => {
         vi.advanceTimersByTime(60_000);
