@@ -836,7 +836,7 @@ BEGIN
     SET CONSTRAINTS content.require_card_audit DEFERRED;
     RETURN true;
 END;
-$;
+$$;
 
 REVOKE ALL ON FUNCTION content.guarded_card(jsonb),
     content.new_draft(uuid,integer,jsonb,bytea,boolean,boolean,uuid,text),
