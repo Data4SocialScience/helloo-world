@@ -89,6 +89,10 @@ ClaimId = Annotated[str, AfterValidator(_check_listed("claim_ids")), _marked("cl
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True, hide_input_in_errors=True)
 
+    def __repr_args__(self) -> list[tuple[str | None, Any]]:
+        """repr() shows the model's name only: values can quote the parent."""
+        return []
+
 
 # No field has a default: a missing field makes the answer invalid.
 

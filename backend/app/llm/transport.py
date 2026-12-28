@@ -23,12 +23,13 @@ class TransportRequest:
 
 @dataclass(frozen=True)
 class TransportResponse:
+    # All hidden from repr: a provider can put free text in any of them.
     text: str = field(repr=False)
-    tokens_in: int
-    tokens_out: int
-    request_id: str
-    model_id: str
-    model_version: str
+    tokens_in: int = field(repr=False)
+    tokens_out: int = field(repr=False)
+    request_id: str = field(repr=False)
+    model_id: str = field(repr=False)
+    model_version: str = field(repr=False)
 
 
 class TransportError(Exception):

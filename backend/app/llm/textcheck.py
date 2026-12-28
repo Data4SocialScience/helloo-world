@@ -61,6 +61,10 @@ def span_in(span: str, text: str) -> bool:
 
 
 def pack_data(data: Mapping[str, object]) -> str:
-    """The data block: one JSON object that no string inside it can close."""
+    """The data block: one JSON object that no string inside it can close.
+
+    Raises ValueError or TypeError, also out of `LLMClient.run`, for data that
+    is not JSON (NaN, a set). That is a bug in the caller, not a model problem.
+    """
     packed = json.dumps(dict(data), ensure_ascii=False, allow_nan=False)
     return _ESCAPE.sub(lambda match: f"\\u{ord(match.group()):04x}", packed)
