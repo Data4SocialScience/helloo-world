@@ -15,8 +15,9 @@ from app.records import FamilyTransaction
 Coverage = Literal["covered", "not_covered_yet", "out_of_cohort"]
 
 _PUNCTUATION = frozenset("-'\u2019")
-# Marks and letters that show nothing: variation selectors, the combining
-# grapheme joiner and the Hangul fillers.
+# Marks and letters that show nothing (Unicode's default-ignorable letters and
+# marks): variation selectors, the combining grapheme joiner, the Hangul
+# fillers, the Khmer inherent vowels and the Khitan filler.
 _INVISIBLE = frozenset(
     map(
         chr,
@@ -26,6 +27,9 @@ _INVISIBLE = frozenset(
             *range(0x180B, 0x180E),
             0x180F,
             0x034F,
+            0x17B4,
+            0x17B5,
+            0x16FE4,
             0x115F,
             0x1160,
             0x3164,
@@ -51,6 +55,10 @@ def tidy_alias(text: str, max_chars: int) -> str | None:
     if not all(map(_allowed, normal)):
         return None
     tidied = " ".join(part for part in normal.split(" ") if part)
+    # Marks alone show nothing, or only a dotted circle: at least one
+    # character must be something other than a mark.
+    if not any(char != " " and unicodedata.category(char)[0] != "M" for char in tidied):
+        return None
     return tidied if 1 <= len(tidied) <= max_chars else None
 
 
