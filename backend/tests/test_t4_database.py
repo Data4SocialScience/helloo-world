@@ -60,7 +60,8 @@ def test_F07_AC02_no_view_or_membership_escape():
             ).fetchall()
             assert not db.execute(
                 """SELECT relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-                   WHERE c.relkind IN ('v','m') AND n.nspname NOT IN ('information_schema','pg_catalog')
+                   WHERE c.relkind IN ('v','m') AND n.nspname NOT IN
+                       ('information_schema','pg_catalog')
                    AND has_schema_privilege(%s,n.oid,'USAGE')
                    AND has_any_column_privilege(%s,c.oid,'SELECT')""",
                 (role, role),
@@ -77,3 +78,11 @@ def test_F07_AC07_AC14_AC16_AC21_protected_writes():
         ):
             with rejected(db, DENIED):
                 db.execute(statement)
+
+
+def test_F07_AC21_worker_denied_hold_and_staff_denied_queue():
+    with connect() as db:
+        with transaction(db, WORKER), rejected(db, DENIED):
+            db.execute("SELECT content.hold_card(NULL,NULL,NULL,NULL,NULL)")
+        with transaction(db, STAFF), rejected(db, DENIED):
+            db.execute("SELECT content.claim_reconciliation()")
