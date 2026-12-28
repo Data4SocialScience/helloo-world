@@ -4,9 +4,10 @@ no clinical values: every code below is made up."""
 from __future__ import annotations
 
 import asyncio
+import json
 import socket
 from asyncio import base_events, proactor_events, selector_events
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from typing import Any
 
 import pytest
@@ -17,6 +18,7 @@ from app.llm.failures import CallFailed
 from app.llm.prompts import DEFAULT_PROMPTS_DIR, load_prompts
 from app.llm.schemas import ClosedLists
 from app.llm.tasks import CALL_TASKS, Call, Task
+from app.llm.transport import Transport, TransportRequest
 from testhooks.fake_llm import FakeLLM, Step
 
 
@@ -120,7 +122,23 @@ def fake_for(call: Call, **overrides: Step) -> FakeLLM:
     return fake
 
 
-def client_for(fake: FakeLLM) -> LLMClient:
+def answer_text(call: Call) -> str:
+    """A valid whole answer for `call`, as a provider would send it."""
+    return json.dumps({task.value: ANSWERS[task] for task in CALL_TASKS[call]})
+
+
+class Provider:
+    """A transport that does whatever `act` does, for responses and timings
+    that FakeLLM never produces."""
+
+    def __init__(self, act: Callable[[TransportRequest], Any]) -> None:
+        self.act = act
+
+    async def send(self, request: TransportRequest) -> Any:
+        return self.act(request)
+
+
+def client_for(fake: Transport) -> LLMClient:
     return LLMClient(fake, load_prompts(DEFAULT_PROMPTS_DIR, allow_placeholders=True))
 
 

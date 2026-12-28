@@ -14,10 +14,13 @@ from app.llm.budget import ReplyBudget
 from app.llm.client import CallResult
 from app.llm.failures import CallFailed, FailureReason, SafeFailure
 from app.llm.tasks import Call, Task
+from app.llm.transport import TransportRequest, TransportResponse
 from testhooks.fake_llm import Delay, Raise, RaiseEcho, Raw, Step
 from tests.support import log_events
 from tests.t5_support import (
     ANSWERS,
+    Provider,
+    answer_text,
     arun,
     client_for,
     fake_for,
@@ -144,12 +147,13 @@ def test_T5_04_timeout_cancels_the_request(call: Call) -> None:
     async def go() -> object:
         result = await arun(client, call, time_limit_s=0.1)
         await asyncio.sleep(0.05)
+        # Checked before the loop closes: asyncio.run cancels what is left.
+        assert fake.cancelled == 1
         return result
 
     result = asyncio.run(go())
     assert isinstance(result, CallFailed)
     assert result.reason is FailureReason.TIMEOUT
-    assert fake.cancelled == 1
     assert len(fake.requests) == 1
 
 
@@ -183,6 +187,17 @@ def test_T5_04_late_answer_is_discarded_and_never_logged(
     assert [e["outcome"] for e in calls] == ["timeout"]
 
 
+def test_T5_04_answer_finished_after_the_limit_is_a_timeout() -> None:
+    def block(_request: TransportRequest) -> TransportResponse:
+        time.sleep(0.3)  # holds the loop, so the answer is done when it is looked at
+        return TransportResponse(answer_text(Call.A), 1, 1, "r", "m", "v")
+
+    result = run(client_for(Provider(block)), Call.A, time_limit_s=0.1)
+    assert isinstance(result, CallFailed)
+    assert result.reason is FailureReason.TIMEOUT
+    assert result.safe_failure is SafeFailure.X03
+
+
 def test_T5_04_caller_cancellation_is_not_swallowed() -> None:
     fake = fake_for(Call.A, safety_assess=Delay(5.0, ANSWERS[Task.SAFETY_ASSESS]))
     client = client_for(fake)
@@ -194,9 +209,10 @@ def test_T5_04_caller_cancellation_is_not_swallowed() -> None:
         with pytest.raises(asyncio.CancelledError):
             await task
         await asyncio.sleep(0.05)
+        # Checked before the loop closes: asyncio.run cancels what is left.
+        assert fake.cancelled == 1
 
     asyncio.run(go())
-    assert fake.cancelled == 1
 
 
 @pytest.mark.parametrize("call", list(Call))
@@ -204,10 +220,31 @@ def test_T5_06_reply_deadline_reached_in_a_call_is_X13(call: Call) -> None:
     fake = fake_for(call)
     for task in Task:
         fake.script(task, Delay(5.0, ANSWERS[task]))
+    started = time.monotonic()
     result = run(client_for(fake), call, budget=ReplyBudget(0.1), time_limit_s=5.0)
+    assert time.monotonic() - started < 2.0, "the call must end at the reply deadline"
     assert isinstance(result, CallFailed)
     assert result.reason is FailureReason.TIMEOUT
     assert result.safe_failure is SafeFailure.X13
+
+
+@pytest.mark.parametrize("call", list(Call))
+def test_T5_06_valid_answer_after_the_reply_deadline_is_X13(
+    call: Call, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = [100.0]
+
+    def answer(_request: TransportRequest) -> TransportResponse:
+        now[0] = 111.0  # the reply deadline passes before the answer is used
+        return TransportResponse(answer_text(call), 1, 1, "r", "m", "v")
+
+    budget = ReplyBudget(10.0, clock=lambda: now[0])
+    result = run(client_for(Provider(answer)), call, budget=budget)
+    assert isinstance(result, CallFailed)
+    assert result.reason is FailureReason.TIMEOUT
+    assert result.safe_failure is SafeFailure.X13
+    calls = [e for e in log_events(capsys.readouterr().err) if e["code"] == "llm_call"]
+    assert [(e["outcome"], e["tokens_in"]) for e in calls] == [("timeout", 1)]
 
 
 @pytest.mark.parametrize("call", list(Call))
