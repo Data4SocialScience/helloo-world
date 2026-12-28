@@ -141,7 +141,7 @@ class AppProcess:
         return self
 
     def wait_healthy_or_exit(self, timeout: float = 20) -> bool:
-        """True once /health answers 200; False if the process exited first."""
+        """True once /api/health answers 200; False if the process exited first."""
         assert self.proc is not None
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -149,7 +149,7 @@ class AppProcess:
                 return False
             try:
                 with urllib.request.urlopen(
-                    f"http://127.0.0.1:{self.port}/health", timeout=0.5
+                    f"http://127.0.0.1:{self.port}/api/health", timeout=0.5
                 ) as resp:
                     if resp.status == 200:
                         return True

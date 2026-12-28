@@ -305,6 +305,19 @@
    "owner": "migrator",
    "security_definer": false
   },
+  "family.onboarding_outcome()": {
+   "acl": [
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
   "family.plan_origin()": {
    "acl": [
     "migrator EXECUTE"
@@ -395,6 +408,34 @@
    ],
    "owner": "migrator",
    "security_definer": false
+  },
+  "family.settings_version()": {
+   "acl": [
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
+  "family.signed_in_family(uuid)": {
+   "acl": [
+    "app_runtime EXECUTE",
+    "sign_in_lookup EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "app_runtime",
+    "sign_in_lookup"
+   ],
+   "owner": "sign_in_lookup",
+   "security_definer": true
   },
   "family.track_version()": {
    "acl": [
@@ -540,6 +581,21 @@
    ],
    "owner": "migrator",
    "security_definer": false
+  },
+  "signup.before_user_created(jsonb)": {
+   "acl": [
+    "migrator EXECUTE",
+    "supabase_auth_admin EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator",
+    "supabase_auth_admin"
+   ],
+   "owner": "migrator",
+   "security_definer": false
   }
  },
  "schemas": {
@@ -568,6 +624,7 @@
    "app_runtime USAGE",
    "migrator CREATE",
    "migrator USAGE",
+   "sign_in_lookup USAGE",
    "worker_runtime USAGE"
   ],
   "ops": [
@@ -582,6 +639,12 @@
    "PUBLIC USAGE",
    "pg_database_owner CREATE",
    "pg_database_owner USAGE"
+  ],
+  "signup": [
+   "migrator",
+   "migrator CREATE",
+   "migrator USAGE",
+   "supabase_auth_admin USAGE"
   ]
  },
  "tables": {
@@ -1478,7 +1541,10 @@
    ]
   },
   "family.account": {
-   "column_grants": [],
+   "column_grants": [
+    "family_id sign_in_lookup SELECT",
+    "subject sign_in_lookup SELECT"
+   ],
    "columns": [
     "family_id uuid not null",
     "id uuid not null",
@@ -1509,6 +1575,7 @@
     "CREATE UNIQUE INDEX account_subject_key ON family.account USING btree (subject)"
    ],
    "policies": [
+    "sign_in_lookup PERMISSIVE SELECT to {sign_in_lookup} using true check -",
     "transaction_scope PERMISSIVE ALL to {app_runtime,worker_runtime} using (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid) check (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid)"
    ],
    "rls": [
@@ -1813,6 +1880,9 @@
     "version bigint not null"
    ],
    "constraints": [
+    "alias_controls: CHECK ((alias !~ '[\\u0001-\\u001f\\u007f-\\u009f]'::text))",
+    "alias_normalised: CHECK ((alias IS NFC NORMALIZED))",
+    "alias_spacing: CHECK ((alias !~ '^ | $|  '::text))",
     "child_birth_month_check: CHECK (((birth_month >= 1) AND (birth_month <= 12)))",
     "child_family_id_fkey: FOREIGN KEY (family_id) REFERENCES family.family(family_id) ON DELETE CASCADE",
     "child_family_id_reporter_fkey: FOREIGN KEY (family_id, reporter) REFERENCES family.caregiver(family_id, id) DEFERRABLE INITIALLY DEFERRED",
@@ -1833,6 +1903,7 @@
    ],
    "indexes": [
     "CREATE INDEX child_family_id_reporter_idx ON family.child USING btree (family_id, reporter)",
+    "CREATE UNIQUE INDEX alias_taken ON family.child USING btree (family_id, lower(alias))",
     "CREATE UNIQUE INDEX child_pkey ON family.child USING btree (family_id, id)"
    ],
    "policies": [
@@ -1862,7 +1933,8 @@
     "storage_on boolean not null",
     "retention_policy text not null",
     "chosen_at timestamp with time zone not null",
-    "superseded_at timestamp with time zone"
+    "superseded_at timestamp with time zone",
+    "wording_version bytea not null"
    ],
    "constraints": [
     "consent_check: CHECK ((superseded_at >= chosen_at))",
@@ -1870,7 +1942,8 @@
     "consent_family_id_version_key: UNIQUE (family_id, version)",
     "consent_pkey: PRIMARY KEY (family_id, id)",
     "consent_retention_policy_check: CHECK ((retention_policy = ANY (ARRAY['pilot'::text, 'custom'::text])))",
-    "consent_version_check: CHECK ((version > 0))"
+    "consent_version_check: CHECK ((version > 0))",
+    "consent_wording_version_check: CHECK ((octet_length(wording_version) = 32))"
    ],
    "grants": [
     "app_runtime INSERT",
@@ -1899,6 +1972,49 @@
    "triggers": [
     "CREATE TRIGGER a_scope BEFORE INSERT OR UPDATE ON family.consent FOR EACH ROW EXECUTE FUNCTION family.check_scope()",
     "CREATE TRIGGER track_version AFTER INSERT OR UPDATE ON family.consent FOR EACH ROW EXECUTE FUNCTION family.track_version()"
+   ]
+  },
+  "family.consent_item": {
+   "column_grants": [],
+   "columns": [
+    "family_id uuid not null",
+    "id uuid not null",
+    "item_key text not null",
+    "text_version bytea not null",
+    "accepted_at timestamp with time zone not null"
+   ],
+   "constraints": [
+    "consent_item_family_id_fkey: FOREIGN KEY (family_id) REFERENCES family.family(family_id) ON DELETE CASCADE",
+    "consent_item_family_id_item_key_text_version_key: UNIQUE (family_id, item_key, text_version)",
+    "consent_item_item_key_check: CHECK ((item_key = ANY (ARRAY['adult_caregiver'::text, 'provider_notice'::text, 'not_medical'::text])))",
+    "consent_item_pkey: PRIMARY KEY (family_id, id)",
+    "consent_item_text_version_check: CHECK ((octet_length(text_version) = 32))"
+   ],
+   "grants": [
+    "app_runtime INSERT",
+    "app_runtime SELECT",
+    "migrator DELETE",
+    "migrator INSERT",
+    "migrator MAINTAIN",
+    "migrator REFERENCES",
+    "migrator SELECT",
+    "migrator TRIGGER",
+    "migrator TRUNCATE",
+    "migrator UPDATE"
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX consent_item_family_id_item_key_text_version_key ON family.consent_item USING btree (family_id, item_key, text_version)",
+    "CREATE UNIQUE INDEX consent_item_pkey ON family.consent_item USING btree (family_id, id)"
+   ],
+   "policies": [
+    "transaction_scope PERMISSIVE ALL to {app_runtime,worker_runtime} using (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid) check (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid)"
+   ],
+   "rls": [
+    true,
+    true
+   ],
+   "triggers": [
+    "CREATE TRIGGER a_scope BEFORE INSERT OR UPDATE ON family.consent_item FOR EACH ROW EXECUTE FUNCTION family.check_scope()"
    ]
   },
   "family.conversation": {
@@ -2878,6 +2994,50 @@
     "CREATE TRIGGER moment_detail AFTER INSERT OR DELETE OR UPDATE ON family.moment_participant FOR EACH ROW EXECUTE FUNCTION family.moment_detail()"
    ]
   },
+  "family.onboarding_step": {
+   "column_grants": [
+    "at app_runtime UPDATE",
+    "outcome app_runtime UPDATE"
+   ],
+   "columns": [
+    "family_id uuid not null",
+    "step text not null",
+    "outcome text not null",
+    "at timestamp with time zone not null"
+   ],
+   "constraints": [
+    "onboarding_step_family_id_fkey: FOREIGN KEY (family_id) REFERENCES family.family(family_id) ON DELETE CASCADE",
+    "onboarding_step_outcome_check: CHECK ((outcome = ANY (ARRAY['done'::text, 'skipped'::text])))",
+    "onboarding_step_pkey: PRIMARY KEY (family_id, step)",
+    "onboarding_step_step_check: CHECK ((step = ANY (ARRAY['preferences'::text, 'child'::text])))"
+   ],
+   "grants": [
+    "app_runtime INSERT",
+    "app_runtime SELECT",
+    "migrator DELETE",
+    "migrator INSERT",
+    "migrator MAINTAIN",
+    "migrator REFERENCES",
+    "migrator SELECT",
+    "migrator TRIGGER",
+    "migrator TRUNCATE",
+    "migrator UPDATE"
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX onboarding_step_pkey ON family.onboarding_step USING btree (family_id, step)"
+   ],
+   "policies": [
+    "transaction_scope PERMISSIVE ALL to {app_runtime,worker_runtime} using (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid) check (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid)"
+   ],
+   "rls": [
+    true,
+    true
+   ],
+   "triggers": [
+    "CREATE TRIGGER a_scope BEFORE INSERT OR UPDATE ON family.onboarding_step FOR EACH ROW EXECUTE FUNCTION family.check_scope()",
+    "CREATE TRIGGER onboarding_outcome BEFORE UPDATE ON family.onboarding_step FOR EACH ROW EXECUTE FUNCTION family.onboarding_outcome()"
+   ]
+  },
   "family.plan": {
    "column_grants": [
     "adaptation app_runtime UPDATE",
@@ -3705,6 +3865,58 @@
    "triggers": [
     "CREATE CONSTRAINT TRIGGER safety_links AFTER INSERT OR UPDATE ON family.safety_trigger DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION family.safety_links()",
     "CREATE TRIGGER a_scope BEFORE INSERT OR UPDATE ON family.safety_trigger FOR EACH ROW EXECUTE FUNCTION family.check_scope()"
+   ]
+  },
+  "family.settings": {
+   "column_grants": [
+    "checkins_on app_runtime UPDATE",
+    "country app_runtime UPDATE",
+    "prompt_end app_runtime UPDATE",
+    "prompt_start app_runtime UPDATE",
+    "updated_at app_runtime UPDATE",
+    "version app_runtime UPDATE"
+   ],
+   "columns": [
+    "family_id uuid not null",
+    "country text",
+    "checkins_on boolean not null",
+    "prompt_start time without time zone not null",
+    "prompt_end time without time zone not null",
+    "version bigint not null",
+    "updated_at timestamp with time zone not null"
+   ],
+   "constraints": [
+    "settings_check: CHECK ((prompt_start < prompt_end))",
+    "settings_country_check: CHECK ((country ~ '^[A-Z]{2}$'::text))",
+    "settings_family_id_fkey: FOREIGN KEY (family_id) REFERENCES family.family(family_id) ON DELETE CASCADE",
+    "settings_pkey: PRIMARY KEY (family_id)",
+    "settings_version_check: CHECK ((version > 0))"
+   ],
+   "grants": [
+    "app_runtime INSERT",
+    "app_runtime SELECT",
+    "migrator DELETE",
+    "migrator INSERT",
+    "migrator MAINTAIN",
+    "migrator REFERENCES",
+    "migrator SELECT",
+    "migrator TRIGGER",
+    "migrator TRUNCATE",
+    "migrator UPDATE"
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX settings_pkey ON family.settings USING btree (family_id)"
+   ],
+   "policies": [
+    "transaction_scope PERMISSIVE ALL to {app_runtime,worker_runtime} using (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid) check (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid)"
+   ],
+   "rls": [
+    true,
+    true
+   ],
+   "triggers": [
+    "CREATE TRIGGER a_scope BEFORE INSERT OR UPDATE ON family.settings FOR EACH ROW EXECUTE FUNCTION family.check_scope()",
+    "CREATE TRIGGER settings_version BEFORE INSERT OR UPDATE ON family.settings FOR EACH ROW EXECUTE FUNCTION family.settings_version()"
    ]
   },
   "ops.adverse_report": {
