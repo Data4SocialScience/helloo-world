@@ -174,3 +174,30 @@ def test_F07_AC04_AC05_AC07_AC08_AC11_AC24_review_cycles_and_atomic_replacement(
             assert guard(db, copy)["state"] == "published"
             with rejected(db, psycopg.errors.CheckViolation):
                 move(db, version, "withdraw", reason="fixture", classification="error")
+        from tests.t2_support import APP
+
+        with transaction(db, APP):
+            result = db.execute(
+                """SELECT runtime_fields FROM content.draft_revision
+               WHERE card_version=%s""",
+                (copy,),
+            ).fetchone()[0]
+            assert result["title"] == "fixture" and "notes" not in result
+            with rejected(db, DENIED):
+                db.execute("SELECT fields FROM content.draft_revision")
+            assert db.execute(
+                "SELECT card_version FROM content.card_search WHERE card_version IN (%s,%s)",
+                (version, copy),
+            ).fetchall() == [(copy,)]
+        with transaction(db, STAFF):
+            bind(db, reviewer)
+            db.execute(
+                "SELECT content.hold_card(%s,'fixture',NULL,NULL,'hold')", (Jsonb(guard(db, copy)),)
+            )
+        with transaction(db, APP):
+            for query in [
+                "SELECT id FROM content.card_claim WHERE card_version=%s",
+                "SELECT card_version FROM content.card_search WHERE card_version=%s",
+                "SELECT runtime_fields FROM content.draft_revision WHERE card_version=%s",
+            ]:
+                assert not db.execute(query, (copy,)).fetchall()

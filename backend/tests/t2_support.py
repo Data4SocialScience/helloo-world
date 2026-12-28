@@ -36,7 +36,7 @@ staff source_revision rights_revision situation_revision
 evidence fact_revision asset_decision import_receipt
 import_item receipt_line serving_restriction restriction_version
 resolution reconciliation_request draft_revision review_snapshot
-review_approval withdrawal_decision card_search
+review_approval withdrawal_decision card_search asset_registry
 """.split()
 OPS = "gap_log adverse_report severity_history tombstone deletion_request".split()
 CATALOG = {"family": FAMILY, "content": CONTENT, "ops": OPS}

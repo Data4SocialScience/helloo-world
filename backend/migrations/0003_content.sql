@@ -222,6 +222,8 @@ CREATE TABLE content.import_item (
     card_version uuid NOT NULL UNIQUE REFERENCES content.card_version,
     PRIMARY KEY(external_key,version)
 );
+ALTER TABLE content.import_item ADD COLUMN input_hash bytea NOT NULL CHECK(length(input_hash)=32);
+ALTER TABLE content.import_receipt ADD COLUMN selection_hash bytea NOT NULL CHECK(length(selection_hash)=32);
 CREATE TABLE content.receipt_line (
     receipt uuid REFERENCES content.import_receipt, card_version uuid REFERENCES content.import_item(card_version),
     created boolean NOT NULL, held boolean NOT NULL, PRIMARY KEY(receipt,card_version)
@@ -337,6 +339,7 @@ ALTER TABLE content.content_transition
                 WHEN 'expire' THEN from_state = 'published' AND to_state = 'withdrawn'
                 WHEN 'classify' THEN from_state = 'withdrawn' AND to_state = 'withdrawn'
                 WHEN 'confirm_class' THEN from_state = 'withdrawn' AND to_state = 'withdrawn'
+                WHEN 'rights' THEN from_state = to_state
                 WHEN 'hold' THEN from_state = to_state
                 WHEN 'lift_hold' THEN from_state = to_state
                 ELSE false END
@@ -828,9 +831,12 @@ BEGIN
     IF v.revision IS NULL OR v.lifecycle <> 'published' OR v.review_date > (clock_timestamp() AT TIME ZONE 'UTC')::date
     THEN RETURN false; END IF;
     PERFORM content.withdraw_card(v,'expire',NULL,NULL,'expired_unclassified',NULL,NULL);
+    -- Check while the narrow owner is still active, before switching back to worker.
+    SET CONSTRAINTS content.require_card_audit IMMEDIATE;
+    SET CONSTRAINTS content.require_card_audit DEFERRED;
     RETURN true;
 END;
-$$;
+$;
 
 REVOKE ALL ON FUNCTION content.guarded_card(jsonb),
     content.new_draft(uuid,integer,jsonb,bytea,boolean,boolean,uuid,text),
@@ -858,14 +864,25 @@ ALTER TABLE content.card_condition ADD FOREIGN KEY(card_version,revision) REFERE
 ALTER TABLE content.card_example ADD FOREIGN KEY(card_version,revision) REFERENCES content.draft_revision;
 CREATE FUNCTION content.snapshot_details() RETURNS trigger
 LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
-DECLARE f jsonb:=NEW.fields; x jsonb; a content.asset; cid uuid; ev uuid; aid uuid;
+DECLARE f jsonb:=NEW.fields; x jsonb; a content.asset; ev uuid; aid uuid;
         sid uuid; rid uuid; paired uuid; qid uuid; fid uuid;
 BEGIN
     SELECT * INTO STRICT a FROM content.asset WHERE id=NEW.card_version;
+    IF f ? 'situation_version_id' AND NOT EXISTS(SELECT FROM content.situation_revision
+        WHERE id=(f->>'situation_version_id')::uuid) THEN RAISE foreign_key_violation; END IF;
+    IF f ? 'goal_template_version_id' THEN
+        PERFORM FROM content.asset WHERE id=(f->>'goal_template_version_id')::uuid
+            AND kind='goal_template' FOR SHARE;
+        IF NOT FOUND THEN RAISE foreign_key_violation; END IF;
+        INSERT INTO content.contributor SELECT NEW.card_version,actor,clock_timestamp()
+            FROM content.asset_decision WHERE asset=(f->>'goal_template_version_id')::uuid
+            AND action IN ('create','edit') ON CONFLICT DO NOTHING;
+    END IF;
     FOR x IN SELECT value FROM jsonb_array_elements(f->'claims') LOOP
         ev:=gen_random_uuid(); aid:=gen_random_uuid();
         IF x ? 'evidence' THEN
             sid:=(x#>>'{evidence,source_version_id}')::uuid;
+            PERFORM FROM content.source_revision WHERE id=sid FOR SHARE;
             SELECT id INTO STRICT rid FROM content.rights_revision WHERE source_id=sid
                 ORDER BY recorded_at DESC,id DESC LIMIT 1;
             INSERT INTO content.evidence(id,source_id,rights_id,passage,location)
@@ -890,6 +907,7 @@ BEGIN
     END LOOP;
     FOR x IN SELECT value FROM jsonb_array_elements(f->'conditions') LOOP
         qid:=(x->>'question_version_id')::uuid;
+        PERFORM pg_advisory_xact_lock_shared(hashtextextended(qid::text,0));
         SELECT fact INTO STRICT fid FROM content.question_version WHERE id=qid
             AND fact_revision=(x->>'fact_version_id')::uuid;
         SELECT id INTO paired FROM content.card_claim WHERE card_version=NEW.card_version AND revision=NEW.revision
@@ -911,11 +929,36 @@ CREATE TRIGGER snapshot_details AFTER INSERT ON content.draft_revision
 CREATE FUNCTION content.validate_snapshot(vid uuid, rev bigint, f jsonb, importing boolean DEFAULT false) RETURNS void
 LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
+    IF EXISTS (SELECT FROM content.card_condition c
+        JOIN content.question_version q ON q.id=c.question_version
+        JOIN content.fact_revision r ON r.id=q.fact_revision
+        WHERE (c.card_version,c.revision)=(vid,rev) AND NOT coalesce(
+          CASE WHEN c.operator='exists' THEN c.operand='null'
+               WHEN r.value_type='number' THEN c.operator IN ('gte','lte','eq') AND jsonb_typeof(c.operand)='number'
+               WHEN r.value_type='boolean' THEN c.operator='eq' AND jsonb_typeof(c.operand)='boolean'
+               WHEN r.value_type='code' THEN c.operator='eq' AND jsonb_typeof(c.operand)='string'
+               WHEN r.value_type='list' THEN c.operator='in' AND jsonb_typeof(c.operand)='array'
+                  AND jsonb_array_length(c.operand)>=2 AND NOT EXISTS (
+                    SELECT FROM jsonb_array_elements(c.operand) o WHERE jsonb_typeof(o)<>'string')
+          END,false)) THEN RAISE check_violation USING CONSTRAINT='condition_type'; END IF;
+    IF f ? 'goal_template_version_id' AND NOT importing AND NOT EXISTS (
+        SELECT FROM content.asset WHERE id=(f->>'goal_template_version_id')::uuid AND kind='goal_template'
+          AND approval_state='approved' AND NOT placeholder AND NOT synthetic
+          AND review_date>(clock_timestamp() AT TIME ZONE 'UTC')::date)
+    THEN RAISE check_violation USING CONSTRAINT='template_approval'; END IF;
     IF NOT coalesce((f->>'age_min_months')::int BETWEEN 60 AND (f->>'age_max_months')::int
         AND (f->>'age_max_months')::int<=191 AND (f->>'content_class')::int BETWEEN 1 AND 5
         AND btrim(f->>'title')<>'' AND btrim(f->>'licence')<>''
         AND (f->>'content_class'<>'3' OR btrim(f->>'disclosure')<>'')
         AND jsonb_array_length(f->'examples')>0
+        AND NOT EXISTS(SELECT FROM jsonb_array_elements_text(f->'examples') e WHERE coalesce(btrim(e),'')='')
+        AND NOT EXISTS(SELECT FROM jsonb_array_elements(f->'claims') c
+            WHERE (c ? 'evidence') IS NOT DISTINCT FROM (c->>'uses_disclosure')::boolean
+                OR NOT EXISTS(SELECT FROM jsonb_array_elements(f->'variants') r
+                    WHERE r->>'variant'=c->>'variant'))
+        AND NOT EXISTS(SELECT FROM jsonb_array_elements(f->'variants') r,
+            LATERAL jsonb_array_elements_text(r->'conditions') n WHERE NOT EXISTS(
+            SELECT FROM content.card_condition WHERE card_version=vid AND revision=rev AND number=n::integer))
         AND EXISTS(SELECT FROM jsonb_array_elements(f->'variants') x WHERE x->>'variant'='general'
                     AND x->'conditions'='[]')
         AND (SELECT count(*) FROM content.card_claim WHERE (card_version,revision)=(vid,rev))
@@ -976,6 +1019,13 @@ LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
         AND NOT EXISTS (SELECT FROM content.resolution r WHERE r.restriction=h.id)
         AND (h.all_versions OR EXISTS (SELECT FROM content.restriction_version x
             WHERE x.restriction=h.id AND x.version=v.id)))
+        OR EXISTS (SELECT FROM content.evidence e
+            JOIN content.draft_revision d ON (d.card_version,d.revision)=(v.id,v.snapshot_revision)
+            JOIN content.rights_revision rr ON rr.id=e.rights_id
+            WHERE e.situation=(d.fields->>'situation_version_id')::uuid
+            AND (coalesce(rr.decision->>'decision','')<>'cleared' OR EXISTS (
+                SELECT FROM content.rights_revision newer WHERE newer.source_id=rr.source_id
+                AND newer.recorded_at>rr.recorded_at)))
         OR EXISTS (SELECT FROM content.card_claim cl JOIN content.evidence e ON e.id=cl.checked_evidence
             JOIN content.rights_revision rr ON rr.id=e.rights_id
             WHERE (cl.card_version,cl.revision)=(v.id,v.snapshot_revision)
@@ -1120,6 +1170,7 @@ BEGIN
         PERFORM pg_advisory_xact_lock(70404,hashtext(key_name));
         SELECT a.asset_id,a.version+1 INTO stable,next_version FROM content.asset a JOIN content.asset_decision d
             ON d.asset=a.id WHERE d.fields->>'key'=key_name ORDER BY a.version DESC,d.revision DESC LIMIT 1;
+        IF stable IS NULL AND body ? 'predecessor' THEN RAISE serialization_failure; END IF;
         IF stable IS NOT NULL AND NOT EXISTS (
             SELECT FROM content.asset a JOIN content.asset_decision d ON d.asset=a.id
             WHERE a.asset_id=stable AND a.version=next_version-1 AND
@@ -1236,11 +1287,13 @@ BEGIN
     PERFORM pg_advisory_xact_lock(70405,hashtext(receipt::text));
     SELECT * INTO previous FROM content.import_receipt WHERE id=receipt;
     IF FOUND THEN
-        IF previous.actor<>who OR previous.fingerprint IS DISTINCT FROM digest THEN
+        IF previous.actor<>who OR previous.fingerprint IS DISTINCT FROM digest
+            OR previous.selection_hash IS DISTINCT FROM sha256(convert_to(items::text,'UTF8')) THEN
             RAISE unique_violation USING CONSTRAINT='receipt_reused'; END IF;
         RETURN receipt;
     END IF;
-    INSERT INTO content.import_receipt(id,fingerprint,actor) VALUES(receipt,digest,who);
+    INSERT INTO content.import_receipt(id,fingerprint,actor,selection_hash)
+        VALUES(receipt,digest,who,sha256(convert_to(items::text,'UTF8')));
     FOR x IN SELECT value FROM jsonb_array_elements(items) ORDER BY value->>'external_key' LOOP
         ext:=x->>'external_key'; num:=(x->>'version')::int;
         item_hash:=decode(x->>'fingerprint','hex');
@@ -1269,11 +1322,12 @@ BEGIN
             END LOOP;
             vid:=content.new_draft(parent,num,x->'fields',item_hash,false,false,who,'import');
             PERFORM content.validate_snapshot(vid,1,x->'fields',true);
-            INSERT INTO content.contributor SELECT vid,id::uuid,clock_timestamp()
+            INSERT INTO content.contributor SELECT vid,id::uuid,clock_timestamp(),id::uuid
                 FROM jsonb_array_elements_text(x->'editors') id ON CONFLICT DO NOTHING;
-            INSERT INTO content.import_item VALUES(ext,num,item_hash,vid);
+            INSERT INTO content.import_item VALUES(ext,num,item_hash,vid,sha256(convert_to(x::text,'UTF8')));
         ELSE
             IF (previous_item.version,previous_item.fingerprint) IS DISTINCT FROM (num,item_hash)
+               OR previous_item.input_hash<>sha256(convert_to(x::text,'UTF8'))
             THEN RAISE unique_violation USING CONSTRAINT='transferred_item'; END IF;
             vid:=previous_item.card_version;
         END IF;
@@ -1291,7 +1345,7 @@ ALTER FUNCTION content.import_drafts(uuid,bytea,jsonb) OWNER TO content_writer;
 -- stay restricted. Only the operator can append a rights clearance.
 CREATE FUNCTION content.add_dependency(kind text, doc jsonb) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-DECLARE who uuid:=content.actor('author');
+DECLARE who uuid:=content.actor('author'); src uuid; parent uuid; v content.card_version;
 BEGIN
     CASE kind
     WHEN 'source' THEN
@@ -1307,12 +1361,32 @@ BEGIN
         INSERT INTO content.fact_revision VALUES((doc->>'id')::uuid,(doc->>'fact')::uuid,
             doc->>'key',(doc->>'version')::bigint,doc->>'definition',doc->>'value_type');
     WHEN 'rights' THEN
-        IF doc#>>'{decision,decision}'='cleared' OR EXISTS (
-           SELECT FROM content.rights_revision WHERE source_id=(doc->>'source_id')::uuid)
-        THEN RAISE insufficient_privilege; END IF;
+        PERFORM pg_advisory_xact_lock(70408,hashtext(doc->>'source_id'));
+        src:=(doc->>'source_id')::uuid;
+        IF doc#>>'{decision,decision}'='cleared' THEN RAISE insufficient_privilege; END IF;
+        -- Restriction updates serialize with attachment. Prevent a concurrent
+        -- save binding an old decision once the impact list has been read.
+        PERFORM FROM content.source_revision WHERE id=src FOR UPDATE;
+        IF NOT FOUND THEN RAISE foreign_key_violation; END IF;
+        FOR parent IN SELECT DISTINCT cv.card FROM content.card_version cv
+            JOIN content.draft_revision d ON (cv.id,cv.snapshot_revision)=(d.card_version,d.revision)
+            WHERE EXISTS (SELECT FROM content.evidence e WHERE e.source_id=src AND (
+                e.situation=(d.fields->>'situation_version_id')::uuid OR EXISTS (
+                    SELECT FROM content.card_claim cl WHERE cl.checked_evidence=e.id
+                    AND (cl.card_version,cl.revision)=(cv.id,cv.snapshot_revision))))
+            ORDER BY cv.card LOOP
+            PERFORM content.lock_card(parent);
+            FOR v IN SELECT * FROM content.card_version WHERE card=parent AND revision IS NOT NULL ORDER BY id LOOP
+                UPDATE content.card_version SET revision=revision+1 WHERE id=v.id;
+                PERFORM content.audit_card(v.id,'rights',v.lifecycle,who,'rights_changed');
+                PERFORM content.enqueue(v.id,'rights');
+            END LOOP;
+        END LOOP;
         INSERT INTO content.rights_revision(id,source_id,fingerprint,decision) VALUES
             ((doc->>'id')::uuid,(doc->>'source_id')::uuid,decode(doc->>'fingerprint','hex'),doc->'decision');
     WHEN 'situation_evidence' THEN
+        IF EXISTS(SELECT FROM content.draft_revision WHERE fields->>'situation_version_id'=doc->>'situation')
+        THEN RAISE check_violation; END IF;
         INSERT INTO content.evidence(id,source_id,rights_id,passage,location,situation)
             VALUES((doc->>'id')::uuid,(doc->>'source_id')::uuid,(doc->>'rights_id')::uuid,
                     doc->>'passage',doc->>'location',(doc->>'situation')::uuid);
@@ -1355,8 +1429,11 @@ BEGIN
     END LOOP;
 END;
 $roles$;
+ALTER TABLE content.contributor ADD COLUMN verified_editor uuid;
+ALTER TABLE content.contributor ADD FOREIGN KEY (verified_editor) REFERENCES content.staff(id);
 GRANT SELECT ON content.asset_registry TO content_writer;
 GRANT UPDATE ON content.card_version,content.asset,content.card,content.reconciliation_request TO content_writer;
+GRANT UPDATE (id) ON content.source_revision TO content_writer;
 GRANT DELETE ON content.card_search TO content_writer;
 GRANT EXECUTE ON FUNCTION content.lock_card(uuid),content.audit_card(uuid,text,text,uuid,text),
     content.enqueue(uuid,text),content.restrict_card(uuid,uuid,text,uuid[],text,bytea),
@@ -1383,3 +1460,70 @@ BEGIN
     END LOOP;
 END;
 $policies$;
+
+
+-- Only a projection is available to the family connector. Keep author
+-- comments, source passages, staff and administrative data out of all grants.
+ALTER TABLE content.draft_revision ADD COLUMN runtime_fields jsonb GENERATED ALWAYS AS (
+    fields - ARRAY['notes','claims','conditions','licence','situation_version_id']
+) STORED;
+GRANT SELECT(card_version,revision,hash,runtime_fields) ON content.draft_revision TO app_runtime;
+CREATE POLICY current_snapshot ON content.draft_revision FOR SELECT TO app_runtime USING (
+    EXISTS(SELECT FROM content.card_version v JOIN content.asset a ON a.id=v.asset
+        WHERE (v.id,v.snapshot_revision)=(draft_revision.card_version,draft_revision.revision)
+        AND v.lifecycle<>'withdrawn' AND a.hash=draft_revision.hash AND NOT content.blocked(v.id))
+);
+GRANT SELECT ON content.fact_revision TO app_runtime;
+CREATE POLICY visible_fact ON content.fact_revision FOR SELECT TO app_runtime USING (
+    EXISTS (SELECT FROM content.question_version q WHERE q.fact_revision=fact_revision.id)
+);
+GRANT SELECT ON content.card_search TO app_runtime;
+CREATE POLICY current_search ON content.card_search FOR SELECT TO app_runtime USING (
+    EXISTS(SELECT FROM content.card_version v JOIN content.asset a ON a.id=v.asset
+        WHERE v.id=card_search.card_version AND a.hash=card_search.reviewed_hash
+        AND v.lifecycle='published' AND v.review_date>(clock_timestamp() AT TIME ZONE 'UTC')::date
+        AND NOT content.blocked(v.id))
+);
+GRANT SELECT(card_version,classification,cross_card_replacement,changes_step,id,prior)
+    ON content.withdrawal_decision TO app_runtime;
+CREATE POLICY historical_withdrawal ON content.withdrawal_decision FOR SELECT TO app_runtime USING (
+    EXISTS (SELECT FROM content.card_version v WHERE v.id=withdrawal_decision.card_version)
+);
+ALTER TABLE content.asset_decision ADD COLUMN template_fields jsonb GENERATED ALWAYS AS
+    (CASE WHEN state='approved' THEN fields - ARRAY['notes'] END) STORED;
+GRANT SELECT(asset,revision,hash,template_fields) ON content.asset_decision TO app_runtime;
+CREATE POLICY approved_template ON content.asset_decision FOR SELECT TO app_runtime USING (
+    state='approved' AND EXISTS (SELECT FROM content.asset a WHERE a.id=asset_decision.asset
+        AND a.kind IN ('template','goal_template') AND a.approval_state='approved' AND a.hash=asset_decision.hash)
+);
+-- Restrict receipt and exception reads to their contractual audience.
+CREATE POLICY receipt_author ON content.import_receipt AS RESTRICTIVE FOR SELECT TO staff_runtime
+    USING (actor=content.actor('author'));
+CREATE POLICY line_author ON content.receipt_line AS RESTRICTIVE FOR SELECT TO staff_runtime
+    USING (EXISTS(SELECT FROM content.import_receipt r WHERE r.id=receipt_line.receipt));
+CREATE POLICY preview_reader ON content.preview_exception AS RESTRICTIVE FOR SELECT TO staff_runtime
+    USING (EXISTS (SELECT FROM content.current_staff() WHERE 'publisher'=ANY(permissions)));
+CREATE POLICY draft_reader ON content.setting_change AS RESTRICTIVE FOR SELECT TO staff_runtime
+    USING (setting<>'draft_citation' OR EXISTS (SELECT FROM content.current_staff() WHERE 'publisher'=ANY(permissions)));
+GRANT SELECT ON content.preview_exception,content.setting_change TO content_writer;
+
+-- A form cannot smuggle fields into runtime projections by skipping save_card.
+ALTER TABLE content.draft_revision ADD CHECK (fields - ARRAY['title','content_class','age_min_months',
+    'age_max_months','situation_version_id','events','facets','contexts','exclusions','red_flags',
+    'techniques','programme','licence','disclosure','claims','conditions','variants','adaptations',
+    'examples','incompatible_cards','goal_template_version_id','notes']='{}');
+-- A global draft grant cannot override a hold. Only scoped history retains
+-- detail access to a non-current revision.
+CREATE POLICY available_detail ON content.card_claim AS RESTRICTIVE FOR SELECT TO app_runtime USING (
+    NOT content.blocked(card_version)
+    OR EXISTS (SELECT FROM family.reply_card r WHERE r.card_version=card_claim.card_version
+        AND r.cited_revision IS NOT DISTINCT FROM card_claim.revision)
+    OR EXISTS (SELECT FROM family.plan_card p WHERE p.card_version=card_claim.card_version
+        AND p.cited_revision IS NOT DISTINCT FROM card_claim.revision)
+);
+CREATE POLICY available_examples ON content.card_example AS RESTRICTIVE FOR SELECT TO app_runtime
+    USING (NOT content.blocked(card_version));
+CREATE POLICY available_embeddings ON content.card_embedding AS RESTRICTIVE FOR SELECT TO app_runtime
+    USING (NOT content.blocked(card_version));
+CREATE POLICY receipt_mapping ON content.import_item AS RESTRICTIVE FOR SELECT TO staff_runtime
+    USING (EXISTS (SELECT FROM content.receipt_line l WHERE l.card_version=import_item.card_version));

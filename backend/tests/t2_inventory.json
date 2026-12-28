@@ -21,6 +21,21 @@
    "owner": "staff_lookup",
    "security_definer": true
   },
+  "content.add_dependency(text,jsonb)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "staff_runtime EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "staff_runtime",
+    "content_writer"
+   ],
+   "owner": "content_writer",
+   "security_definer": true
+  },
   "content.approval_evidence()": {
    "acl": [
     "migrator EXECUTE"
@@ -255,6 +270,21 @@
    "owner": "migrator",
    "security_definer": false
   },
+  "content.import_drafts(uuid,bytea,jsonb)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "staff_runtime EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "staff_runtime",
+    "content_writer"
+   ],
+   "owner": "content_writer",
+   "security_definer": true
+  },
   "content.lock_card(uuid)": {
    "acl": [
     "content_writer EXECUTE",
@@ -342,6 +372,21 @@
    ],
    "owner": "migrator",
    "security_definer": false
+  },
+  "content.review_asset(uuid,text,bigint,bytea,jsonb,bytea,date,text)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "staff_runtime EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "staff_runtime",
+    "content_writer"
+   ],
+   "owner": "content_writer",
+   "security_definer": true
   },
   "content.revoke_staff(uuid)": {
    "acl": [
@@ -455,7 +500,7 @@
    "owner": "migrator",
    "security_definer": false
   },
-  "content.validate_snapshot(uuid,bigint,jsonb)": {
+  "content.validate_snapshot(uuid,bigint,jsonb,boolean)": {
    "acl": [
     "content_writer EXECUTE",
     "migrator EXECUTE"
@@ -1144,7 +1189,7 @@
    ],
    "constraints": [
     "asset_approval_state_check: CHECK ((approval_state = ANY (ARRAY['unapproved'::text, 'approved'::text, 'withdrawn'::text])))",
-    "asset_approver_role_check: CHECK ((approver_role = ANY (ARRAY['reviewer'::text, 'clinical_reviewer'::text, 'editor'::text])))",
+    "asset_approver_role_check: CHECK ((approver_role = ANY (ARRAY['reviewer'::text, 'clinical_reviewer'::text, 'editor'::text, 'product_owner'::text])))",
     "asset_asset_id_version_key: UNIQUE (asset_id, version)",
     "asset_check1: CHECK (((approval_state <> 'approved'::text) OR ((approver_role IS NOT NULL) AND (approver_staff_id IS NOT NULL) AND (approved_at IS NOT NULL) AND ((kind <> ALL (ARRAY['card'::text, 'bundle'::text, 'bundle_entry'::text])) OR (review_date IS NOT NULL)) AND ((kind <> ALL (ARRAY['contact'::text, 'referral_contact'::text])) OR (next_check_date IS NOT NULL)))))",
     "asset_check: CHECK (((source_environment IS NULL) = (exported_at IS NULL)))",
@@ -1237,6 +1282,46 @@
    ],
    "triggers": []
   },
+  "content.asset_registry": {
+   "column_grants": [],
+   "columns": [
+    "key text not null",
+    "kind text not null",
+    "category text not null"
+   ],
+   "constraints": [
+    "asset_registry_category_check: CHECK ((category = ANY (ARRAY['clinical'::text, 'product_copy'::text])))",
+    "asset_registry_check: CHECK (((category = 'clinical'::text) OR (kind = ANY (ARRAY['template'::text, 'bundle_entry'::text]))))",
+    "asset_registry_kind_check: CHECK ((kind = ANY (ARRAY['question'::text, 'template'::text, 'goal_template'::text, 'bundle_entry'::text, 'rule'::text, 'referral_contact'::text])))",
+    "asset_registry_pkey: PRIMARY KEY (key)"
+   ],
+   "grants": [
+    "content_writer SELECT",
+    "migrator DELETE",
+    "migrator INSERT",
+    "migrator MAINTAIN",
+    "migrator REFERENCES",
+    "migrator SELECT",
+    "migrator TRIGGER",
+    "migrator TRUNCATE",
+    "migrator UPDATE",
+    "staff_runtime SELECT"
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX asset_registry_pkey ON content.asset_registry USING btree (key)"
+   ],
+   "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "registry_operator PERMISSIVE ALL to {migrator} using true check true",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
+   ],
+   "rls": [
+    true,
+    true
+   ],
+   "triggers": []
+  },
   "content.bundle_entry": {
    "column_grants": [],
    "columns": [
@@ -1253,6 +1338,7 @@
    ],
    "grants": [
     "app_runtime SELECT",
+    "content_writer DELETE",
     "content_writer INSERT",
     "content_writer SELECT",
     "migrator DELETE",
@@ -2167,6 +2253,7 @@
    ],
    "grants": [
     "app_runtime SELECT",
+    "content_writer DELETE",
     "content_writer INSERT",
     "content_writer SELECT",
     "migrator DELETE",
@@ -2215,6 +2302,7 @@
    ],
    "grants": [
     "app_runtime SELECT",
+    "content_writer DELETE",
     "content_writer INSERT",
     "content_writer SELECT",
     "migrator DELETE",
@@ -2344,6 +2432,7 @@
    ],
    "grants": [
     "app_runtime SELECT",
+    "content_writer DELETE",
     "content_writer INSERT",
     "content_writer SELECT",
     "migrator DELETE",
@@ -2610,6 +2699,7 @@
    ],
    "grants": [
     "app_runtime SELECT",
+    "content_writer DELETE",
     "content_writer INSERT",
     "content_writer SELECT",
     "migrator DELETE",

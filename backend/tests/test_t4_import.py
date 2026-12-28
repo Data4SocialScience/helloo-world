@@ -76,6 +76,8 @@ def test_F07_AC03_AC16_AC21_import_replay_and_hold_precedence():
             ).fetchall()
             assert submit([a]) == submit([a]) == receipt
             with rejected(db, psycopg.errors.UniqueViolation):
+                submit([{**a, "status": "clear", "issues": []}])
+            with rejected(db, psycopg.errors.UniqueViolation):
                 submit([a], b"b" * 32)
             version, issue = db.execute(
                 """SELECT i.card_version,h.id FROM content.import_item i
@@ -193,3 +195,46 @@ def test_F07_AC01_AC02_family_creation_refuses_reserved_staff():
             rejected(db, CHECK, reason="reserved_staff_subject"),
         ):
             sample.start(db)
+
+
+def test_F07_AC21_rights_restriction_survives_preview():
+    with connect() as db:
+        author, _ = provision(db, "author")
+        with transaction(db, STAFF):
+            bind(db, author)
+            x = item(db)
+            key = str(uuid4())
+            dependency(
+                db,
+                "source",
+                dict(
+                    id=key,
+                    external_key=key,
+                    fingerprint="11" * 32,
+                    capture_hash="22" * 32,
+                    metadata=dict(
+                        citation=LABEL, population=LABEL, limitations=LABEL, licence=LABEL
+                    ),
+                ),
+            )
+            decision = dict(
+                source_id=key, id=str(uuid4()), fingerprint="33" * 32, decision={"flag": "fixture"}
+            )
+            dependency(db, "rights", decision)
+            x.update(status="clear", issues=[])
+            x["fields"]["claims"][0].update(
+                uses_disclosure=False,
+                evidence=dict(source_version_id=key, passage=LABEL, location=LABEL),
+            )
+            receipt = uuid4()
+            db.execute("SELECT content.import_drafts(%s,%s,%s)", (receipt, b"b" * 32, Jsonb([x])))
+            version = db.execute(
+                "SELECT card_version FROM content.receipt_line WHERE receipt=%s", (receipt,)
+            ).fetchone()[0]
+            assert db.execute("SELECT content.blocked(%s)", (version,)).fetchone() == (True,)
+            with rejected(db, DENIED):
+                dependency(
+                    db, "rights", dict(decision, decision={"decision": "cleared", "flag": "test"})
+                )
+            dependency(db, "rights", dict(decision, id=str(uuid4()), fingerprint="44" * 32))
+            assert guard(db, version)["revision"] == 2
