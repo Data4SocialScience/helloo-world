@@ -277,7 +277,7 @@ Run the [brief's proof matrix](../../docs/briefs/T2.md) on each change. Compare 
 
 ### What a parent can rely on (T3)
 
-Agreement is recorded against the exact words shown, item by item, with the time; every storage choice records the wording it was made under. The storage choice is dated and versioned and never deletes anything. Settings and sign-up progress are saved as soon as each step is done, so a parent who stops part-way resumes where they left off. Two children in one family never share a nickname. Our tables hold **no email, name, photo or sign-in token**: only Supabase's opaque user ID, as in T2.
+Agreement is recorded against the exact words shown, item by item, with the time; every storage choice records the wording it was made under. The storage choice is dated and versioned and never deletes anything. Turning saving off needs only that every required item was accepted once, in any version, so it never waits for agreement to changed wording; turning it on needs the current versions (founder, 26 Dec 2026). Both record the storage wording shown. This changes no table, column or grant. Settings and sign-up progress are saved as soon as each step is done, so a parent who stops part-way resumes where they left off. Two children in one family never share a nickname. Our tables hold **no email, name, photo or sign-in token**: only Supabase's opaque user ID, as in T2.
 
 ### Sign-in identity (founder record 17, decisions A, C, D)
 
