@@ -22,12 +22,19 @@ export function closeApps(): void {
 /** Every request in this test is answered by the fake; nothing uses the network. */
 export function connect(fake: FakeServices): void {
   vi.stubGlobal("fetch", async (input: string, init: RequestInit = {}) => {
-    const answer = await fake.handle({
+    const asked = fake.handle({
       method: init.method ?? "GET",
       url: new URL(input, window.location.origin).toString(),
       headers: Object.fromEntries(new Headers(init.headers).entries()),
       body: typeof init.body === "string" ? init.body : null,
     });
+    // As in a browser, a request that is given up ends at once.
+    const givenUp = new Promise<never>((_resolve, reject) => {
+      init.signal?.addEventListener("abort", () => {
+        reject(new DOMException("Aborted", "AbortError"));
+      });
+    });
+    const answer = await Promise.race([asked, givenUp]);
     if (answer === null) {
       throw new TypeError("Failed to fetch");
     }

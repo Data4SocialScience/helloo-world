@@ -149,6 +149,7 @@ export class FakeServices {
   private readonly usedKeys = new Set<string>();
   private readonly googleCodes = new Map<string, { person: Person; challenge: string }>();
   private readonly planned: { operation: string; answer: FakeAnswer | "down" | "lost" }[] = [];
+  private readonly held: { operation: string; until: Promise<void> }[] = [];
   private readonly wordingEdits = new Map<string, number>();
   private count = 0;
 
@@ -206,6 +207,19 @@ export class FakeServices {
   /** Answers the next such request this way. "lost": it is done, but no answer arrives. */
   plan(operation: string, answer: FakeAnswer | "down" | "lost"): void {
     this.planned.push({ operation, answer });
+  }
+
+  /**
+   * Keeps back the answer to the next such request until the function returned
+   * here is called. The request itself is dealt with at once, as it arrives.
+   */
+  hold(operation: string): () => void {
+    let release: (() => void) | undefined;
+    const until = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    this.held.push({ operation, until });
+    return () => release?.();
   }
 
   /** The approved wording of an item, or of "storage", changes. */
@@ -268,6 +282,15 @@ export class FakeServices {
 
   /** The answer, or null when the request gets none. */
   async handle(request: FakeRequest): Promise<FakeAnswer | null> {
+    const operation = `${request.method} ${new URL(request.url).pathname.replace(/^\/auth\/v1/, "")}`;
+    const heldAt = this.held.findIndex((one) => one.operation === operation);
+    const until = heldAt >= 0 ? this.held.splice(heldAt, 1)[0]?.until : undefined;
+    const answer = await this.answerTo(request, operation);
+    await until;
+    return answer;
+  }
+
+  private async answerTo(request: FakeRequest, operation: string): Promise<FakeAnswer | null> {
     if (request.method === "OPTIONS") {
       const allowed = { "access-control-allow-headers": "*", "access-control-allow-methods": "*" };
       return { status: 204, headers: { "access-control-allow-origin": "*", ...allowed }, body: "" };
@@ -275,7 +298,6 @@ export class FakeServices {
     const url = new URL(request.url);
     const isSignIn = url.origin === FAKE_SIGN_IN.address;
     const path = url.pathname.replace(/^\/auth\/v1/, "");
-    const operation = `${request.method} ${path}`;
     const pass = (request.headers.authorization ?? "").replace(/^Bearer /, "");
     this.seen.push({
       operation,
