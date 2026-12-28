@@ -120,7 +120,6 @@ def test_F07_AC19_two_sessions_share_then_exclude():
             ).fetchone()[0]:
                 assert monotonic() < deadline and not task.done()
         task.result(timeout=5)
-        writer_pid = writer.info.backend_pid
         with transaction(reader, APP, sample.family):
             reader.execute("SELECT pg_advisory_xact_lock_shared(hashtextextended(%s::text,0))", key)
             assert not reader.execute(

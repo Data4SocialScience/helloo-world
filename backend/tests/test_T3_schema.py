@@ -928,7 +928,18 @@ def test_T3_sign_in_lookup_role_reads_two_account_columns_and_nothing_else():
         assert [p for p in policies(db, "account") if p[0] == LOOKUP] == [
             (LOOKUP, "PERMISSIVE", "SELECT", [LOOKUP], "true", None)
         ]
-        assert {p[0] for p in policies(db, "account")} == {"transaction_scope", LOOKUP}
+        assert {p[0] for p in policies(db, "account")} == {
+            "transaction_scope",
+            LOOKUP,
+            "provision_subject",
+        }
+        assert [p for p in policies(db, "account") if p[0] == "provision_subject"] == [
+            ("provision_subject", "PERMISSIVE", "SELECT", ["staff_provisioner"], "true", None)
+        ]
+        assert db.execute(
+            """SELECT attname FROM pg_attribute WHERE attrelid='family.account'::regclass
+             AND attnum>0 AND has_column_privilege('staff_provisioner',attrelid,attnum,'SELECT')"""
+        ).fetchall() == [("subject",)]
         others = [r for r in (APP, WORKER, STAFF, "t2_purge", *SUPABASE_ROLES) if present(db, r)]
         for role in others:
             assert not db.execute(

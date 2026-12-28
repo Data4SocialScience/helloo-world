@@ -402,7 +402,8 @@ BEGIN
                 'approved_at','review_date','next_check_date']) =
                (to_jsonb(OLD) - ARRAY['approval_state','approver_staff_id','approver_role',
                 'approved_at','review_date','next_check_date'])
-           AND EXISTS (
+           AND (EXISTS (SELECT FROM content.asset_decision ad WHERE ad.asset=OLD.id AND ad.action='return_to_draft'
+                AND ad.revision=(SELECT max(revision) FROM content.asset_decision WHERE asset=OLD.id)) OR EXISTS (
                SELECT FROM content.card_version v
                JOIN content.review_approval p ON (p.card_version,p.cycle) = (v.id,v.cycle)
                WHERE v.lifecycle = 'approved' AND v.revision IS NOT NULL
@@ -412,7 +413,7 @@ BEGIN
                     AND (c.card_version,c.revision) = (v.id,v.snapshot_revision))
                  OR EXISTS (SELECT FROM content.card_example e WHERE e.asset = OLD.id
                     AND (e.card_version,e.revision) = (v.id,v.snapshot_revision)))
-           ) THEN RETURN NEW; END IF;
+           )) THEN RETURN NEW; END IF;
         RAISE check_violation USING CONSTRAINT = 'approval_evidence';
     END IF;
     RETURN NEW;
@@ -730,6 +731,15 @@ BEGIN
         OR (action IN ('withdraw','classify','confirm_class') AND class IS NULL)
         OR (action IN ('approve','publish') AND class LIKE 'expired_%')
     THEN RAISE check_violation; END IF;
+    IF NOT (CASE action
+        WHEN 'submit' THEN v.lifecycle='draft'
+        WHEN 'approve' THEN v.lifecycle='in_review'
+        WHEN 'request_changes' THEN v.lifecycle='in_review'
+        WHEN 'publish' THEN v.lifecycle='approved'
+        WHEN 'return_to_draft' THEN v.lifecycle='approved'
+        WHEN 'withdraw' THEN v.lifecycle='published'
+        ELSE v.lifecycle='withdrawn' END)
+    THEN RAISE check_violation; END IF;
     IF action IN ('withdraw','classify','confirm_class') THEN
         PERFORM content.withdraw_card(v,action,actor_id,why,class,(request->>'replacement_id')::uuid,finding);
         RETURN;
@@ -898,7 +908,7 @@ $$;
 CREATE TRIGGER snapshot_details AFTER INSERT ON content.draft_revision
     FOR EACH ROW EXECUTE FUNCTION content.snapshot_details();
 
-CREATE FUNCTION content.validate_snapshot(vid uuid, rev bigint, f jsonb) RETURNS void
+CREATE FUNCTION content.validate_snapshot(vid uuid, rev bigint, f jsonb, importing boolean DEFAULT false) RETURNS void
 LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
     IF NOT coalesce((f->>'age_min_months')::int BETWEEN 60 AND (f->>'age_max_months')::int
@@ -916,7 +926,7 @@ BEGIN
             AND ((claim_type IN ('action','caution','exclusion') AND NOT locked) OR btrim(wording)=''))
         AND NOT EXISTS(SELECT FROM content.card_condition c JOIN content.question_version q ON q.id=c.question_version
             JOIN content.asset a ON a.id=q.asset WHERE (c.card_version,c.revision)=(vid,rev)
-            AND (c.class='safety_critical' OR EXISTS(SELECT FROM content.card_version
+            AND NOT importing AND (c.class='safety_critical' OR EXISTS(SELECT FROM content.card_version
                 WHERE id=vid AND lifecycle<>'draft'))
             AND (a.approval_state<>'approved' OR a.review_date IS NULL
                 OR a.review_date<=(clock_timestamp() AT TIME ZONE 'UTC')::date OR a.placeholder OR a.synthetic)),false)
@@ -1067,6 +1077,251 @@ CREATE TRIGGER pin_citation BEFORE INSERT ON family.plan FOR EACH ROW EXECUTE FU
 CREATE TRIGGER pin_citation BEFORE INSERT ON family.prompt FOR EACH ROW EXECUTE FUNCTION family.pin_citation();
 
 
+-- SR-18. Classification is operator data, never a checkbox chosen by the
+-- author. Unregistered keys fail closed. All questions are clinical.
+ALTER TABLE content.asset DROP CONSTRAINT asset_approver_role_check,
+    ADD CHECK(approver_role IN ('reviewer','clinical_reviewer','editor','product_owner'));
+CREATE TABLE content.asset_registry (
+    key text PRIMARY KEY, kind text NOT NULL CHECK(kind IN
+        ('question','template','goal_template','bundle_entry','rule','referral_contact')),
+    category text NOT NULL CHECK(category IN ('clinical','product_copy')),
+    CHECK(category='clinical' OR kind IN ('template','bundle_entry'))
+);
+CREATE POLICY registry_operator ON content.asset_registry TO migrator USING(true) WITH CHECK(true);
+
+CREATE FUNCTION content.review_asset(vid uuid, action_name text, expected_revision bigint,
+    expected_hash bytea, body jsonb, digest bytea, due date DEFAULT NULL, why text DEFAULT NULL)
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE old_record content.asset_decision; who uuid:=content.actor(); required_role text;
+    reg content.asset_registry; current_asset content.asset; target text; opt jsonb; pos integer:=0;
+    fr content.fact_revision; stable uuid; next_version bigint; key_name text; f jsonb;
+BEGIN
+    PERFORM pg_advisory_xact_lock(hashtextextended(vid::text,0));
+    SELECT * INTO old_record FROM content.asset_decision WHERE asset=vid ORDER BY revision DESC LIMIT 1;
+    IF expected_revision IS DISTINCT FROM coalesce(old_record.revision,0)
+        OR expected_hash IS DISTINCT FROM old_record.hash THEN RAISE serialization_failure; END IF;
+    f:=CASE WHEN action_name IN ('create','edit') THEN body->'fields' ELSE old_record.fields END;
+    key_name:=f->>'key';
+    SELECT * INTO STRICT reg FROM content.asset_registry WHERE key=key_name;
+    required_role:=CASE WHEN reg.category='clinical' THEN 'clinical_reviewer' ELSE 'product_owner' END;
+    IF (f->>'category') IS DISTINCT FROM reg.category OR
+       (old_record.asset IS NOT NULL AND old_record.fields->>'key' IS DISTINCT FROM key_name)
+       OR (action_name NOT IN ('create','edit') AND (body IS NOT NULL OR digest IS DISTINCT FROM old_record.hash))
+       OR (action_name IN ('request_changes','return_to_draft') AND coalesce(btrim(why),'')='')
+    THEN RAISE check_violation; END IF;
+    IF action_name IN ('create','edit','submit') THEN PERFORM content.actor('author');
+    ELSIF action_name='return_to_draft' AND EXISTS (
+        SELECT FROM content.current_staff() WHERE 'publisher'=ANY(permissions)) THEN NULL;
+    ELSE PERFORM content.actor(required_role); END IF;
+
+    IF action_name='create' AND old_record.asset IS NULL THEN
+        IF body->>'kind' IS DISTINCT FROM reg.kind OR body - ARRAY['kind','placeholder','synthetic','fields','predecessor']<>'{}'
+        THEN RAISE check_violation; END IF;
+        PERFORM pg_advisory_xact_lock(70404,hashtext(key_name));
+        SELECT a.asset_id,a.version+1 INTO stable,next_version FROM content.asset a JOIN content.asset_decision d
+            ON d.asset=a.id WHERE d.fields->>'key'=key_name ORDER BY a.version DESC,d.revision DESC LIMIT 1;
+        IF stable IS NOT NULL AND NOT EXISTS (
+            SELECT FROM content.asset a JOIN content.asset_decision d ON d.asset=a.id
+            WHERE a.asset_id=stable AND a.version=next_version-1 AND
+                d.revision=(SELECT max(revision) FROM content.asset_decision WHERE asset=a.id)
+                AND body->'predecessor'=jsonb_build_object('version_id',a.id,'state',d.state,
+                    'revision',d.revision,'hash',encode(d.hash,'hex'))
+                AND a.placeholder=(body->>'placeholder')::boolean AND a.synthetic=(body->>'synthetic')::boolean
+        ) THEN RAISE serialization_failure; END IF;
+        INSERT INTO content.asset(id,asset_id,kind,version,hash,placeholder,synthetic,approval_state)
+        VALUES(vid,coalesce(stable,vid),reg.kind,coalesce(next_version,1),digest,
+            (body->>'placeholder')::boolean,(body->>'synthetic')::boolean,'unapproved');
+        target:='draft';
+    ELSIF action_name='edit' AND old_record.state='draft' THEN
+        IF body - 'fields'<>'{}' THEN RAISE check_violation; END IF;
+        UPDATE content.asset SET hash=digest WHERE id=vid;
+        target:='draft';
+    ELSIF action_name='submit' AND old_record.state='draft' THEN
+        target:='in_review';
+    ELSIF action_name='request_changes' AND old_record.state='in_review' THEN target:='draft';
+    ELSIF action_name='return_to_draft' AND old_record.state='approved' THEN
+        IF EXISTS(SELECT FROM content.manifest_entry WHERE asset=vid)
+            OR EXISTS(SELECT FROM content.card_condition WHERE question_version=vid)
+            OR EXISTS(SELECT FROM content.draft_revision WHERE fields->>'goal_template_version_id'=vid::text)
+            OR (reg.kind='question' AND (EXISTS(SELECT FROM content.preview_exception WHERE question_version=vid)
+               OR EXISTS(SELECT FROM content.setting_change WHERE setting='draft_citation' AND enabled))) THEN RAISE check_violation USING CONSTRAINT='asset_in_use'; END IF;
+        target:='draft';
+    ELSIF action_name='approve' AND old_record.state='in_review' THEN
+        SELECT * INTO STRICT current_asset FROM content.asset WHERE id=vid;
+        IF current_asset.placeholder OR current_asset.synthetic OR current_asset.hash<>digest
+            OR due IS NULL OR due<=(clock_timestamp() AT TIME ZONE 'UTC')::date
+            OR EXISTS(SELECT FROM content.asset_decision WHERE asset=vid AND actor=who AND action IN ('create','edit'))
+        THEN RAISE check_violation USING CONSTRAINT='asset_approval'; END IF;
+        target:='approved';
+    ELSE RAISE check_violation; END IF;
+
+    IF action_name='submit' THEN
+        IF NOT coalesce(CASE reg.kind
+            WHEN 'rule' THEN jsonb_typeof(f->'definition')='object' AND f->'definition'<>'{}'
+            WHEN 'referral_contact' THEN f->>'country' ~ '^[A-Z]{2}$' AND btrim(f->>'service')<>''
+                AND (f->>'verified_date')::date<=(clock_timestamp() AT TIME ZONE 'UTC')::date
+            WHEN 'goal_template' THEN btrim(f->>'behaviour')<>'' AND btrim(f->>'criteria')<>''
+            ELSE btrim(f->>'wording')<>'' END,false)
+        THEN RAISE check_violation; END IF;
+    END IF;
+    IF reg.kind='question' AND action_name IN ('create','edit') THEN
+        SELECT * INTO STRICT fr FROM content.fact_revision WHERE id=(f#>>'{fact,fact_version_id}')::uuid
+            AND key=f#>>'{fact,key}' AND definition=f#>>'{fact,definition}' AND value_type=f#>>'{fact,value_type}';
+        IF NOT coalesce(jsonb_array_length(f->'options')>=2 AND f->'options' @> '[{"value":"unknown"}]'
+             AND btrim(f->>'wording')<>'' AND (SELECT count(DISTINCT lower(btrim(o->>'label')))
+                FROM jsonb_array_elements(f->'options') o)=jsonb_array_length(f->'options'),false)
+        THEN RAISE check_violation; END IF;
+        IF action_name='edit' THEN
+            IF EXISTS(SELECT FROM content.card_condition WHERE question_version=vid)
+               OR EXISTS(SELECT FROM content.preview_exception WHERE question_version=vid)
+               OR EXISTS(SELECT FROM content.setting_change WHERE setting='draft_citation' AND enabled)
+            THEN RAISE check_violation USING CONSTRAINT='question_pinned'; END IF;
+            DELETE FROM content.question_option WHERE question_version=vid;
+            DELETE FROM content.question_version WHERE id=vid;
+        END IF;
+        INSERT INTO content.question_version(id,asset,fact,wording,fact_revision,revision)
+        VALUES(vid,vid,fr.fact,f->>'wording',fr.id,expected_revision+1);
+        FOR opt IN SELECT value FROM jsonb_array_elements(f->'options') LOOP
+            pos:=pos+1;
+            IF opt->>'value' IS NULL OR opt->>'value'<>'unknown' AND (opt->>'value' IS NULL OR jsonb_typeof(opt->'value')<>
+                (CASE WHEN fr.value_type IN ('code','list') THEN 'string' ELSE fr.value_type END))
+            THEN RAISE check_violation; END IF;
+            INSERT INTO content.question_option(question_version,option_code,wording,position,typed_value)
+            VALUES(vid,opt->>'code',opt->>'label',pos,opt->'value');
+        END LOOP;
+    END IF;
+    INSERT INTO content.asset_decision(asset,revision,state,action,actor,fields,hash,reason)
+    VALUES(vid,expected_revision+1,target,action_name,who,f,digest,why);
+    IF action_name='approve' THEN
+        UPDATE content.asset SET approval_state='approved',approver_role=required_role,approver_staff_id=who,
+            approved_at=clock_timestamp(),review_date=CASE WHEN reg.kind<>'referral_contact' THEN due END,
+            next_check_date=CASE WHEN reg.kind='referral_contact' THEN due END WHERE id=vid;
+        IF reg.kind='rule' THEN
+            INSERT INTO content.rule VALUES(vid,vid,key_name,f->'definition');
+        ELSIF reg.kind='referral_contact' THEN
+            INSERT INTO content.referral_contact VALUES(vid,vid,f->>'country',f->>'service',(f->>'verified_date')::date);
+        ELSIF reg.kind IN ('bundle_entry','template') THEN
+            INSERT INTO content.bundle_entry VALUES(vid,vid,key_name,f->>'wording');
+        END IF;
+    ELSIF action_name='return_to_draft' THEN
+        DELETE FROM content.rule WHERE asset=vid;
+        DELETE FROM content.referral_contact WHERE asset=vid;
+        DELETE FROM content.bundle_entry WHERE asset=vid;
+        UPDATE content.asset SET approval_state='unapproved',approver_role=NULL,approver_staff_id=NULL,
+            approved_at=NULL,review_date=NULL,next_check_date=NULL WHERE id=vid;
+    END IF;
+END;
+$$;
+GRANT EXECUTE ON FUNCTION content.review_asset(uuid,text,bigint,bytea,jsonb,bytea,date,text) TO staff_runtime;
+ALTER FUNCTION content.review_asset(uuid,text,bigint,bytea,jsonb,bytea,date,text) OWNER TO content_writer;
+GRANT DELETE ON content.question_option,content.question_version,content.rule,
+    content.referral_contact,content.bundle_entry TO content_writer;
+
+
+-- File parsing and fingerprint canonicalisation belong to content_admin.
+-- This is the one write boundary for a fully checked selection. A changed
+-- input never updates a transferred card. Every dependency shares the same
+-- outer transaction. No approval or reviewer data crosses this boundary.
+CREATE FUNCTION content.import_drafts(receipt uuid, digest bytea, items jsonb)
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE
+    who uuid:=content.actor('author');
+    previous content.import_receipt;
+    x jsonb; issue_row jsonb; previous_item content.import_item; item_hash bytea;
+    parent uuid; vid uuid; held boolean; was_created boolean; ext text; num integer;
+BEGIN
+    IF jsonb_typeof(items) IS DISTINCT FROM 'array' OR jsonb_array_length(items)=0
+       OR (SELECT count(DISTINCT i->>'external_key') FROM jsonb_array_elements(items) i)<>jsonb_array_length(items)
+    THEN RAISE check_violation; END IF;
+    PERFORM pg_advisory_xact_lock(70405,hashtext(receipt::text));
+    SELECT * INTO previous FROM content.import_receipt WHERE id=receipt;
+    IF FOUND THEN
+        IF previous.actor<>who OR previous.fingerprint IS DISTINCT FROM digest THEN
+            RAISE unique_violation USING CONSTRAINT='receipt_reused'; END IF;
+        RETURN receipt;
+    END IF;
+    INSERT INTO content.import_receipt(id,fingerprint,actor) VALUES(receipt,digest,who);
+    FOR x IN SELECT value FROM jsonb_array_elements(items) ORDER BY value->>'external_key' LOOP
+        ext:=x->>'external_key'; num:=(x->>'version')::int;
+        item_hash:=decode(x->>'fingerprint','hex');
+        IF NOT x ?& ARRAY['external_key','version','fingerprint','status','issues','editors','fields']
+           OR x - ARRAY['external_key','version','fingerprint','status','issues','editors','fields']<>'{}'
+           OR NOT coalesce(btrim(ext)<>'' AND num>0 AND length(item_hash)=32
+              AND x->>'status' IN ('held','clear') AND jsonb_typeof(x->'editors')='array'
+              AND jsonb_typeof(x->'issues')='array'
+              AND (x->>'status'='held')=(jsonb_array_length(x->'issues')>0)
+              AND (x->>'status'='held' OR coalesce(x#>>'{fields,notes}','') !~* '\mhold\s*:')
+              AND (x->'fields') ?& ARRAY['claims','examples','conditions','variants','situation_version_id']
+              AND NOT (x->'fields') ?| ARRAY['review_date','approved_by','reviewer','approved_at','state','approval']
+              AND EXISTS (SELECT FROM content.situation_revision WHERE id=(x#>>'{fields,situation_version_id}')::uuid),
+              false)
+        THEN RAISE check_violation USING CONSTRAINT='invalid_import'; END IF;
+        PERFORM pg_advisory_xact_lock(70406,hashtext(ext));
+        SELECT * INTO previous_item FROM content.import_item WHERE external_key=ext;
+        was_created:=NOT FOUND;
+        IF was_created THEN
+            parent:=gen_random_uuid();
+            INSERT INTO content.card(id,permanent_placeholder,serving_hold) VALUES(parent,false,false);
+            PERFORM content.lock_card(parent);
+            FOR issue_row IN SELECT value FROM jsonb_array_elements(x->'issues') LOOP
+                IF coalesce(btrim(issue_row->>'reference'),'')='' THEN RAISE check_violation; END IF;
+                PERFORM content.restrict_card(parent,who,issue_row->>'reason',NULL,issue_row->>'reference',item_hash);
+            END LOOP;
+            vid:=content.new_draft(parent,num,x->'fields',item_hash,false,false,who,'import');
+            PERFORM content.validate_snapshot(vid,1,x->'fields',true);
+            INSERT INTO content.contributor SELECT vid,id::uuid,clock_timestamp()
+                FROM jsonb_array_elements_text(x->'editors') id ON CONFLICT DO NOTHING;
+            INSERT INTO content.import_item VALUES(ext,num,item_hash,vid);
+        ELSE
+            IF (previous_item.version,previous_item.fingerprint) IS DISTINCT FROM (num,item_hash)
+            THEN RAISE unique_violation USING CONSTRAINT='transferred_item'; END IF;
+            vid:=previous_item.card_version;
+        END IF;
+        SELECT c.serving_hold INTO STRICT held FROM content.card c JOIN content.card_version v
+            ON v.card=c.id WHERE v.id=vid;
+        INSERT INTO content.receipt_line VALUES(receipt,vid,was_created,held);
+    END LOOP;
+    RETURN receipt;
+END;
+$$;
+GRANT EXECUTE ON FUNCTION content.import_drafts(uuid,bytea,jsonb) TO staff_runtime;
+ALTER FUNCTION content.import_drafts(uuid,bytea,jsonb) OWNER TO content_writer;
+
+-- Immutable dependency insertion via the author path. Unresolved rights
+-- stay restricted. Only the operator can append a rights clearance.
+CREATE FUNCTION content.add_dependency(kind text, doc jsonb) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE who uuid:=content.actor('author');
+BEGIN
+    CASE kind
+    WHEN 'source' THEN
+        INSERT INTO content.source_revision VALUES ((doc->>'id')::uuid,doc->>'external_key',
+            decode(doc->>'fingerprint','hex'),decode(doc->>'capture_hash','hex'),doc->'metadata');
+    WHEN 'situation' THEN
+        INSERT INTO content.situation_revision VALUES ((doc->>'id')::uuid,doc->>'external_key',
+            decode(doc->>'fingerprint','hex'),doc->'fields');
+    WHEN 'fact' THEN
+        PERFORM pg_advisory_xact_lock(70407,1);
+        IF EXISTS(SELECT FROM content.fact_revision
+            WHERE (key=doc->>'key')<>(fact=(doc->>'fact')::uuid)) THEN RAISE check_violation; END IF;
+        INSERT INTO content.fact_revision VALUES((doc->>'id')::uuid,(doc->>'fact')::uuid,
+            doc->>'key',(doc->>'version')::bigint,doc->>'definition',doc->>'value_type');
+    WHEN 'rights' THEN
+        IF doc#>>'{decision,decision}'='cleared' OR EXISTS (
+           SELECT FROM content.rights_revision WHERE source_id=(doc->>'source_id')::uuid)
+        THEN RAISE insufficient_privilege; END IF;
+        INSERT INTO content.rights_revision(id,source_id,fingerprint,decision) VALUES
+            ((doc->>'id')::uuid,(doc->>'source_id')::uuid,decode(doc->>'fingerprint','hex'),doc->'decision');
+    WHEN 'situation_evidence' THEN
+        INSERT INTO content.evidence(id,source_id,rights_id,passage,location,situation)
+            VALUES((doc->>'id')::uuid,(doc->>'source_id')::uuid,(doc->>'rights_id')::uuid,
+                    doc->>'passage',doc->>'location',(doc->>'situation')::uuid);
+    ELSE RAISE check_violation;
+    END CASE;
+END;
+$$;
+GRANT EXECUTE ON FUNCTION content.add_dependency(text,jsonb) TO staff_runtime;
+ALTER FUNCTION content.add_dependency(text,jsonb) OWNER TO content_writer;
 
 
 -- No general staff writes. Keep the append-only T2 setting path, including
@@ -1094,17 +1349,18 @@ BEGIN
             EXECUTE format('CREATE POLICY staff_read_guard ON %s AS RESTRICTIVE FOR SELECT TO staff_runtime
                 USING (EXISTS (SELECT FROM content.current_staff()))',t);
         END IF;
-        IF t NOT IN ('content.setting_change'::regclass,'content.preview_exception'::regclass) THEN
+        IF t NOT IN ('content.asset_registry'::regclass,'content.setting_change'::regclass,'content.preview_exception'::regclass) THEN
             EXECUTE format('GRANT SELECT,INSERT ON %s TO content_writer',t);
         END IF;
     END LOOP;
 END;
 $roles$;
+GRANT SELECT ON content.asset_registry TO content_writer;
 GRANT UPDATE ON content.card_version,content.asset,content.card,content.reconciliation_request TO content_writer;
 GRANT DELETE ON content.card_search TO content_writer;
 GRANT EXECUTE ON FUNCTION content.lock_card(uuid),content.audit_card(uuid,text,text,uuid,text),
     content.enqueue(uuid,text),content.restrict_card(uuid,uuid,text,uuid[],text,bytea),
-    content.validate_snapshot(uuid,bigint,jsonb) TO content_writer;
+    content.validate_snapshot(uuid,bigint,jsonb,boolean) TO content_writer;
 REVOKE CREATE ON SCHEMA content FROM content_writer;
 
 -- The reader sees only current detail or the exact revision previously cited

@@ -4,6 +4,23 @@
   "migrator - f ['migrator EXECUTE']"
  ],
  "functions": {
+  "content.actor(text,integer)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "staff_lookup EXECUTE",
+    "staff_runtime EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "staff_runtime",
+    "staff_lookup",
+    "content_writer"
+   ],
+   "owner": "staff_lookup",
+   "security_definer": true
+  },
   "content.approval_evidence()": {
    "acl": [
     "migrator EXECUTE"
@@ -16,6 +33,53 @@
    ],
    "owner": "migrator",
    "security_definer": false
+  },
+  "content.attach_search(content.card_version,jsonb,jsonb)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator",
+    "content_writer"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
+  "content.audit_card(uuid,text,text,uuid,text)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator",
+    "content_writer"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
+  "content.blocked(uuid)": {
+   "acl": [
+    "app_runtime EXECUTE",
+    "content_writer EXECUTE",
+    "staff_runtime EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "app_runtime",
+    "staff_runtime",
+    "content_writer"
+   ],
+   "owner": "content_writer",
+   "security_definer": true
   },
   "content.card_detail()": {
    "acl": [
@@ -56,6 +120,287 @@
    "owner": "migrator",
    "security_definer": false
   },
+  "content.claim_reconciliation()": {
+   "acl": [
+    "content_writer EXECUTE",
+    "worker_runtime EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "worker_runtime",
+    "content_writer"
+   ],
+   "owner": "content_writer",
+   "security_definer": true
+  },
+  "content.create_card(jsonb,bytea)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "staff_runtime EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "staff_runtime",
+    "content_writer"
+   ],
+   "owner": "content_writer",
+   "security_definer": true
+  },
+  "content.current_staff()": {
+   "acl": [
+    "content_writer EXECUTE",
+    "staff_lookup EXECUTE",
+    "staff_runtime EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "staff_runtime",
+    "staff_lookup",
+    "content_writer"
+   ],
+   "owner": "staff_lookup",
+   "security_definer": true
+  },
+  "content.enqueue(uuid,text)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator",
+    "content_writer"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
+  "content.expire_card(uuid)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "worker_runtime EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "worker_runtime",
+    "content_writer"
+   ],
+   "owner": "content_writer",
+   "security_definer": true
+  },
+  "content.finish_reconciliation(uuid,uuid)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "worker_runtime EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "worker_runtime",
+    "content_writer"
+   ],
+   "owner": "content_writer",
+   "security_definer": true
+  },
+  "content.guarded_card(jsonb)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator",
+    "content_writer"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
+  "content.hold_card(jsonb,text,uuid[],uuid,text)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "staff_runtime EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "staff_runtime",
+    "content_writer"
+   ],
+   "owner": "content_writer",
+   "security_definer": true
+  },
+  "content.immutable_card_record()": {
+   "acl": [
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
+  "content.lock_card(uuid)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator",
+    "content_writer"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
+  "content.move_card(jsonb,jsonb)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "staff_runtime EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "staff_runtime",
+    "content_writer"
+   ],
+   "owner": "content_writer",
+   "security_definer": true
+  },
+  "content.new_draft(uuid,integer,jsonb,bytea,boolean,boolean,uuid,text)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator",
+    "content_writer"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
+  "content.provision_staff(uuid,uuid,text[],integer[])": {
+   "acl": [
+    "migrator EXECUTE",
+    "staff_provisioner EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator",
+    "staff_provisioner"
+   ],
+   "owner": "staff_provisioner",
+   "security_definer": true
+  },
+  "content.require_card_audit()": {
+   "acl": [
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
+  "content.restrict_card(uuid,uuid,text,uuid[],text,bytea)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator",
+    "content_writer"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
+  "content.revoke_staff(uuid)": {
+   "acl": [
+    "migrator EXECUTE",
+    "staff_provisioner EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator",
+    "staff_provisioner"
+   ],
+   "owner": "staff_provisioner",
+   "security_definer": true
+  },
+  "content.save_card(jsonb,jsonb,bytea)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "staff_runtime EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "staff_runtime",
+    "content_writer"
+   ],
+   "owner": "content_writer",
+   "security_definer": true
+  },
+  "content.search_evidence()": {
+   "acl": [
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
+  "content.set_staff_permissions(uuid,text[],integer[])": {
+   "acl": [
+    "migrator EXECUTE",
+    "staff_provisioner EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator",
+    "staff_provisioner"
+   ],
+   "owner": "staff_provisioner",
+   "security_definer": true
+  },
   "content.setting_log()": {
    "acl": [
     "migrator EXECUTE"
@@ -69,6 +414,34 @@
    "owner": "migrator",
    "security_definer": false
   },
+  "content.snapshot_details()": {
+   "acl": [
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
+  "content.staff_reserved(uuid)": {
+   "acl": [
+    "app_runtime EXECUTE",
+    "staff_lookup EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "app_runtime",
+    "staff_lookup"
+   ],
+   "owner": "staff_lookup",
+   "security_definer": true
+  },
   "content.transition_evidence()": {
    "acl": [
     "migrator EXECUTE"
@@ -78,6 +451,36 @@
    ],
    "execute": [
     "migrator"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
+  "content.validate_snapshot(uuid,bigint,jsonb)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator",
+    "content_writer"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
+  "content.withdraw_card(content.card_version,text,uuid,text,text,uuid,boolean)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator",
+    "content_writer"
    ],
    "owner": "migrator",
    "security_definer": false
@@ -318,6 +721,19 @@
    "owner": "migrator",
    "security_definer": false
   },
+  "family.pin_citation()": {
+   "acl": [
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
   "family.plan_origin()": {
    "acl": [
     "migrator EXECUTE"
@@ -332,6 +748,19 @@
    "security_definer": false
   },
   "family.prompt_origin()": {
+   "acl": [
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
+  "family.reject_staff_account()": {
    "acl": [
     "migrator EXECUTE"
    ],
@@ -607,13 +1036,18 @@
   "content": [
    "migrator",
    "app_runtime USAGE",
+   "content_writer USAGE",
    "migrator CREATE",
    "migrator USAGE",
-   "staff_runtime USAGE"
+   "staff_lookup USAGE",
+   "staff_provisioner USAGE",
+   "staff_runtime USAGE",
+   "worker_runtime USAGE"
   ],
   "extensions": [
    "postgres",
    "app_runtime USAGE",
+   "content_writer USAGE",
    "migrator USAGE",
    "postgres CREATE",
    "postgres USAGE",
@@ -625,6 +1059,7 @@
    "migrator CREATE",
    "migrator USAGE",
    "sign_in_lookup USAGE",
+   "staff_provisioner USAGE",
    "worker_runtime USAGE"
   ],
   "ops": [
@@ -680,19 +1115,13 @@
   "content.asset": {
    "column_grants": [
     "approval_state app_runtime SELECT",
-    "approval_state staff_runtime UPDATE",
-    "approved_at staff_runtime UPDATE",
-    "approver_role staff_runtime UPDATE",
-    "approver_staff_id staff_runtime UPDATE",
     "asset_id app_runtime SELECT",
     "hash app_runtime SELECT",
     "id app_runtime SELECT",
     "kind app_runtime SELECT",
     "next_check_date app_runtime SELECT",
-    "next_check_date staff_runtime UPDATE",
     "placeholder app_runtime SELECT",
     "review_date app_runtime SELECT",
-    "review_date staff_runtime UPDATE",
     "synthetic app_runtime SELECT",
     "version app_runtime SELECT"
    ],
@@ -727,6 +1156,9 @@
     "asset_version_check: CHECK ((version > 0))"
    ],
    "grants": [
+    "content_writer INSERT",
+    "content_writer SELECT",
+    "content_writer UPDATE",
     "migrator DELETE",
     "migrator INSERT",
     "migrator MAINTAIN",
@@ -735,7 +1167,6 @@
     "migrator TRIGGER",
     "migrator TRUNCATE",
     "migrator UPDATE",
-    "staff_runtime INSERT",
     "staff_runtime SELECT"
    ],
    "indexes": [
@@ -744,8 +1175,11 @@
     "CREATE UNIQUE INDEX asset_pkey ON content.asset USING btree (id)"
    ],
    "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "approved_asset PERMISSIVE SELECT to {app_runtime} using ((approval_state = 'approved'::text) OR ((approval_state = 'unapproved'::text) AND (COALESCE(( SELECT s.enabled\n   FROM content.setting_change s\n  WHERE (s.setting = 'draft_citation'::text)\n  ORDER BY s.sequence DESC\n LIMIT 1), false) OR COALESCE(( SELECT e.allowed\n   FROM content.preview_exception e\n  WHERE (e.item_asset = asset.id)\n  ORDER BY e.sequence DESC\n LIMIT 1), false)))) check -",
-    "editorial PERMISSIVE ALL to {staff_runtime} using true check true"
+    "editorial PERMISSIVE ALL to {staff_runtime} using true check true",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
    ],
    "rls": [
     true,
@@ -754,6 +1188,54 @@
    "triggers": [
     "CREATE TRIGGER approval_evidence BEFORE UPDATE ON content.asset FOR EACH ROW EXECUTE FUNCTION content.approval_evidence()"
    ]
+  },
+  "content.asset_decision": {
+   "column_grants": [],
+   "columns": [
+    "asset uuid not null",
+    "revision bigint not null",
+    "state text not null",
+    "action text not null",
+    "actor uuid not null",
+    "occurred_at timestamp with time zone not null default clock_timestamp()",
+    "fields jsonb not null",
+    "hash bytea not null",
+    "reason text"
+   ],
+   "constraints": [
+    "asset_decision_actor_fkey: FOREIGN KEY (actor) REFERENCES content.staff(id)",
+    "asset_decision_asset_fkey: FOREIGN KEY (asset) REFERENCES content.asset(id)",
+    "asset_decision_hash_check: CHECK ((length(hash) = 32))",
+    "asset_decision_pkey: PRIMARY KEY (asset, revision)",
+    "asset_decision_revision_check: CHECK ((revision > 0))",
+    "asset_decision_state_check: CHECK ((state = ANY (ARRAY['draft'::text, 'in_review'::text, 'approved'::text])))"
+   ],
+   "grants": [
+    "content_writer INSERT",
+    "content_writer SELECT",
+    "migrator DELETE",
+    "migrator INSERT",
+    "migrator MAINTAIN",
+    "migrator REFERENCES",
+    "migrator SELECT",
+    "migrator TRIGGER",
+    "migrator TRUNCATE",
+    "migrator UPDATE",
+    "staff_runtime SELECT"
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX asset_decision_pkey ON content.asset_decision USING btree (asset, revision)"
+   ],
+   "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
+   ],
+   "rls": [
+    true,
+    true
+   ],
+   "triggers": []
   },
   "content.bundle_entry": {
    "column_grants": [],
@@ -771,6 +1253,8 @@
    ],
    "grants": [
     "app_runtime SELECT",
+    "content_writer INSERT",
+    "content_writer SELECT",
     "migrator DELETE",
     "migrator INSERT",
     "migrator MAINTAIN",
@@ -779,7 +1263,6 @@
     "migrator TRIGGER",
     "migrator TRUNCATE",
     "migrator UPDATE",
-    "staff_runtime INSERT",
     "staff_runtime SELECT"
    ],
    "indexes": [
@@ -787,8 +1270,11 @@
     "CREATE UNIQUE INDEX bundle_entry_pkey ON content.bundle_entry USING btree (id)"
    ],
    "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "approved_asset PERMISSIVE SELECT to {app_runtime} using (EXISTS ( SELECT\n   FROM content.asset a\n  WHERE ((a.id = bundle_entry.asset) AND (a.approval_state = 'approved'::text)))) check -",
-    "editorial PERMISSIVE ALL to {staff_runtime} using true check true"
+    "editorial PERMISSIVE ALL to {staff_runtime} using true check true",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
    ],
    "rls": [
     true,
@@ -797,11 +1283,7 @@
    "triggers": []
   },
   "content.card": {
-   "column_grants": [
-    "lifting_reviewer_id staff_runtime UPDATE",
-    "reason staff_runtime UPDATE",
-    "serving_hold staff_runtime UPDATE"
-   ],
+   "column_grants": [],
    "columns": [
     "id uuid not null",
     "permanent_placeholder boolean not null",
@@ -816,6 +1298,9 @@
    ],
    "grants": [
     "app_runtime SELECT",
+    "content_writer INSERT",
+    "content_writer SELECT",
+    "content_writer UPDATE",
     "migrator DELETE",
     "migrator INSERT",
     "migrator MAINTAIN",
@@ -824,15 +1309,17 @@
     "migrator TRIGGER",
     "migrator TRUNCATE",
     "migrator UPDATE",
-    "staff_runtime INSERT",
     "staff_runtime SELECT"
    ],
    "indexes": [
     "CREATE UNIQUE INDEX card_pkey ON content.card USING btree (id)"
    ],
    "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "editorial PERMISSIVE ALL to {staff_runtime} using true check true",
-    "readable_card PERMISSIVE SELECT to {app_runtime} using (EXISTS ( SELECT\n   FROM content.card_version v\n  WHERE (v.card = card.id))) check -"
+    "readable_card PERMISSIVE SELECT to {app_runtime} using (EXISTS ( SELECT\n   FROM content.card_version v\n  WHERE (v.card = card.id))) check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
    ],
    "rls": [
     true,
@@ -852,19 +1339,28 @@
     "variant text not null",
     "wording text not null",
     "locked boolean not null",
-    "evidence_ref uuid not null"
+    "evidence_ref uuid not null",
+    "revision bigint",
+    "number integer",
+    "checked_evidence uuid default \nCASE\n    WHEN (revision IS NOT NULL) THEN evidence_ref\n    ELSE NULL::uuid\nEND"
    ],
    "constraints": [
     "card_claim_asset_fkey: FOREIGN KEY (asset) REFERENCES content.asset(id)",
     "card_claim_asset_key: UNIQUE (asset)",
     "card_claim_card_version_fkey: FOREIGN KEY (card_version) REFERENCES content.card_version(id)",
     "card_claim_card_version_id_key: UNIQUE (card_version, id)",
-    "card_claim_claim_type_check: CHECK ((claim_type = ANY (ARRAY['action'::text, 'caution'::text, 'explanation'::text, 'example'::text, 'script'::text, 'rationale'::text])))",
+    "card_claim_card_version_revision_fkey: FOREIGN KEY (card_version, revision) REFERENCES content.draft_revision(card_version, revision)",
+    "card_claim_card_version_revision_number_key: UNIQUE (card_version, revision, number)",
+    "card_claim_checked_evidence_fkey: FOREIGN KEY (checked_evidence) REFERENCES content.evidence(id)",
+    "card_claim_claim_type_check: CHECK ((claim_type = ANY (ARRAY['action'::text, 'caution'::text, 'explanation'::text, 'example'::text, 'script'::text, 'rationale'::text, 'wording'::text, 'exclusion'::text, 'uncertainty'::text])))",
+    "card_claim_number_check: CHECK ((number > 0))",
     "card_claim_pkey: PRIMARY KEY (id)",
-    "card_claim_variant_check: CHECK ((variant = ANY (ARRAY['general'::text, 'shorter'::text, 'script'::text, 'example'::text])))"
+    "card_claim_variant_check: CHECK ((variant = ANY (ARRAY['general'::text, 'shorter'::text, 'script'::text, 'example'::text, 'less_time'::text, 'no_cost'::text, 'multiple_caregivers'::text])))"
    ],
    "grants": [
     "app_runtime SELECT",
+    "content_writer INSERT",
+    "content_writer SELECT",
     "migrator DELETE",
     "migrator INSERT",
     "migrator MAINTAIN",
@@ -873,17 +1369,21 @@
     "migrator TRIGGER",
     "migrator TRUNCATE",
     "migrator UPDATE",
-    "staff_runtime INSERT",
     "staff_runtime SELECT"
    ],
    "indexes": [
     "CREATE UNIQUE INDEX card_claim_asset_key ON content.card_claim USING btree (asset)",
     "CREATE UNIQUE INDEX card_claim_card_version_id_key ON content.card_claim USING btree (card_version, id)",
+    "CREATE UNIQUE INDEX card_claim_card_version_revision_number_key ON content.card_claim USING btree (card_version, revision, number)",
     "CREATE UNIQUE INDEX card_claim_pkey ON content.card_claim USING btree (id)"
    ],
    "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "editorial PERMISSIVE ALL to {staff_runtime} using true check true",
-    "readable_version PERMISSIVE SELECT to {app_runtime} using (EXISTS ( SELECT\n   FROM content.card_version v\n  WHERE (v.id = card_claim.card_version))) check -"
+    "pinned_detail RESTRICTIVE SELECT to {app_runtime} using ((revision IS NULL) OR (EXISTS ( SELECT\n   FROM content.card_version v\n  WHERE (((v.id = card_claim.card_version) AND (v.snapshot_revision = card_claim.revision)) AND ((v.lifecycle = ANY (ARRAY['approved'::text, 'published'::text])) OR (EXISTS ( SELECT\n           FROM content.asset a\n          WHERE (a.id = v.asset))))))) OR (EXISTS ( SELECT\n   FROM family.reply_card r\n  WHERE ((r.card_version = card_claim.card_version) AND (r.cited_revision = card_claim.revision)))) OR (EXISTS ( SELECT\n   FROM family.plan_card p\n  WHERE ((p.card_version = card_claim.card_version) AND (p.cited_revision = card_claim.revision))))) check -",
+    "readable_version PERMISSIVE SELECT to {app_runtime} using (EXISTS ( SELECT\n   FROM content.card_version v\n  WHERE (v.id = card_claim.card_version))) check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
    ],
    "rls": [
     true,
@@ -902,18 +1402,28 @@
     "fact uuid not null",
     "question_version uuid not null",
     "exclusion boolean not null",
-    "caution_claim uuid"
+    "caution_claim uuid",
+    "revision bigint",
+    "number integer",
+    "operator text",
+    "operand jsonb",
+    "plain_words text"
    ],
    "constraints": [
     "card_condition_card_version_caution_claim_fkey: FOREIGN KEY (card_version, caution_claim) REFERENCES content.card_claim(card_version, id)",
     "card_condition_card_version_fkey: FOREIGN KEY (card_version) REFERENCES content.card_version(id)",
+    "card_condition_card_version_revision_fkey: FOREIGN KEY (card_version, revision) REFERENCES content.draft_revision(card_version, revision)",
+    "card_condition_card_version_revision_number_key: UNIQUE (card_version, revision, number)",
     "card_condition_check: CHECK (((NOT exclusion) OR (caution_claim IS NOT NULL)))",
     "card_condition_class_check: CHECK ((class = ANY (ARRAY['safety_critical'::text, 'applicability'::text, 'personalisation'::text])))",
+    "card_condition_operator_check: CHECK ((operator = ANY (ARRAY['eq'::text, 'gte'::text, 'lte'::text, 'exists'::text, 'in'::text])))",
     "card_condition_pkey: PRIMARY KEY (id)",
     "card_condition_question_version_fact_fkey: FOREIGN KEY (question_version, fact) REFERENCES content.question_version(id, fact)"
    ],
    "grants": [
     "app_runtime SELECT",
+    "content_writer INSERT",
+    "content_writer SELECT",
     "migrator DELETE",
     "migrator INSERT",
     "migrator MAINTAIN",
@@ -922,18 +1432,22 @@
     "migrator TRIGGER",
     "migrator TRUNCATE",
     "migrator UPDATE",
-    "staff_runtime INSERT",
     "staff_runtime SELECT"
    ],
    "indexes": [
     "CREATE INDEX card_condition_card_version_caution_claim_idx ON content.card_condition USING btree (card_version, caution_claim)",
     "CREATE INDEX card_condition_card_version_idx ON content.card_condition USING btree (card_version)",
     "CREATE INDEX card_condition_question_version_fact_idx ON content.card_condition USING btree (question_version, fact)",
+    "CREATE UNIQUE INDEX card_condition_card_version_revision_number_key ON content.card_condition USING btree (card_version, revision, number)",
     "CREATE UNIQUE INDEX card_condition_pkey ON content.card_condition USING btree (id)"
    ],
    "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "editorial PERMISSIVE ALL to {staff_runtime} using true check true",
-    "readable_version PERMISSIVE SELECT to {app_runtime} using (EXISTS ( SELECT\n   FROM content.card_version v\n  WHERE (v.id = card_condition.card_version))) check -"
+    "pinned_detail RESTRICTIVE SELECT to {app_runtime} using ((revision IS NULL) OR (EXISTS ( SELECT\n   FROM content.card_version v\n  WHERE (((v.id = card_condition.card_version) AND (v.snapshot_revision = card_condition.revision)) AND ((v.lifecycle = ANY (ARRAY['approved'::text, 'published'::text])) OR (EXISTS ( SELECT\n           FROM content.asset a\n          WHERE (a.id = v.asset))))))) OR (EXISTS ( SELECT\n   FROM family.reply_card r\n  WHERE ((r.card_version = card_condition.card_version) AND (r.cited_revision = card_condition.revision)))) OR (EXISTS ( SELECT\n   FROM family.plan_card p\n  WHERE ((p.card_version = card_condition.card_version) AND (p.cited_revision = card_condition.revision))))) check -",
+    "readable_version PERMISSIVE SELECT to {app_runtime} using (EXISTS ( SELECT\n   FROM content.card_version v\n  WHERE (v.id = card_condition.card_version))) check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
    ],
    "rls": [
     true,
@@ -949,7 +1463,9 @@
     "id uuid not null",
     "card_version uuid not null",
     "model_version bigint not null",
-    "embedding extensions.vector not null"
+    "embedding extensions.vector not null",
+    "reviewed_hash bytea",
+    "input_hash bytea"
    ],
    "constraints": [
     "card_embedding_card_version_fkey: FOREIGN KEY (card_version) REFERENCES content.card_version(id)",
@@ -959,6 +1475,8 @@
    ],
    "grants": [
     "app_runtime SELECT",
+    "content_writer INSERT",
+    "content_writer SELECT",
     "migrator DELETE",
     "migrator INSERT",
     "migrator MAINTAIN",
@@ -967,7 +1485,6 @@
     "migrator TRIGGER",
     "migrator TRUNCATE",
     "migrator UPDATE",
-    "staff_runtime INSERT",
     "staff_runtime SELECT"
    ],
    "indexes": [
@@ -975,15 +1492,18 @@
     "CREATE UNIQUE INDEX card_embedding_pkey ON content.card_embedding USING btree (id)"
    ],
    "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "editorial PERMISSIVE ALL to {staff_runtime} using true check true",
-    "readable_version PERMISSIVE SELECT to {app_runtime} using (EXISTS ( SELECT\n   FROM content.card_version v\n  WHERE (v.id = card_embedding.card_version))) check -"
+    "readable_version PERMISSIVE SELECT to {app_runtime} using (EXISTS ( SELECT\n   FROM content.card_version v\n  WHERE (v.id = card_embedding.card_version))) check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
    ],
    "rls": [
     true,
     true
    ],
    "triggers": [
-    "CREATE TRIGGER card_detail BEFORE INSERT ON content.card_embedding FOR EACH ROW EXECUTE FUNCTION content.card_detail()"
+    "CREATE TRIGGER search_evidence BEFORE INSERT ON content.card_embedding FOR EACH ROW EXECUTE FUNCTION content.search_evidence()"
    ]
   },
   "content.card_example": {
@@ -992,16 +1512,20 @@
     "id uuid not null",
     "card_version uuid not null",
     "asset uuid not null",
-    "wording text not null"
+    "wording text not null",
+    "revision bigint"
    ],
    "constraints": [
     "card_example_asset_fkey: FOREIGN KEY (asset) REFERENCES content.asset(id)",
     "card_example_asset_key: UNIQUE (asset)",
     "card_example_card_version_fkey: FOREIGN KEY (card_version) REFERENCES content.card_version(id)",
+    "card_example_card_version_revision_fkey: FOREIGN KEY (card_version, revision) REFERENCES content.draft_revision(card_version, revision)",
     "card_example_pkey: PRIMARY KEY (id)"
    ],
    "grants": [
     "app_runtime SELECT",
+    "content_writer INSERT",
+    "content_writer SELECT",
     "migrator DELETE",
     "migrator INSERT",
     "migrator MAINTAIN",
@@ -1010,7 +1534,6 @@
     "migrator TRIGGER",
     "migrator TRUNCATE",
     "migrator UPDATE",
-    "staff_runtime INSERT",
     "staff_runtime SELECT"
    ],
    "indexes": [
@@ -1019,8 +1542,12 @@
     "CREATE UNIQUE INDEX card_example_pkey ON content.card_example USING btree (id)"
    ],
    "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "editorial PERMISSIVE ALL to {staff_runtime} using true check true",
-    "readable_version PERMISSIVE SELECT to {app_runtime} using (EXISTS ( SELECT\n   FROM content.card_version v\n  WHERE (v.id = card_example.card_version))) check -"
+    "pinned_detail RESTRICTIVE SELECT to {app_runtime} using ((revision IS NULL) OR (EXISTS ( SELECT\n   FROM content.card_version v\n  WHERE (((v.id = card_example.card_version) AND (v.snapshot_revision = card_example.revision)) AND ((v.lifecycle = ANY (ARRAY['approved'::text, 'published'::text])) OR (EXISTS ( SELECT\n           FROM content.asset a\n          WHERE (a.id = v.asset))))))) OR (EXISTS ( SELECT\n   FROM family.reply_card r\n  WHERE ((r.card_version = card_example.card_version) AND (r.cited_revision = card_example.revision)))) OR (EXISTS ( SELECT\n   FROM family.plan_card p\n  WHERE ((p.card_version = card_example.card_version) AND (p.cited_revision = card_example.revision))))) check -",
+    "readable_version PERMISSIVE SELECT to {app_runtime} using (EXISTS ( SELECT\n   FROM content.card_version v\n  WHERE (v.id = card_example.card_version))) check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
    ],
    "rls": [
     true,
@@ -1043,6 +1570,8 @@
    ],
    "grants": [
     "app_runtime SELECT",
+    "content_writer INSERT",
+    "content_writer SELECT",
     "migrator DELETE",
     "migrator INSERT",
     "migrator MAINTAIN",
@@ -1051,7 +1580,6 @@
     "migrator TRIGGER",
     "migrator TRUNCATE",
     "migrator UPDATE",
-    "staff_runtime INSERT",
     "staff_runtime SELECT"
    ],
    "indexes": [
@@ -1059,8 +1587,11 @@
     "CREATE UNIQUE INDEX card_incompatibility_pkey ON content.card_incompatibility USING btree (card_version, other_card)"
    ],
    "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "editorial PERMISSIVE ALL to {staff_runtime} using true check true",
-    "readable_version PERMISSIVE SELECT to {app_runtime} using (EXISTS ( SELECT\n   FROM content.card_version v\n  WHERE (v.id = card_incompatibility.card_version))) check -"
+    "readable_version PERMISSIVE SELECT to {app_runtime} using (EXISTS ( SELECT\n   FROM content.card_version v\n  WHERE (v.id = card_incompatibility.card_version))) check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
    ],
    "rls": [
     true,
@@ -1070,16 +1601,50 @@
     "CREATE TRIGGER card_detail BEFORE INSERT ON content.card_incompatibility FOR EACH ROW EXECUTE FUNCTION content.card_detail()"
    ]
   },
-  "content.card_version": {
-   "column_grants": [
-    "general_variant staff_runtime UPDATE",
-    "goal_template_asset staff_runtime UPDATE",
-    "lifecycle staff_runtime UPDATE",
-    "permitted_adaptations staff_runtime UPDATE",
-    "replacement_version staff_runtime UPDATE",
-    "review_date staff_runtime UPDATE",
-    "reviewer_id staff_runtime UPDATE"
+  "content.card_search": {
+   "column_grants": [],
+   "columns": [
+    "card_version uuid not null",
+    "reviewed_hash bytea not null",
+    "document tsvector not null"
    ],
+   "constraints": [
+    "card_search_card_version_fkey: FOREIGN KEY (card_version) REFERENCES content.card_version(id)",
+    "card_search_pkey: PRIMARY KEY (card_version)"
+   ],
+   "grants": [
+    "content_writer DELETE",
+    "content_writer INSERT",
+    "content_writer SELECT",
+    "migrator DELETE",
+    "migrator INSERT",
+    "migrator MAINTAIN",
+    "migrator REFERENCES",
+    "migrator SELECT",
+    "migrator TRIGGER",
+    "migrator TRUNCATE",
+    "migrator UPDATE",
+    "staff_runtime SELECT"
+   ],
+   "indexes": [
+    "CREATE INDEX card_search_document ON content.card_search USING gin (document)",
+    "CREATE UNIQUE INDEX card_search_pkey ON content.card_search USING btree (card_version)"
+   ],
+   "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
+   ],
+   "rls": [
+    true,
+    true
+   ],
+   "triggers": [
+    "CREATE TRIGGER search_evidence BEFORE INSERT ON content.card_search FOR EACH ROW EXECUTE FUNCTION content.search_evidence()"
+   ]
+  },
+  "content.card_version": {
+   "column_grants": [],
    "columns": [
     "id uuid not null",
     "card uuid not null",
@@ -1091,9 +1656,13 @@
     "replacement_version uuid",
     "general_variant text not null",
     "goal_template_asset uuid",
-    "permitted_adaptations text[] not null"
+    "permitted_adaptations text[] not null",
+    "revision bigint",
+    "snapshot_revision bigint",
+    "cycle bigint"
    ],
    "constraints": [
+    "card_revision: CHECK ((((revision IS NULL) AND (snapshot_revision IS NULL) AND (cycle IS NULL)) OR ((revision IS NOT NULL) AND (snapshot_revision IS NOT NULL) AND (cycle IS NOT NULL) AND (revision >= snapshot_revision) AND (snapshot_revision > 0) AND (cycle > 0))))",
     "card_version_asset_fkey: FOREIGN KEY (asset) REFERENCES content.asset(id)",
     "card_version_asset_key: UNIQUE (asset)",
     "card_version_card_fkey: FOREIGN KEY (card) REFERENCES content.card(id)",
@@ -1103,14 +1672,19 @@
     "card_version_general_variant_check: CHECK ((general_variant = ANY (ARRAY['general'::text, 'shorter'::text, 'script'::text, 'example'::text])))",
     "card_version_goal_template_asset_fkey: FOREIGN KEY (goal_template_asset) REFERENCES content.asset(id)",
     "card_version_id_card_key: UNIQUE (id, card)",
+    "card_version_id_snapshot_revision_fkey: FOREIGN KEY (id, snapshot_revision) REFERENCES content.draft_revision(card_version, revision) DEFERRABLE INITIALLY DEFERRED",
     "card_version_lifecycle_check: CHECK ((lifecycle = ANY (ARRAY['draft'::text, 'in_review'::text, 'approved'::text, 'published'::text, 'withdrawn'::text])))",
     "card_version_permitted_adaptations_check: CHECK (((COALESCE(array_ndims(permitted_adaptations), 1) = 1) AND (array_position(permitted_adaptations, NULL::text) IS NULL) AND (permitted_adaptations <@ ARRAY['shorter'::text, 'script'::text, 'example'::text, 'general'::text])))",
     "card_version_pkey: PRIMARY KEY (id)",
     "card_version_replacement_version_card_fkey: FOREIGN KEY (replacement_version, card) REFERENCES content.card_version(id, card)",
-    "card_version_version_check: CHECK ((version > 0))"
+    "card_version_version_check: CHECK ((version > 0))",
+    "require_card_audit: TRIGGER DEFERRABLE INITIALLY DEFERRED"
    ],
    "grants": [
     "app_runtime SELECT",
+    "content_writer INSERT",
+    "content_writer SELECT",
+    "content_writer UPDATE",
     "migrator DELETE",
     "migrator INSERT",
     "migrator MAINTAIN",
@@ -1119,7 +1693,6 @@
     "migrator TRIGGER",
     "migrator TRUNCATE",
     "migrator UPDATE",
-    "staff_runtime INSERT",
     "staff_runtime SELECT"
    ],
    "indexes": [
@@ -1132,14 +1705,18 @@
     "CREATE UNIQUE INDEX published_card ON content.card_version USING btree (card) WHERE (lifecycle = 'published'::text)"
    ],
    "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "editorial PERMISSIVE ALL to {staff_runtime} using true check true",
-    "readable_version PERMISSIVE SELECT to {app_runtime} using (((lifecycle = ANY (ARRAY['approved'::text, 'published'::text])) AND (EXISTS ( SELECT\n   FROM content.asset a\n  WHERE ((a.id = card_version.asset) AND (a.approval_state = 'approved'::text))))) OR (EXISTS ( SELECT\n   FROM family.reply_card r\n  WHERE (r.card_version = card_version.id))) OR (EXISTS ( SELECT\n   FROM family.plan_card p\n  WHERE (p.card_version = card_version.id))) OR ((lifecycle = ANY (ARRAY['draft'::text, 'in_review'::text])) AND (COALESCE(( SELECT s.enabled\n   FROM content.setting_change s\n  WHERE (s.setting = 'draft_citation'::text)\n  ORDER BY s.sequence DESC\n LIMIT 1), false) OR COALESCE(( SELECT e.allowed\n   FROM content.preview_exception e\n  WHERE (e.card_version = card_version.id)\n  ORDER BY e.sequence DESC\n LIMIT 1), false)))) check -"
+    "readable_version PERMISSIVE SELECT to {app_runtime} using (((lifecycle = ANY (ARRAY['approved'::text, 'published'::text])) AND (EXISTS ( SELECT\n   FROM content.asset a\n  WHERE ((a.id = card_version.asset) AND (a.approval_state = 'approved'::text))))) OR (EXISTS ( SELECT\n   FROM family.reply_card r\n  WHERE (r.card_version = card_version.id))) OR (EXISTS ( SELECT\n   FROM family.plan_card p\n  WHERE (p.card_version = card_version.id))) OR ((lifecycle = ANY (ARRAY['draft'::text, 'in_review'::text])) AND (COALESCE(( SELECT s.enabled\n   FROM content.setting_change s\n  WHERE (s.setting = 'draft_citation'::text)\n  ORDER BY s.sequence DESC\n LIMIT 1), false) OR COALESCE(( SELECT e.allowed\n   FROM content.preview_exception e\n  WHERE (e.card_version = card_version.id)\n  ORDER BY e.sequence DESC\n LIMIT 1), false)))) check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
    ],
    "rls": [
     true,
     true
    ],
    "triggers": [
+    "CREATE CONSTRAINT TRIGGER require_card_audit AFTER INSERT OR UPDATE ON content.card_version DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION content.require_card_audit()",
     "CREATE TRIGGER card_evidence BEFORE INSERT OR UPDATE ON content.card_version FOR EACH ROW EXECUTE FUNCTION content.card_evidence()"
    ]
   },
@@ -1150,21 +1727,28 @@
     "card_version uuid not null",
     "from_state text not null",
     "to_state text not null",
-    "staff_id uuid not null",
+    "staff_id uuid",
     "occurred_at timestamp with time zone not null",
     "reason text not null",
-    "reviewed_hash bytea not null"
+    "reviewed_hash bytea not null",
+    "revision bigint",
+    "cycle bigint",
+    "actor_kind text not null default 'staff'::text",
+    "private_reason text"
    ],
    "constraints": [
     "content_transition_card_version_fkey: FOREIGN KEY (card_version) REFERENCES content.card_version(id)",
-    "content_transition_check: CHECK ((from_state <> to_state))",
+    "content_transition_card_version_revision_key: UNIQUE (card_version, revision)",
     "content_transition_from_state_check: CHECK ((from_state = ANY (ARRAY['draft'::text, 'in_review'::text, 'approved'::text, 'published'::text, 'withdrawn'::text])))",
     "content_transition_pkey: PRIMARY KEY (id)",
-    "content_transition_reason_check: CHECK ((reason = ANY (ARRAY['submit'::text, 'review'::text, 'approve'::text, 'publish'::text, 'withdraw'::text, 'reject'::text, 'edit'::text])))",
+    "content_transition_private_reason_check: CHECK ((length(private_reason) <= 500))",
     "content_transition_reviewed_hash_check: CHECK (((reviewed_hash IS NOT NULL) AND (octet_length(reviewed_hash) > 0)))",
-    "content_transition_to_state_check: CHECK ((to_state = ANY (ARRAY['draft'::text, 'in_review'::text, 'approved'::text, 'published'::text, 'withdrawn'::text])))"
+    "content_transition_to_state_check: CHECK ((to_state = ANY (ARRAY['draft'::text, 'in_review'::text, 'approved'::text, 'published'::text, 'withdrawn'::text])))",
+    "transition_matrix: CHECK ((((revision IS NULL) AND (cycle IS NULL) AND (actor_kind = 'staff'::text) AND (staff_id IS NOT NULL) AND (from_state <> to_state) AND (reason = ANY (ARRAY['submit'::text, 'review'::text, 'approve'::text, 'publish'::text, 'withdraw'::text, 'reject'::text, 'edit'::text]))) OR ((revision IS NOT NULL) AND (cycle IS NOT NULL) AND (cycle > 0) AND (revision > 0) AND (((actor_kind = 'system'::text) AND (staff_id IS NULL) AND (reason = 'expire'::text)) OR ((actor_kind = 'staff'::text) AND (staff_id IS NOT NULL) AND (reason <> 'expire'::text))) AND\nCASE reason\n    WHEN 'create'::text THEN ((from_state = 'draft'::text) AND (to_state = 'draft'::text) AND (revision = 1))\n    WHEN 'import'::text THEN ((from_state = 'draft'::text) AND (to_state = 'draft'::text) AND (revision = 1))\n    WHEN 'edit'::text THEN ((from_state = 'draft'::text) AND (to_state = 'draft'::text))\n    WHEN 'submit'::text THEN ((from_state = 'draft'::text) AND (to_state = 'in_review'::text))\n    WHEN 'request_changes'::text THEN ((from_state = 'in_review'::text) AND (to_state = 'draft'::text))\n    WHEN 'approve'::text THEN ((from_state = 'in_review'::text) AND (to_state = 'approved'::text))\n    WHEN 'return_to_draft'::text THEN ((from_state = 'approved'::text) AND (to_state = 'draft'::text))\n    WHEN 'publish'::text THEN ((from_state = 'approved'::text) AND (to_state = 'published'::text))\n    WHEN 'withdraw'::text THEN ((from_state = 'published'::text) AND (to_state = 'withdrawn'::text))\n    WHEN 'replace'::text THEN ((from_state = 'published'::text) AND (to_state = 'withdrawn'::text))\n    WHEN 'expire'::text THEN ((from_state = 'published'::text) AND (to_state = 'withdrawn'::text))\n    WHEN 'classify'::text THEN ((from_state = 'withdrawn'::text) AND (to_state = 'withdrawn'::text))\n    WHEN 'confirm_class'::text THEN ((from_state = 'withdrawn'::text) AND (to_state = 'withdrawn'::text))\n    WHEN 'hold'::text THEN (from_state = to_state)\n    WHEN 'lift_hold'::text THEN (from_state = to_state)\n    ELSE false\nEND AND ((reason <> ALL (ARRAY['request_changes'::text, 'return_to_draft'::text, 'withdraw'::text, 'classify'::text, 'confirm_class'::text, 'hold'::text, 'lift_hold'::text])) OR COALESCE((private_reason ~ '[^[:space:]]'::text), false)))))"
    ],
    "grants": [
+    "content_writer INSERT",
+    "content_writer SELECT",
     "migrator DELETE",
     "migrator INSERT",
     "migrator MAINTAIN",
@@ -1173,21 +1757,25 @@
     "migrator TRIGGER",
     "migrator TRUNCATE",
     "migrator UPDATE",
-    "staff_runtime INSERT",
     "staff_runtime SELECT"
    ],
    "indexes": [
     "CREATE INDEX content_transition_card_version_idx ON content.content_transition USING btree (card_version)",
+    "CREATE UNIQUE INDEX content_transition_card_version_revision_key ON content.content_transition USING btree (card_version, revision)",
     "CREATE UNIQUE INDEX content_transition_pkey ON content.content_transition USING btree (id)"
    ],
    "policies": [
-    "editorial PERMISSIVE ALL to {staff_runtime} using true check true"
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "editorial PERMISSIVE ALL to {staff_runtime} using true check true",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
    ],
    "rls": [
     true,
     true
    ],
    "triggers": [
+    "CREATE TRIGGER immutable_transition BEFORE DELETE OR UPDATE ON content.content_transition FOR EACH ROW EXECUTE FUNCTION content.immutable_card_record()",
     "CREATE TRIGGER transition_evidence BEFORE INSERT ON content.content_transition FOR EACH ROW EXECUTE FUNCTION content.transition_evidence()"
    ]
   },
@@ -1203,6 +1791,8 @@
     "contributor_pkey: PRIMARY KEY (card_version, staff_id)"
    ],
    "grants": [
+    "content_writer INSERT",
+    "content_writer SELECT",
     "migrator DELETE",
     "migrator INSERT",
     "migrator MAINTAIN",
@@ -1211,14 +1801,242 @@
     "migrator TRIGGER",
     "migrator TRUNCATE",
     "migrator UPDATE",
-    "staff_runtime INSERT",
     "staff_runtime SELECT"
    ],
    "indexes": [
     "CREATE UNIQUE INDEX contributor_pkey ON content.contributor USING btree (card_version, staff_id)"
    ],
    "policies": [
-    "editorial PERMISSIVE ALL to {staff_runtime} using true check true"
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "editorial PERMISSIVE ALL to {staff_runtime} using true check true",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
+   ],
+   "rls": [
+    true,
+    true
+   ],
+   "triggers": [
+    "CREATE TRIGGER immutable_contributor BEFORE DELETE OR UPDATE ON content.contributor FOR EACH ROW EXECUTE FUNCTION content.immutable_card_record()"
+   ]
+  },
+  "content.draft_revision": {
+   "column_grants": [],
+   "columns": [
+    "card_version uuid not null",
+    "revision bigint not null",
+    "fields jsonb not null",
+    "hash bytea not null",
+    "saved_at timestamp with time zone not null default clock_timestamp()"
+   ],
+   "constraints": [
+    "draft_revision_card_version_fkey: FOREIGN KEY (card_version) REFERENCES content.card_version(id)",
+    "draft_revision_card_version_revision_hash_key: UNIQUE (card_version, revision, hash)",
+    "draft_revision_fields_check: CHECK ((jsonb_typeof(fields) = 'object'::text))",
+    "draft_revision_hash_check: CHECK ((octet_length(hash) = 32))",
+    "draft_revision_pkey: PRIMARY KEY (card_version, revision)",
+    "draft_revision_revision_check: CHECK ((revision > 0))"
+   ],
+   "grants": [
+    "content_writer INSERT",
+    "content_writer SELECT",
+    "migrator DELETE",
+    "migrator INSERT",
+    "migrator MAINTAIN",
+    "migrator REFERENCES",
+    "migrator SELECT",
+    "migrator TRIGGER",
+    "migrator TRUNCATE",
+    "migrator UPDATE",
+    "staff_runtime SELECT"
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX draft_revision_card_version_revision_hash_key ON content.draft_revision USING btree (card_version, revision, hash)",
+    "CREATE UNIQUE INDEX draft_revision_pkey ON content.draft_revision USING btree (card_version, revision)"
+   ],
+   "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
+   ],
+   "rls": [
+    true,
+    true
+   ],
+   "triggers": [
+    "CREATE TRIGGER immutable_revision BEFORE DELETE OR UPDATE ON content.draft_revision FOR EACH ROW EXECUTE FUNCTION content.immutable_card_record()",
+    "CREATE TRIGGER snapshot_details AFTER INSERT ON content.draft_revision FOR EACH ROW EXECUTE FUNCTION content.snapshot_details()"
+   ]
+  },
+  "content.evidence": {
+   "column_grants": [],
+   "columns": [
+    "id uuid not null",
+    "source_id uuid",
+    "rights_id uuid",
+    "passage text",
+    "location text",
+    "disclosure text",
+    "situation uuid"
+   ],
+   "constraints": [
+    "evidence_check: CHECK ((((source_id IS NOT NULL) AND (COALESCE(btrim(passage), ''::text) <> ''::text) AND (COALESCE(btrim(location), ''::text) <> ''::text) AND (disclosure IS NULL)) OR ((source_id IS NULL) AND (situation IS NULL) AND (passage IS NULL) AND (location IS NULL) AND (COALESCE(btrim(disclosure), ''::text) <> ''::text))))",
+    "evidence_pkey: PRIMARY KEY (id)",
+    "evidence_rights_id_source_id_fkey: FOREIGN KEY (rights_id, source_id) REFERENCES content.rights_revision(id, source_id) MATCH FULL",
+    "evidence_situation_fkey: FOREIGN KEY (situation) REFERENCES content.situation_revision(id)"
+   ],
+   "grants": [
+    "content_writer INSERT",
+    "content_writer SELECT",
+    "migrator DELETE",
+    "migrator INSERT",
+    "migrator MAINTAIN",
+    "migrator REFERENCES",
+    "migrator SELECT",
+    "migrator TRIGGER",
+    "migrator TRUNCATE",
+    "migrator UPDATE",
+    "staff_runtime SELECT"
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX evidence_pkey ON content.evidence USING btree (id)"
+   ],
+   "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
+   ],
+   "rls": [
+    true,
+    true
+   ],
+   "triggers": []
+  },
+  "content.fact_revision": {
+   "column_grants": [],
+   "columns": [
+    "id uuid not null",
+    "fact uuid not null",
+    "key text not null",
+    "version bigint not null",
+    "definition text not null",
+    "value_type text not null"
+   ],
+   "constraints": [
+    "fact_revision_definition_check: CHECK ((btrim(definition) <> ''::text))",
+    "fact_revision_fact_version_key: UNIQUE (fact, version)",
+    "fact_revision_id_fact_key: UNIQUE (id, fact)",
+    "fact_revision_key_version_key: UNIQUE (key, version)",
+    "fact_revision_pkey: PRIMARY KEY (id)",
+    "fact_revision_value_type_check: CHECK ((value_type = ANY (ARRAY['boolean'::text, 'number'::text, 'code'::text, 'list'::text])))",
+    "fact_revision_version_check: CHECK ((version > 0))"
+   ],
+   "grants": [
+    "content_writer INSERT",
+    "content_writer SELECT",
+    "migrator DELETE",
+    "migrator INSERT",
+    "migrator MAINTAIN",
+    "migrator REFERENCES",
+    "migrator SELECT",
+    "migrator TRIGGER",
+    "migrator TRUNCATE",
+    "migrator UPDATE",
+    "staff_runtime SELECT"
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX fact_revision_fact_version_key ON content.fact_revision USING btree (fact, version)",
+    "CREATE UNIQUE INDEX fact_revision_id_fact_key ON content.fact_revision USING btree (id, fact)",
+    "CREATE UNIQUE INDEX fact_revision_key_version_key ON content.fact_revision USING btree (key, version)",
+    "CREATE UNIQUE INDEX fact_revision_pkey ON content.fact_revision USING btree (id)"
+   ],
+   "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
+   ],
+   "rls": [
+    true,
+    true
+   ],
+   "triggers": []
+  },
+  "content.import_item": {
+   "column_grants": [],
+   "columns": [
+    "external_key text not null",
+    "version integer not null",
+    "fingerprint bytea not null",
+    "card_version uuid not null"
+   ],
+   "constraints": [
+    "import_item_card_version_fkey: FOREIGN KEY (card_version) REFERENCES content.card_version(id)",
+    "import_item_card_version_key: UNIQUE (card_version)",
+    "import_item_fingerprint_check: CHECK ((length(fingerprint) = 32))",
+    "import_item_pkey: PRIMARY KEY (external_key, version)",
+    "import_item_version_check: CHECK ((version > 0))"
+   ],
+   "grants": [
+    "content_writer INSERT",
+    "content_writer SELECT",
+    "migrator DELETE",
+    "migrator INSERT",
+    "migrator MAINTAIN",
+    "migrator REFERENCES",
+    "migrator SELECT",
+    "migrator TRIGGER",
+    "migrator TRUNCATE",
+    "migrator UPDATE",
+    "staff_runtime SELECT"
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX import_item_card_version_key ON content.import_item USING btree (card_version)",
+    "CREATE UNIQUE INDEX import_item_pkey ON content.import_item USING btree (external_key, version)"
+   ],
+   "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
+   ],
+   "rls": [
+    true,
+    true
+   ],
+   "triggers": []
+  },
+  "content.import_receipt": {
+   "column_grants": [],
+   "columns": [
+    "id uuid not null",
+    "fingerprint bytea not null",
+    "actor uuid not null",
+    "committed_at timestamp with time zone not null default clock_timestamp()"
+   ],
+   "constraints": [
+    "import_receipt_actor_fkey: FOREIGN KEY (actor) REFERENCES content.staff(id)",
+    "import_receipt_fingerprint_check: CHECK ((length(fingerprint) = 32))",
+    "import_receipt_pkey: PRIMARY KEY (id)"
+   ],
+   "grants": [
+    "content_writer INSERT",
+    "content_writer SELECT",
+    "migrator DELETE",
+    "migrator INSERT",
+    "migrator MAINTAIN",
+    "migrator REFERENCES",
+    "migrator SELECT",
+    "migrator TRIGGER",
+    "migrator TRUNCATE",
+    "migrator UPDATE",
+    "staff_runtime SELECT"
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX import_receipt_pkey ON content.import_receipt USING btree (id)"
+   ],
+   "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
    ],
    "rls": [
     true,
@@ -1239,6 +2057,8 @@
     "manifest_entry_pkey: PRIMARY KEY (manifest_id, asset)"
    ],
    "grants": [
+    "content_writer INSERT",
+    "content_writer SELECT",
     "migrator DELETE",
     "migrator INSERT",
     "migrator MAINTAIN",
@@ -1247,7 +2067,6 @@
     "migrator TRIGGER",
     "migrator TRUNCATE",
     "migrator UPDATE",
-    "staff_runtime INSERT",
     "staff_runtime SELECT"
    ],
    "indexes": [
@@ -1255,7 +2074,10 @@
     "CREATE UNIQUE INDEX manifest_entry_pkey ON content.manifest_entry USING btree (manifest_id, asset)"
    ],
    "policies": [
-    "editorial PERMISSIVE ALL to {staff_runtime} using true check true"
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "editorial PERMISSIVE ALL to {staff_runtime} using true check true",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
    ],
    "rls": [
     true,
@@ -1312,8 +2134,12 @@
     "CREATE UNIQUE INDEX preview_exception_question_version_sequence_key ON content.preview_exception USING btree (question_version, sequence)"
    ],
    "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "editorial PERMISSIVE ALL to {staff_runtime} using true check true",
-    "exception_read PERMISSIVE SELECT to {app_runtime} using true check -"
+    "exception_read PERMISSIVE SELECT to {app_runtime} using true check -",
+    "publisher_only RESTRICTIVE INSERT to {staff_runtime} using - check (changed_by = content.actor('publisher'::text))",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
    ],
    "rls": [
     true,
@@ -1328,15 +2154,21 @@
    "columns": [
     "question_version uuid not null",
     "option_code text not null",
-    "wording text not null"
+    "wording text not null",
+    "position integer",
+    "typed_value jsonb"
    ],
    "constraints": [
     "question_option_option_code_check: CHECK (((option_code ~ '^[a-zA-Z0-9_]+$'::text) AND (option_code <> 'declined'::text)))",
     "question_option_pkey: PRIMARY KEY (question_version, option_code)",
-    "question_option_question_version_fkey: FOREIGN KEY (question_version) REFERENCES content.question_version(id)"
+    "question_option_position_check: CHECK ((\"position\" > 0))",
+    "question_option_question_version_fkey: FOREIGN KEY (question_version) REFERENCES content.question_version(id)",
+    "question_option_question_version_position_key: UNIQUE (question_version, \"position\")"
    ],
    "grants": [
     "app_runtime SELECT",
+    "content_writer INSERT",
+    "content_writer SELECT",
     "migrator DELETE",
     "migrator INSERT",
     "migrator MAINTAIN",
@@ -1345,15 +2177,18 @@
     "migrator TRIGGER",
     "migrator TRUNCATE",
     "migrator UPDATE",
-    "staff_runtime INSERT",
     "staff_runtime SELECT"
    ],
    "indexes": [
-    "CREATE UNIQUE INDEX question_option_pkey ON content.question_option USING btree (question_version, option_code)"
+    "CREATE UNIQUE INDEX question_option_pkey ON content.question_option USING btree (question_version, option_code)",
+    "CREATE UNIQUE INDEX question_option_question_version_position_key ON content.question_option USING btree (question_version, \"position\")"
    ],
    "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "editorial PERMISSIVE ALL to {staff_runtime} using true check true",
-    "readable_option PERMISSIVE SELECT to {app_runtime} using (EXISTS ( SELECT\n   FROM content.question_version q\n  WHERE (q.id = question_option.question_version))) check -"
+    "readable_option PERMISSIVE SELECT to {app_runtime} using (EXISTS ( SELECT\n   FROM content.question_version q\n  WHERE (q.id = question_option.question_version))) check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
    ],
    "rls": [
     true,
@@ -1367,16 +2202,21 @@
     "id uuid not null",
     "asset uuid not null",
     "fact uuid not null",
-    "wording text not null"
+    "wording text not null",
+    "fact_revision uuid",
+    "revision bigint"
    ],
    "constraints": [
     "question_version_asset_fkey: FOREIGN KEY (asset) REFERENCES content.asset(id)",
     "question_version_asset_key: UNIQUE (asset)",
+    "question_version_fact_revision_fact_fkey: FOREIGN KEY (fact_revision, fact) REFERENCES content.fact_revision(id, fact)",
     "question_version_id_fact_key: UNIQUE (id, fact)",
     "question_version_pkey: PRIMARY KEY (id)"
    ],
    "grants": [
     "app_runtime SELECT",
+    "content_writer INSERT",
+    "content_writer SELECT",
     "migrator DELETE",
     "migrator INSERT",
     "migrator MAINTAIN",
@@ -1385,7 +2225,6 @@
     "migrator TRIGGER",
     "migrator TRUNCATE",
     "migrator UPDATE",
-    "staff_runtime INSERT",
     "staff_runtime SELECT"
    ],
    "indexes": [
@@ -1394,8 +2233,93 @@
     "CREATE UNIQUE INDEX question_version_pkey ON content.question_version USING btree (id)"
    ],
    "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "editorial PERMISSIVE ALL to {staff_runtime} using true check true",
-    "readable_question PERMISSIVE SELECT to {app_runtime} using ((EXISTS ( SELECT\n   FROM content.asset a\n  WHERE ((a.id = question_version.asset) AND (a.approval_state = 'approved'::text)))) OR (EXISTS ( SELECT\n   FROM family.prompt p\n  WHERE (p.question_version = question_version.id))) OR (EXISTS ( SELECT\n   FROM content.asset a\n  WHERE ((a.id = question_version.asset) AND (a.approval_state = 'unapproved'::text))))) check -"
+    "readable_question PERMISSIVE SELECT to {app_runtime} using ((EXISTS ( SELECT\n   FROM content.asset a\n  WHERE ((a.id = question_version.asset) AND (a.approval_state = 'approved'::text)))) OR (EXISTS ( SELECT\n   FROM family.prompt p\n  WHERE (p.question_version = question_version.id))) OR (EXISTS ( SELECT\n   FROM content.asset a\n  WHERE ((a.id = question_version.asset) AND (a.approval_state = 'unapproved'::text))))) check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
+   ],
+   "rls": [
+    true,
+    true
+   ],
+   "triggers": []
+  },
+  "content.receipt_line": {
+   "column_grants": [],
+   "columns": [
+    "receipt uuid not null",
+    "card_version uuid not null",
+    "created boolean not null",
+    "held boolean not null"
+   ],
+   "constraints": [
+    "receipt_line_card_version_fkey: FOREIGN KEY (card_version) REFERENCES content.import_item(card_version)",
+    "receipt_line_pkey: PRIMARY KEY (receipt, card_version)",
+    "receipt_line_receipt_fkey: FOREIGN KEY (receipt) REFERENCES content.import_receipt(id)"
+   ],
+   "grants": [
+    "content_writer INSERT",
+    "content_writer SELECT",
+    "migrator DELETE",
+    "migrator INSERT",
+    "migrator MAINTAIN",
+    "migrator REFERENCES",
+    "migrator SELECT",
+    "migrator TRIGGER",
+    "migrator TRUNCATE",
+    "migrator UPDATE",
+    "staff_runtime SELECT"
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX receipt_line_pkey ON content.receipt_line USING btree (receipt, card_version)"
+   ],
+   "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
+   ],
+   "rls": [
+    true,
+    true
+   ],
+   "triggers": []
+  },
+  "content.reconciliation_request": {
+   "column_grants": [],
+   "columns": [
+    "event_id uuid not null",
+    "card uuid not null",
+    "version uuid not null",
+    "cause text not null",
+    "created_at timestamp with time zone not null default clock_timestamp()",
+    "claimed_at timestamp with time zone",
+    "token uuid",
+    "completed_at timestamp with time zone"
+   ],
+   "constraints": [
+    "reconciliation_request_event_id_fkey: FOREIGN KEY (event_id) REFERENCES content.content_transition(id)",
+    "reconciliation_request_pkey: PRIMARY KEY (event_id)",
+    "reconciliation_request_version_card_fkey: FOREIGN KEY (version, card) REFERENCES content.card_version(id, card)"
+   ],
+   "grants": [
+    "content_writer INSERT",
+    "content_writer SELECT",
+    "content_writer UPDATE",
+    "migrator DELETE",
+    "migrator INSERT",
+    "migrator MAINTAIN",
+    "migrator REFERENCES",
+    "migrator SELECT",
+    "migrator TRIGGER",
+    "migrator TRUNCATE",
+    "migrator UPDATE"
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX reconciliation_request_pkey ON content.reconciliation_request USING btree (event_id)"
+   ],
+   "policies": [
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
    ],
    "rls": [
     true,
@@ -1420,6 +2344,8 @@
    ],
    "grants": [
     "app_runtime SELECT",
+    "content_writer INSERT",
+    "content_writer SELECT",
     "migrator DELETE",
     "migrator INSERT",
     "migrator MAINTAIN",
@@ -1428,7 +2354,6 @@
     "migrator TRIGGER",
     "migrator TRUNCATE",
     "migrator UPDATE",
-    "staff_runtime INSERT",
     "staff_runtime SELECT"
    ],
    "indexes": [
@@ -1436,8 +2361,232 @@
     "CREATE UNIQUE INDEX referral_contact_pkey ON content.referral_contact USING btree (id)"
    ],
    "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "approved_asset PERMISSIVE SELECT to {app_runtime} using (EXISTS ( SELECT\n   FROM content.asset a\n  WHERE ((a.id = referral_contact.asset) AND (a.approval_state = 'approved'::text)))) check -",
-    "editorial PERMISSIVE ALL to {staff_runtime} using true check true"
+    "editorial PERMISSIVE ALL to {staff_runtime} using true check true",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
+   ],
+   "rls": [
+    true,
+    true
+   ],
+   "triggers": []
+  },
+  "content.resolution": {
+   "column_grants": [],
+   "columns": [
+    "restriction uuid not null",
+    "actor uuid not null",
+    "reason text not null",
+    "reviewed_version uuid not null",
+    "revision bigint not null",
+    "resolved_at timestamp with time zone not null default clock_timestamp()"
+   ],
+   "constraints": [
+    "resolution_actor_fkey: FOREIGN KEY (actor) REFERENCES content.staff(id)",
+    "resolution_pkey: PRIMARY KEY (restriction)",
+    "resolution_reason_check: CHECK ((btrim(reason) <> ''::text))",
+    "resolution_restriction_fkey: FOREIGN KEY (restriction) REFERENCES content.serving_restriction(id)",
+    "resolution_reviewed_version_fkey: FOREIGN KEY (reviewed_version) REFERENCES content.card_version(id)"
+   ],
+   "grants": [
+    "content_writer INSERT",
+    "content_writer SELECT",
+    "migrator DELETE",
+    "migrator INSERT",
+    "migrator MAINTAIN",
+    "migrator REFERENCES",
+    "migrator SELECT",
+    "migrator TRIGGER",
+    "migrator TRUNCATE",
+    "migrator UPDATE",
+    "staff_runtime SELECT"
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX resolution_pkey ON content.resolution USING btree (restriction)"
+   ],
+   "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
+   ],
+   "rls": [
+    true,
+    true
+   ],
+   "triggers": []
+  },
+  "content.restriction_version": {
+   "column_grants": [],
+   "columns": [
+    "restriction uuid not null",
+    "card uuid not null",
+    "version uuid not null"
+   ],
+   "constraints": [
+    "restriction_version_pkey: PRIMARY KEY (restriction, version)",
+    "restriction_version_restriction_card_fkey: FOREIGN KEY (restriction, card) REFERENCES content.serving_restriction(id, card)",
+    "restriction_version_version_card_fkey: FOREIGN KEY (version, card) REFERENCES content.card_version(id, card)"
+   ],
+   "grants": [
+    "content_writer INSERT",
+    "content_writer SELECT",
+    "migrator DELETE",
+    "migrator INSERT",
+    "migrator MAINTAIN",
+    "migrator REFERENCES",
+    "migrator SELECT",
+    "migrator TRIGGER",
+    "migrator TRUNCATE",
+    "migrator UPDATE",
+    "staff_runtime SELECT"
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX restriction_version_pkey ON content.restriction_version USING btree (restriction, version)"
+   ],
+   "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
+   ],
+   "rls": [
+    true,
+    true
+   ],
+   "triggers": []
+  },
+  "content.review_approval": {
+   "column_grants": [],
+   "columns": [
+    "card_version uuid not null",
+    "cycle bigint not null",
+    "reviewer uuid not null",
+    "role text not null",
+    "review_date date not null",
+    "approved_at timestamp with time zone not null",
+    "proposed_class text",
+    "changes_step boolean"
+   ],
+   "constraints": [
+    "review_approval_card_version_cycle_fkey: FOREIGN KEY (card_version, cycle) REFERENCES content.review_snapshot(card_version, cycle)",
+    "review_approval_pkey: PRIMARY KEY (card_version, cycle)",
+    "review_approval_role_check: CHECK ((role = 'clinical_reviewer'::text))"
+   ],
+   "grants": [
+    "content_writer INSERT",
+    "content_writer SELECT",
+    "migrator DELETE",
+    "migrator INSERT",
+    "migrator MAINTAIN",
+    "migrator REFERENCES",
+    "migrator SELECT",
+    "migrator TRIGGER",
+    "migrator TRUNCATE",
+    "migrator UPDATE",
+    "staff_runtime SELECT"
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX review_approval_pkey ON content.review_approval USING btree (card_version, cycle)"
+   ],
+   "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
+   ],
+   "rls": [
+    true,
+    true
+   ],
+   "triggers": [
+    "CREATE TRIGGER immutable_approval BEFORE DELETE OR UPDATE ON content.review_approval FOR EACH ROW EXECUTE FUNCTION content.immutable_card_record()"
+   ]
+  },
+  "content.review_snapshot": {
+   "column_grants": [],
+   "columns": [
+    "card_version uuid not null",
+    "cycle bigint not null",
+    "revision bigint not null",
+    "hash bytea not null",
+    "contributors uuid[] not null",
+    "submitted_at timestamp with time zone not null default clock_timestamp()"
+   ],
+   "constraints": [
+    "review_snapshot_card_version_fkey: FOREIGN KEY (card_version) REFERENCES content.card_version(id)",
+    "review_snapshot_card_version_revision_hash_fkey: FOREIGN KEY (card_version, revision, hash) REFERENCES content.draft_revision(card_version, revision, hash)",
+    "review_snapshot_contributors_check: CHECK ((cardinality(contributors) > 0))",
+    "review_snapshot_cycle_check: CHECK ((cycle > 0))",
+    "review_snapshot_pkey: PRIMARY KEY (card_version, cycle)"
+   ],
+   "grants": [
+    "content_writer INSERT",
+    "content_writer SELECT",
+    "migrator DELETE",
+    "migrator INSERT",
+    "migrator MAINTAIN",
+    "migrator REFERENCES",
+    "migrator SELECT",
+    "migrator TRIGGER",
+    "migrator TRUNCATE",
+    "migrator UPDATE",
+    "staff_runtime SELECT"
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX review_snapshot_pkey ON content.review_snapshot USING btree (card_version, cycle)"
+   ],
+   "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
+   ],
+   "rls": [
+    true,
+    true
+   ],
+   "triggers": [
+    "CREATE TRIGGER immutable_review BEFORE DELETE OR UPDATE ON content.review_snapshot FOR EACH ROW EXECUTE FUNCTION content.immutable_card_record()"
+   ]
+  },
+  "content.rights_revision": {
+   "column_grants": [],
+   "columns": [
+    "id uuid not null",
+    "source_id uuid not null",
+    "fingerprint bytea not null",
+    "recorded_at timestamp with time zone not null default clock_timestamp()",
+    "decision jsonb not null"
+   ],
+   "constraints": [
+    "rights_revision_decision_check: CHECK (((jsonb_typeof(decision) = 'object'::text) AND (decision ? 'flag'::text)))",
+    "rights_revision_fingerprint_check: CHECK ((length(fingerprint) = 32))",
+    "rights_revision_id_source_id_key: UNIQUE (id, source_id)",
+    "rights_revision_pkey: PRIMARY KEY (id)",
+    "rights_revision_source_id_fingerprint_key: UNIQUE (source_id, fingerprint)",
+    "rights_revision_source_id_fkey: FOREIGN KEY (source_id) REFERENCES content.source_revision(id)"
+   ],
+   "grants": [
+    "content_writer INSERT",
+    "content_writer SELECT",
+    "migrator DELETE",
+    "migrator INSERT",
+    "migrator MAINTAIN",
+    "migrator REFERENCES",
+    "migrator SELECT",
+    "migrator TRIGGER",
+    "migrator TRUNCATE",
+    "migrator UPDATE",
+    "staff_runtime SELECT"
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX rights_revision_id_source_id_key ON content.rights_revision USING btree (id, source_id)",
+    "CREATE UNIQUE INDEX rights_revision_pkey ON content.rights_revision USING btree (id)",
+    "CREATE UNIQUE INDEX rights_revision_source_id_fingerprint_key ON content.rights_revision USING btree (source_id, fingerprint)"
+   ],
+   "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
    ],
    "rls": [
     true,
@@ -1461,6 +2610,8 @@
    ],
    "grants": [
     "app_runtime SELECT",
+    "content_writer INSERT",
+    "content_writer SELECT",
     "migrator DELETE",
     "migrator INSERT",
     "migrator MAINTAIN",
@@ -1469,7 +2620,6 @@
     "migrator TRIGGER",
     "migrator TRUNCATE",
     "migrator UPDATE",
-    "staff_runtime INSERT",
     "staff_runtime SELECT"
    ],
    "indexes": [
@@ -1477,8 +2627,63 @@
     "CREATE UNIQUE INDEX rule_pkey ON content.rule USING btree (id)"
    ],
    "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "approved_asset PERMISSIVE SELECT to {app_runtime} using (EXISTS ( SELECT\n   FROM content.asset a\n  WHERE ((a.id = rule.asset) AND (a.approval_state = 'approved'::text)))) check -",
-    "editorial PERMISSIVE ALL to {staff_runtime} using true check true"
+    "editorial PERMISSIVE ALL to {staff_runtime} using true check true",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
+   ],
+   "rls": [
+    true,
+    true
+   ],
+   "triggers": []
+  },
+  "content.serving_restriction": {
+   "column_grants": [],
+   "columns": [
+    "id uuid not null",
+    "card uuid not null",
+    "origin text not null",
+    "issue text",
+    "source_hash bytea",
+    "reason text not null",
+    "actor uuid not null",
+    "placed_at timestamp with time zone not null default clock_timestamp()",
+    "all_versions boolean not null"
+   ],
+   "constraints": [
+    "serving_restriction_actor_fkey: FOREIGN KEY (actor) REFERENCES content.staff(id)",
+    "serving_restriction_card_fkey: FOREIGN KEY (card) REFERENCES content.card(id)",
+    "serving_restriction_card_issue_source_hash_key: UNIQUE (card, issue, source_hash)",
+    "serving_restriction_check: CHECK (((origin <> 'import'::text) OR (all_versions AND (issue IS NOT NULL) AND (source_hash IS NOT NULL) AND (length(source_hash) = 32))))",
+    "serving_restriction_id_card_key: UNIQUE (id, card)",
+    "serving_restriction_origin_check: CHECK ((origin = ANY (ARRAY['import'::text, 'clinician'::text])))",
+    "serving_restriction_pkey: PRIMARY KEY (id)",
+    "serving_restriction_reason_check: CHECK ((btrim(reason) <> ''::text))"
+   ],
+   "grants": [
+    "content_writer INSERT",
+    "content_writer SELECT",
+    "migrator DELETE",
+    "migrator INSERT",
+    "migrator MAINTAIN",
+    "migrator REFERENCES",
+    "migrator SELECT",
+    "migrator TRIGGER",
+    "migrator TRUNCATE",
+    "migrator UPDATE",
+    "staff_runtime SELECT"
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX serving_restriction_card_issue_source_hash_key ON content.serving_restriction USING btree (card, issue, source_hash)",
+    "CREATE UNIQUE INDEX serving_restriction_id_card_key ON content.serving_restriction USING btree (id, card)",
+    "CREATE UNIQUE INDEX serving_restriction_pkey ON content.serving_restriction USING btree (id)"
+   ],
+   "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
    ],
    "rls": [
     true,
@@ -1529,8 +2734,12 @@
     "CREATE UNIQUE INDEX setting_change_setting_sequence_key ON content.setting_change USING btree (setting, sequence)"
    ],
    "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "editorial PERMISSIVE ALL to {staff_runtime} using true check true",
-    "setting_read PERMISSIVE SELECT to {app_runtime} using true check -"
+    "publisher_only RESTRICTIVE INSERT to {staff_runtime} using - check ((setting <> 'draft_citation'::text) OR (changed_by = content.actor('publisher'::text)))",
+    "setting_read PERMISSIVE SELECT to {app_runtime} using true check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
    ],
    "rls": [
     true,
@@ -1540,10 +2749,197 @@
     "CREATE TRIGGER setting_log BEFORE INSERT ON content.setting_change FOR EACH ROW EXECUTE FUNCTION content.setting_log()"
    ]
   },
+  "content.situation_revision": {
+   "column_grants": [],
+   "columns": [
+    "id uuid not null",
+    "external_key text not null",
+    "fingerprint bytea not null",
+    "fields jsonb not null"
+   ],
+   "constraints": [
+    "situation_revision_external_key_fingerprint_key: UNIQUE (external_key, fingerprint)",
+    "situation_revision_fields_check: CHECK ((jsonb_typeof(fields) = 'object'::text))",
+    "situation_revision_fingerprint_check: CHECK ((length(fingerprint) = 32))",
+    "situation_revision_pkey: PRIMARY KEY (id)"
+   ],
+   "grants": [
+    "content_writer INSERT",
+    "content_writer SELECT",
+    "migrator DELETE",
+    "migrator INSERT",
+    "migrator MAINTAIN",
+    "migrator REFERENCES",
+    "migrator SELECT",
+    "migrator TRIGGER",
+    "migrator TRUNCATE",
+    "migrator UPDATE",
+    "staff_runtime SELECT"
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX situation_revision_external_key_fingerprint_key ON content.situation_revision USING btree (external_key, fingerprint)",
+    "CREATE UNIQUE INDEX situation_revision_pkey ON content.situation_revision USING btree (id)"
+   ],
+   "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
+   ],
+   "rls": [
+    true,
+    true
+   ],
+   "triggers": []
+  },
+  "content.source_revision": {
+   "column_grants": [],
+   "columns": [
+    "id uuid not null",
+    "external_key text not null",
+    "fingerprint bytea not null",
+    "capture_hash bytea not null",
+    "metadata jsonb not null"
+   ],
+   "constraints": [
+    "source_revision_capture_hash_check: CHECK ((length(capture_hash) = 32))",
+    "source_revision_external_key_fingerprint_key: UNIQUE (external_key, fingerprint)",
+    "source_revision_fingerprint_check: CHECK ((length(fingerprint) = 32))",
+    "source_revision_metadata_check: CHECK (((jsonb_typeof(metadata) = 'object'::text) AND (metadata ?& ARRAY['citation'::text, 'population'::text, 'limitations'::text, 'licence'::text])))",
+    "source_revision_pkey: PRIMARY KEY (id)"
+   ],
+   "grants": [
+    "content_writer INSERT",
+    "content_writer SELECT",
+    "migrator DELETE",
+    "migrator INSERT",
+    "migrator MAINTAIN",
+    "migrator REFERENCES",
+    "migrator SELECT",
+    "migrator TRIGGER",
+    "migrator TRUNCATE",
+    "migrator UPDATE",
+    "staff_runtime SELECT"
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX source_revision_external_key_fingerprint_key ON content.source_revision USING btree (external_key, fingerprint)",
+    "CREATE UNIQUE INDEX source_revision_pkey ON content.source_revision USING btree (id)"
+   ],
+   "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
+   ],
+   "rls": [
+    true,
+    true
+   ],
+   "triggers": []
+  },
+  "content.staff": {
+   "column_grants": [
+    "active staff_lookup UPDATE",
+    "active staff_provisioner SELECT",
+    "active staff_provisioner UPDATE",
+    "id staff_provisioner INSERT",
+    "id staff_provisioner SELECT",
+    "permissions staff_provisioner INSERT",
+    "permissions staff_provisioner UPDATE",
+    "review_classes staff_provisioner INSERT",
+    "review_classes staff_provisioner UPDATE",
+    "subject staff_provisioner INSERT"
+   ],
+   "columns": [
+    "id uuid not null",
+    "subject uuid not null",
+    "active boolean not null default true",
+    "permissions text[] not null",
+    "review_classes integer[] not null default '{}'::integer[]"
+   ],
+   "constraints": [
+    "staff_permissions_check: CHECK (((array_ndims(permissions) = 1) AND (cardinality(permissions) > 0) AND (permissions <@ ARRAY['author'::text, 'reviewer'::text, 'clinical_reviewer'::text, 'publisher'::text, 'product_owner'::text])))",
+    "staff_pkey: PRIMARY KEY (id)",
+    "staff_review_classes_check: CHECK (((COALESCE(array_ndims(review_classes), 1) = 1) AND (review_classes <@ ARRAY[1, 2, 3, 4, 5])))",
+    "staff_subject_key: UNIQUE (subject)"
+   ],
+   "grants": [
+    "migrator DELETE",
+    "migrator INSERT",
+    "migrator MAINTAIN",
+    "migrator REFERENCES",
+    "migrator SELECT",
+    "migrator TRIGGER",
+    "migrator TRUNCATE",
+    "migrator UPDATE",
+    "staff_lookup SELECT"
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX staff_pkey ON content.staff USING btree (id)",
+    "CREATE UNIQUE INDEX staff_subject_key ON content.staff USING btree (subject)"
+   ],
+   "policies": [
+    "lock_staff PERMISSIVE UPDATE to {staff_lookup} using true check false",
+    "lookup_staff PERMISSIVE SELECT to {staff_lookup} using true check -",
+    "provision_staff PERMISSIVE ALL to {staff_provisioner} using true check true"
+   ],
+   "rls": [
+    true,
+    true
+   ],
+   "triggers": []
+  },
+  "content.withdrawal_decision": {
+   "column_grants": [],
+   "columns": [
+    "id uuid not null",
+    "card_version uuid not null",
+    "prior uuid",
+    "classification text not null",
+    "cross_card_replacement uuid",
+    "changes_step boolean"
+   ],
+   "constraints": [
+    "withdrawal_decision_card_version_fkey: FOREIGN KEY (card_version) REFERENCES content.card_version(id)",
+    "withdrawal_decision_check: CHECK ((cross_card_replacement <> card_version))",
+    "withdrawal_decision_classification_check: CHECK ((classification = ANY (ARRAY['superseded_minor'::text, 'superseded_material'::text, 'safety'::text, 'evidence'::text, 'error'::text, 'expired_unclassified'::text, 'expired_no_change'::text, 'expired_material'::text])))",
+    "withdrawal_decision_cross_card_replacement_fkey: FOREIGN KEY (cross_card_replacement) REFERENCES content.card_version(id)",
+    "withdrawal_decision_id_fkey: FOREIGN KEY (id) REFERENCES content.content_transition(id)",
+    "withdrawal_decision_pkey: PRIMARY KEY (id)",
+    "withdrawal_decision_prior_fkey: FOREIGN KEY (prior) REFERENCES content.withdrawal_decision(id)"
+   ],
+   "grants": [
+    "content_writer INSERT",
+    "content_writer SELECT",
+    "migrator DELETE",
+    "migrator INSERT",
+    "migrator MAINTAIN",
+    "migrator REFERENCES",
+    "migrator SELECT",
+    "migrator TRIGGER",
+    "migrator TRUNCATE",
+    "migrator UPDATE",
+    "staff_runtime SELECT"
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX withdrawal_decision_pkey ON content.withdrawal_decision USING btree (id)"
+   ],
+   "policies": [
+    "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
+   ],
+   "rls": [
+    true,
+    true
+   ],
+   "triggers": [
+    "CREATE TRIGGER immutable_decision BEFORE DELETE OR UPDATE ON content.withdrawal_decision FOR EACH ROW EXECUTE FUNCTION content.immutable_card_record()"
+   ]
+  },
   "family.account": {
    "column_grants": [
     "family_id sign_in_lookup SELECT",
-    "subject sign_in_lookup SELECT"
+    "subject sign_in_lookup SELECT",
+    "subject staff_provisioner SELECT"
    ],
    "columns": [
     "family_id uuid not null",
@@ -1575,6 +2971,7 @@
     "CREATE UNIQUE INDEX account_subject_key ON family.account USING btree (subject)"
    ],
    "policies": [
+    "provision_subject PERMISSIVE SELECT to {staff_provisioner} using true check -",
     "sign_in_lookup PERMISSIVE SELECT to {sign_in_lookup} using true check -",
     "transaction_scope PERMISSIVE ALL to {app_runtime,worker_runtime} using (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid) check (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid)"
    ],
@@ -1583,7 +2980,8 @@
     true
    ],
    "triggers": [
-    "CREATE TRIGGER a_scope BEFORE INSERT OR UPDATE ON family.account FOR EACH ROW EXECUTE FUNCTION family.check_scope()"
+    "CREATE TRIGGER a_scope BEFORE INSERT OR UPDATE ON family.account FOR EACH ROW EXECUTE FUNCTION family.check_scope()",
+    "CREATE TRIGGER reject_staff_account BEFORE INSERT OR UPDATE OF subject ON family.account FOR EACH ROW EXECUTE FUNCTION family.reject_staff_account()"
    ]
   },
   "family.answered_question": {
@@ -3075,7 +4473,8 @@
     "attention text not null",
     "attention_reason text",
     "attention_at timestamp with time zone",
-    "version bigint not null"
+    "version bigint not null",
+    "cited_revision bigint"
    ],
    "constraints": [
     "plan_adaptation_check: CHECK ((adaptation = ANY (ARRAY['shorter'::text, 'script'::text, 'example'::text, 'general'::text])))",
@@ -3125,6 +4524,7 @@
     "CREATE CONSTRAINT TRIGGER plan_origin AFTER INSERT ON family.plan DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION family.plan_origin()",
     "CREATE TRIGGER a_scope BEFORE INSERT OR UPDATE ON family.plan FOR EACH ROW EXECUTE FUNCTION family.check_scope()",
     "CREATE TRIGGER citation_gate BEFORE INSERT ON family.plan FOR EACH ROW EXECUTE FUNCTION family.citation_gate()",
+    "CREATE TRIGGER pin_citation BEFORE INSERT ON family.plan FOR EACH ROW EXECUTE FUNCTION family.pin_citation()",
     "CREATE TRIGGER track_version AFTER INSERT OR UPDATE ON family.plan FOR EACH ROW EXECUTE FUNCTION family.track_version()"
    ]
   },
@@ -3133,7 +4533,8 @@
    "columns": [
     "family_id uuid not null",
     "plan uuid not null",
-    "card_version uuid not null"
+    "card_version uuid not null",
+    "cited_revision bigint"
    ],
    "constraints": [
     "plan_card_card_version_fkey: FOREIGN KEY (card_version) REFERENCES content.card_version(id)",
@@ -3166,7 +4567,8 @@
    ],
    "triggers": [
     "CREATE TRIGGER a_scope BEFORE INSERT OR UPDATE ON family.plan_card FOR EACH ROW EXECUTE FUNCTION family.check_scope()",
-    "CREATE TRIGGER citation_gate BEFORE INSERT ON family.plan_card FOR EACH ROW EXECUTE FUNCTION family.citation_gate()"
+    "CREATE TRIGGER citation_gate BEFORE INSERT ON family.plan_card FOR EACH ROW EXECUTE FUNCTION family.citation_gate()",
+    "CREATE TRIGGER pin_citation BEFORE INSERT ON family.plan_card FOR EACH ROW EXECUTE FUNCTION family.pin_citation()"
    ]
   },
   "family.processing_slot": {
@@ -3229,7 +4631,8 @@
     "question_version uuid",
     "opened_at timestamp with time zone not null",
     "expires_at timestamp with time zone not null",
-    "outcome text not null"
+    "outcome text not null",
+    "cited_revision bigint"
    ],
    "constraints": [
     "prompt_check1: CHECK (((kind <> 'clarification'::text) OR ((child IS NOT NULL) AND (question_version IS NOT NULL))))",
@@ -3280,6 +4683,7 @@
     "CREATE CONSTRAINT TRIGGER safety_links AFTER INSERT OR UPDATE ON family.prompt DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION family.safety_links()",
     "CREATE TRIGGER a_scope BEFORE INSERT OR UPDATE ON family.prompt FOR EACH ROW EXECUTE FUNCTION family.check_scope()",
     "CREATE TRIGGER citation_gate BEFORE INSERT ON family.prompt FOR EACH ROW EXECUTE FUNCTION family.citation_gate()",
+    "CREATE TRIGGER pin_citation BEFORE INSERT ON family.prompt FOR EACH ROW EXECUTE FUNCTION family.pin_citation()",
     "CREATE TRIGGER prompt_origin BEFORE INSERT ON family.prompt FOR EACH ROW EXECUTE FUNCTION family.prompt_origin()"
    ]
   },
@@ -3550,7 +4954,8 @@
    "columns": [
     "family_id uuid not null",
     "reply uuid not null",
-    "card_version uuid not null"
+    "card_version uuid not null",
+    "cited_revision bigint"
    ],
    "constraints": [
     "reply_card_card_version_fkey: FOREIGN KEY (card_version) REFERENCES content.card_version(id)",
@@ -3583,7 +4988,8 @@
    ],
    "triggers": [
     "CREATE TRIGGER a_scope BEFORE INSERT OR UPDATE ON family.reply_card FOR EACH ROW EXECUTE FUNCTION family.check_scope()",
-    "CREATE TRIGGER citation_gate BEFORE INSERT ON family.reply_card FOR EACH ROW EXECUTE FUNCTION family.citation_gate()"
+    "CREATE TRIGGER citation_gate BEFORE INSERT ON family.reply_card FOR EACH ROW EXECUTE FUNCTION family.citation_gate()",
+    "CREATE TRIGGER pin_citation BEFORE INSERT ON family.reply_card FOR EACH ROW EXECUTE FUNCTION family.pin_citation()"
    ]
   },
   "family.reply_context": {
