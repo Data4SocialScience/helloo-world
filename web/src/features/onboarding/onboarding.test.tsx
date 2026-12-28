@@ -435,3 +435,13 @@ it("F06-S03 turning saving on again says that nothing earlier is carried over", 
     "[POLICY_COPY: SAVING_ON_AGAIN] From now, conversations are saved. Nothing from the unsaved conversation is carried over.",
   );
 });
+
+it("turning saving on for the first time goes on with the next step of signing up", async () => {
+  const { user } = openAt("storage");
+  await user.click(await screen.findByRole("radio", { name: "Don't save" }));
+  await user.click(button("Continue"));
+  await user.click(await screen.findByRole("link", { name: "Turn saving on" }));
+  await user.click(await screen.findByRole("radio", { name: "Save my conversations" }));
+  await user.click(button("Continue"));
+  await heading("Your preferences");
+});

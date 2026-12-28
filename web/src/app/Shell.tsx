@@ -75,7 +75,9 @@ export function ParentPages() {
   }
   const place = placeFor(state.session, pathname);
   if (place !== pathname) {
-    return <Navigate to={place} replace />;
+    // One for each page it leaves: the same one would not go to `place` twice, and
+    // a second redirect to it, right after the first, would leave the page empty.
+    return <Navigate key={pathname} to={place} replace />;
   }
   return <Outlet key={state.who.id} />;
 }
