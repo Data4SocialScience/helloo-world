@@ -86,3 +86,74 @@ def test_F07_AC21_worker_denied_hold_and_staff_denied_queue():
             db.execute("SELECT content.hold_card(NULL,NULL,NULL,NULL,NULL)")
         with transaction(db, STAFF), rejected(db, DENIED):
             db.execute("SELECT content.claim_reconciliation()")
+
+
+def test_F07_AC19_two_sessions_share_then_exclude():
+    from concurrent.futures import ThreadPoolExecutor
+    from time import monotonic
+
+    from tests.t2_support import Sample
+
+    sample = Sample()
+    sample.content()
+    with connect() as reader, connect() as writer, ThreadPoolExecutor(1) as pool:
+        key = (sample.card_version,)
+        writer_pid = writer.info.backend_pid
+        with transaction(reader, APP, sample.family):
+            reader.execute("SELECT pg_advisory_xact_lock_shared(hashtextextended(%s::text,0))", key)
+
+            def stop():
+                with transaction(writer, "content_writer"):
+                    writer.execute("SET LOCAL lock_timeout='8s'")
+                    writer.execute("SELECT content.lock_card(%s)", (sample.card,))
+                    writer.execute(
+                        """UPDATE content.card_version SET lifecycle='withdrawn'
+                                   WHERE id=%s""",
+                        key,
+                    )
+
+            task = pool.submit(stop)
+            deadline = monotonic() + 5
+            while not reader.execute(
+                "SELECT pg_backend_pid()=ANY(pg_blocking_pids(%s))",
+                (writer_pid,),
+            ).fetchone()[0]:
+                assert monotonic() < deadline and not task.done()
+        task.result(timeout=5)
+        writer_pid = writer.info.backend_pid
+        with transaction(reader, APP, sample.family):
+            reader.execute("SELECT pg_advisory_xact_lock_shared(hashtextextended(%s::text,0))", key)
+            assert not reader.execute(
+                "SELECT FROM content.card_version WHERE id=%s AND lifecycle<>'withdrawn'", key
+            ).fetchall()
+
+
+def test_F07_AC01_AC02_owner_execution_boundaries():
+    from tests.t2_support import Sample
+
+    with connect() as db:
+        sample = Sample()
+        with transaction(db, APP, sample.family):
+            sample.start(db)
+        with transaction(db, "migrator"), rejected(db, psycopg.errors.CheckViolation):
+            db.execute(
+                "SELECT content.provision_staff(%s,%s,ARRAY['author'])", (uuid4(), sample.subject)
+            )
+        subject, staff = provision(db, "author")
+        with transaction(db, "migrator"):
+            db.execute("SELECT content.set_staff_permissions(%s,ARRAY['publisher'])", (staff,))
+        with transaction(db, STAFF):
+            bind(db, subject)
+            assert db.execute("SELECT * FROM content.current_staff()").fetchone()[0] == staff
+            assert db.execute("SELECT content.actor('publisher')").fetchone() == (staff,)
+        with transaction(db, APP):
+            db.execute("SELECT ops.log_gap('synthetic','5_8','unclear')")
+        for role in (APP, WORKER, STAFF):
+            with transaction(db, role):
+                for query in (
+                    "SELECT content.provision_staff(NULL,NULL,NULL)",
+                    "SELECT content.revoke_staff(NULL)",
+                    "SELECT content.set_staff_permissions(NULL,NULL)",
+                ):
+                    with rejected(db, DENIED):
+                        db.execute(query)

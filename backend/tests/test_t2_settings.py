@@ -248,7 +248,7 @@ def withdrawn():
     """Approved synthetic content whose card and question versions are then withdrawn."""
     s = Sample()
     s.content()
-    with scoped(STAFF) as db:
+    with scoped("content_writer") as db:
         db.execute(
             "UPDATE content.card_version SET lifecycle='withdrawn' WHERE id=%s", (s.card_version,)
         )

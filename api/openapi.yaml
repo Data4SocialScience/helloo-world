@@ -8,8 +8,8 @@ info:
     choice, settings, onboarding steps and child profiles (docs/spec/flows/F01.md;
     coordination plan T3-backend-lead.md with the founder's decisions A to J of
     25 Dec 2026). The T3 part was signed off by the founder on 25 Dec 2026
-    (docs/spec/decisions.md). T4 proposes staff operations and a staff identity
-    exclusion on all signed-in family operations, pending founder approval.
+    (docs/spec/decisions.md). T4 defines staff operations and a staff identity
+    exclusion on all signed-in family operations, approved by the founder on 28 Dec 2026.
     Staff calls verify the same bearer token but never resolve a family.
     Every staff response is private, no-store. UUID path IDs identify versions,
     never a moving latest alias. See backend/migrations/schema.md T4 for

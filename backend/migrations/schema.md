@@ -354,7 +354,7 @@ Apply the T2 checks above to every new table, plus:
 
 ## T4 · Proposed content contract for 0003
 
-**For founder review. No migration or live endpoints in this change.** Decisions §2 (28 December) approves the preparation handoff and P16. It does not approve these permissions or this schema. This section describes the proposed changes to T2 and T3. Leave 0001 and 0002 intact. Preserve their constraints and grants except where explicitly narrowed or extended below. Use F07, SR-09, SR-11, SR-18 and the approved 29 November importer.
+**Approved by the founder on 28 December 2026 for building and testing.** Decisions §2 records approval of the contract, database design and staff permissions. This section describes the proposed changes to T2 and T3. Leave 0001 and 0002 intact. Preserve their constraints and grants except where explicitly narrowed or extended below. Use F07, SR-09, SR-11, SR-18 and the approved 29 November importer.
 
 ### Who can act
 

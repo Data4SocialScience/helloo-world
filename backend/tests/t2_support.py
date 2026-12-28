@@ -32,6 +32,11 @@ CONTENT = """
 asset card card_version card_incompatibility card_claim card_condition question_version
 question_option card_example card_embedding content_transition contributor bundle_entry
 manifest_entry referral_contact rule setting_change preview_exception
+staff source_revision rights_revision situation_revision
+evidence fact_revision asset_decision import_receipt
+import_item receipt_line serving_restriction restriction_version
+resolution reconciliation_request draft_revision review_snapshot
+review_approval withdrawal_decision card_search
 """.split()
 OPS = "gap_log adverse_report severity_history tombstone deletion_request".split()
 CATALOG = {"family": FAMILY, "content": CONTENT, "ops": OPS}
@@ -115,9 +120,20 @@ def next_sequence(db, relation, column, key):
     ).fetchone()[0]
 
 
+@contextmanager
+def editorial():
+    """A real provisioned publisher for legacy D-B assertions."""
+    subject, actor = uuid4(), uuid4()
+    with scoped("migrator") as db:
+        db.execute("SELECT content.provision_staff(%s,%s,ARRAY['publisher'])", (actor, subject))
+    with scoped(STAFF) as db:
+        db.execute("SELECT set_config('app.staff_subject',%s,true)", (str(subject),))
+        yield db, actor
+
+
 def change_setting(setting, *, enabled, retention_days=None, staff=None):
     """Append one recorded change to a database setting, as staff."""
-    with scoped(STAFF) as db:
+    with editorial() as (db, actor):
         insert(
             db,
             "content.setting_change",
@@ -126,7 +142,7 @@ def change_setting(setting, *, enabled, retention_days=None, staff=None):
             sequence=next_sequence(db, "content.setting_change", "setting", setting),
             enabled=enabled,
             retention_days=retention_days,
-            changed_by=staff or uuid4(),
+            changed_by=staff or actor,
             changed_at=NOW,
             reason="synthetic test change",
         )
@@ -137,14 +153,14 @@ def allow_preview(*, allowed=True, card_version=None, question_version=None):
     column, key = (
         ("card_version", card_version) if card_version else ("question_version", question_version)
     )
-    with scoped(STAFF) as db:
+    with editorial() as (db, actor):
         insert(
             db,
             "content.preview_exception",
             id=uuid4(),
             sequence=next_sequence(db, "content.preview_exception", column, key),
             allowed=allowed,
-            changed_by=uuid4(),
+            changed_by=actor,
             changed_at=NOW,
             reason="synthetic test exception",
             **{column: key},
@@ -204,7 +220,9 @@ class Sample:
 
     def content(self, approved=True):
         """Synthetic placeholder content. Approved by default, so families may cite it."""
-        with scoped(STAFF) as db:
+        # Recreate pre-0003 state only in the disposable cluster. Runtime writes
+        # are now checked functions, tested independently in test_t4_lifecycle.
+        with connect() as db, db.transaction():
 
             def asset(kind, reviewed=False):
                 key = uuid4()
