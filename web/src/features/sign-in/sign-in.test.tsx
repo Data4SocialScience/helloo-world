@@ -1,5 +1,5 @@
-import { act, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SIGN_IN_STORAGE_KEY } from "../../sign-in/settings";
 import { emailOf, FakeServices, GMAIL } from "../../test/fake";
 import { openApp } from "../../test/open-app";
@@ -305,3 +305,188 @@ async function signInAt(app: ReturnType<typeof openApp>, email: string) {
   await app.user.click(await app.tab.findByRole("link", { name: "Sign in" }));
   await signIn(app, email);
 }
+
+describe("M3 signing out with a pass that has run out", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+  /** An open page whose pass has since run out, as after a night in a pocket. */
+  async function openThenRunOut() {
+    const fake = new FakeServices();
+    const as = fake.addFamily("FAM-A");
+    openApp("/home", { fake, as });
+    await pass(100);
+    expect(screen.getByText("Bee")).toBeDefined();
+    const session = fake.startSession(as);
+    localStorage.setItem(SIGN_IN_STORAGE_KEY, JSON.stringify({ ...session, expires_at: 1 }));
+    localStorage.setItem(`${SIGN_IN_STORAGE_KEY}-code-verifier`, "left over");
+    return { fake, as };
+  }
+
+  const signOut = () => {
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  };
+
+  async function signInAs(email: string, code: string) {
+    fireEvent.click(screen.getByRole("link", { name: "Sign in" }));
+    await pass(0);
+    fireEvent.change(screen.getByLabelText("Email address"), { target: { value: email } });
+    fireEvent.click(screen.getByRole("button", { name: "Email me a code" }));
+    await pass(0);
+    fireEvent.change(screen.getByLabelText("Code from the email"), { target: { value: code } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await pass(100);
+  }
+
+  it("offline: nothing is left on the device from the press itself", async () => {
+    const { fake } = await openThenRunOut();
+    fake.signInDown = true;
+    signOut();
+    expect(localStorage).toHaveLength(0);
+    await pass(1000);
+    expect(screen.getByRole("link", { name: "Create account" })).toBeDefined();
+
+    // The next person opens the app, online again.
+    fake.signInDown = false;
+    cleanup();
+    openApp("/children", { fake });
+    await pass(1000);
+    expect(screen.getByRole("heading", { name: "Sign in or create an account" })).toBeDefined();
+    await pass(60_000);
+    expect(localStorage).toHaveLength(0);
+    expect(document.body.textContent).not.toContain("Bee");
+  });
+
+  it("a renewal already on its way doesn't bring the sign-in back", async () => {
+    const { fake } = await openThenRunOut();
+    const answered = fake.hold("POST /token");
+    fireEvent.click(screen.getByRole("link", { name: "See your children" }));
+    await pass(0);
+    expect(fake.operations()).toContain("POST /token");
+    signOut();
+    expect(localStorage).toHaveLength(0);
+    answered();
+    await pass(60_000);
+    expect(localStorage).toHaveLength(0);
+    expect(screen.getByRole("link", { name: "Create account" })).toBeDefined();
+  });
+
+  it("the last parent's sign-out never ends the next person's sign-in", async () => {
+    const { fake } = await openThenRunOut();
+    fake.signInDown = true;
+    signOut();
+    await pass(1000);
+    fake.signInDown = false;
+    const next = fake.addFamily("FAM-B");
+    await signInAs(next, fake.code);
+    expect(screen.getByText("Rue")).toBeDefined();
+    await pass(60_000);
+    expect(localStorage.getItem(SIGN_IN_STORAGE_KEY)).toContain(next);
+    expect(screen.getByText("Rue")).toBeDefined();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("online: the service is told too, so the sign-in ends there as well", async () => {
+    const { fake, as } = await openThenRunOut();
+    signOut();
+    await pass(1000);
+    const told = fake.seen.find(({ operation }) => operation === "POST /logout");
+    expect(told?.email).toBe(as);
+    expect(new URL(told?.url ?? "").searchParams.get("scope")).toBe("local");
+    expect(localStorage).toHaveLength(0);
+  });
+});
+
+describe("M4 when the app can't connect", () => {
+  const LINE = "[REVIEWER_COPY: LANDING_EMERGENCY_LINE]";
+
+  it.each(["/", "/home", "/sign-in"])("our server is down at %s: the line, and no blame for sign-in", async (path) => {
+    const fake = new FakeServices();
+    fake.plan("GET /api/session", "down");
+    openApp(path, { fake, as: fake.addFamily("FAM-A") });
+    await heading("Can't connect right now");
+    expect(screen.getByText(LINE)).toBeDefined();
+    expect(document.body.textContent).not.toMatch(/sign-in isn't working/i);
+    expect(screen.getByText("Parvarish can't be reached right now. Please try again.")).toBeDefined();
+  });
+
+  it("sign-in can't be checked: the line, and what is wrong", async () => {
+    const fake = new FakeServices();
+    fake.cannotCheck = true;
+    openApp("/", { fake, as: fake.addFamily("FAM-A") });
+    await screen.findByText("Sign-in isn't working right now. Please try again.");
+    expect(screen.getByText(LINE)).toBeDefined();
+  });
+
+  it("signing in fails: the line is on the sign-in page, at both steps", async () => {
+    const app = openApp("/sign-in");
+    await heading("Sign in or create an account");
+    expect(screen.getByText(LINE)).toBeDefined();
+    await askForCode(app);
+    await heading("Enter your code");
+    expect(screen.getByText(LINE)).toBeDefined();
+  });
+
+  describe("and it takes long", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("shows the line while it is still trying", async () => {
+      vi.useFakeTimers();
+      const fake = new FakeServices();
+      fake.hold("GET /api/session");
+      openApp("/", { fake, as: fake.addFamily("FAM-A") });
+      await act(() => vi.advanceTimersByTimeAsync(4000));
+      expect(screen.getByText(LINE)).toBeDefined();
+    });
+  });
+});
+
+describe("m3 a connection that stalls", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+  it("a save ends with Not saved, and can be tried again", async () => {
+    const fake = new FakeServices();
+    const as = fake.addFamily("FAM-A");
+    openApp("/settings", { fake, as });
+    await pass(100);
+    fake.hold("PUT /api/settings");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await pass(30_000);
+    expect(screen.getByText("Not saved. Try again.")).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await pass(100);
+    expect(screen.getByText("Saved.")).toBeDefined();
+  });
+
+  it("asking for a code ends too", async () => {
+    const fake = new FakeServices();
+    fake.hold("POST /otp");
+    openApp("/sign-in", { fake });
+    await pass(100);
+    fireEvent.change(screen.getByLabelText("Email address"), { target: { value: EMAIL } });
+    fireEvent.click(screen.getByRole("button", { name: "Email me a code" }));
+    await pass(30_000);
+    expect(screen.getByText("Sign-in isn't working right now. Please try again.")).toBeDefined();
+  });
+});
+
+it("offline, Continue with Google stays in the app and says so", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const app = openApp("/sign-in");
+  await app.user.click(await screen.findByRole("button", { name: "Continue with Google" }));
+  await screen.findByText(/^Google sign-in isn't working right now\./);
+});

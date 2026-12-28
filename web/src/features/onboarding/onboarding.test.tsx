@@ -389,3 +389,49 @@ it("F01-A01 the whole sign-up, left and resumed after every step", async () => {
     expect(fake.childrenOf(emailOf("FAM-E")).map(({ alias }) => alias)).toEqual(["Kit"]);
   });
 });
+
+describe("a choice can't change while it is being saved (SR-04)", () => {
+  it("agreement", async () => {
+    const { user, fake } = openAt("consent");
+    const boxes = await screen.findAllByRole<HTMLInputElement>("checkbox");
+    for (const box of boxes) {
+      await user.click(box);
+    }
+    const answered = fake.hold("POST /api/consent/items");
+    await user.click(button("Agree and continue"));
+    await screen.findByRole("button", { name: "Saving…" });
+    await user.click(boxes[0] as HTMLElement);
+    expect(boxes[0]?.checked).toBe(true);
+    await user.click(button("I don't agree"));
+    expect(screen.queryByText("You can't continue without agreeing")).toBeNull();
+    answered();
+    await heading("Saving your conversations");
+  });
+
+  it("saving on or off", async () => {
+    const { user, fake, as } = openAt("storage");
+    await user.click(await screen.findByRole("radio", { name: "Save my conversations" }));
+    const answered = fake.hold("PUT /api/consent/storage");
+    await user.click(button("Continue"));
+    await screen.findByRole("button", { name: "Saving…" });
+    const off = screen.getByRole<HTMLInputElement>("radio", { name: "Don't save" });
+    await user.click(off);
+    expect(off.checked).toBe(false);
+    answered();
+    await heading("Your preferences");
+    expect(fake.storageOf(as)).toBe(true);
+  });
+});
+
+it("F06-S03 turning saving on again says that nothing earlier is carried over", async () => {
+  const fake = new FakeServices();
+  const { user } = openApp("/", { fake, as: fake.addFamily("FAM-D") });
+  await user.click(await screen.findByRole("link", { name: "Turn saving on" }));
+  await user.click(await screen.findByRole("radio", { name: "Save my conversations" }));
+  await user.click(button("Continue"));
+  await heading("You're ready");
+  // Marked, because the wording is not reviewed.
+  await screen.findByText(
+    "[POLICY_COPY: SAVING_ON_AGAIN] From now, conversations are saved. Nothing from the unsaved conversation is carried over.",
+  );
+});

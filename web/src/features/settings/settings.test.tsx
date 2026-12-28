@@ -428,3 +428,95 @@ describe("sign out on all devices (decision G)", () => {
     expect(new URL(signOut?.url ?? "").searchParams.get("scope")).toBe("local");
   });
 });
+
+describe("what is said to be saved is what was saved (SR-04)", () => {
+  it("a change made while saving is never called Saved", async () => {
+    const { user, fake, as } = openSettings();
+    await user.selectOptions(await screen.findByLabelText(/^Country/), "GB");
+    const answered = fake.hold("PUT /api/settings");
+    await user.click(button("Save"));
+    await screen.findByRole("button", { name: "Saving…" });
+    await user.click(screen.getByLabelText(/check-ins/i));
+    answered();
+    await screen.findByText("Saved.");
+    const shown = screen.getByLabelText<HTMLInputElement>(/check-ins/i).checked;
+    expect(shown).toBe(fake.settingsOf(as)?.checkins_on);
+  });
+
+  it("AX-01 pressing Enter in a field keeps the parent in that field", async () => {
+    const { user } = openSettings();
+    const until = await screen.findByLabelText("Until");
+    until.focus();
+    await user.keyboard("{Enter}");
+    await screen.findByText("Saved.");
+    expect(document.activeElement).toBe(until);
+  });
+
+  it("AX-05 the place that says Saved is there before the news is", async () => {
+    const { user } = openSettings();
+    const form = (await screen.findByLabelText("Until")).closest("form");
+    const places = within(form as HTMLElement).getAllByRole("status");
+    await user.click(button("Save"));
+    const news = await screen.findByText("Saved.");
+    expect(places.some((one) => one.contains(news))).toBe(true);
+  });
+
+  it("Keep saving on can't be pressed once turning it off is on its way", async () => {
+    const { user, fake, as } = openSettings();
+    await user.click(await screen.findByRole("button", { name: "Turn saving off" }));
+    await heading("Turn saving off?");
+    const answered = fake.hold("PUT /api/consent/storage");
+    await user.click(button("Turn saving off"));
+    await user.click(button("Keep saving on"));
+    expect(screen.queryByRole("heading", { level: 1, name: "Settings" })).toBeNull();
+    answered();
+    await heading("Parvarish is paused");
+    expect(fake.storageOf(as)).toBe(false);
+  });
+});
+
+describe("F06-X01 when it is not known whether saving was turned off", () => {
+  async function loseTheAnswer(alsoDown: string[]) {
+    const app = openSettings();
+    await app.user.click(await screen.findByRole("button", { name: "Turn saving off" }));
+    await heading("Turn saving off?");
+    app.fake.plan("PUT /api/consent/storage", "lost");
+    for (const operation of alsoDown) {
+      app.fake.plan(operation, "down");
+    }
+    await app.user.click(button("Turn saving off"));
+    await heading("Settings");
+    return app;
+  }
+
+  it("shows what is true as soon as the server can be asked", async () => {
+    await loseTheAnswer(["GET /api/session"]);
+    const saving = await section("Saving");
+    await saving.findByText("Saving is off, so Parvarish has stopped.");
+    expect(screen.queryByText("Not changed. Try again.")).toBeNull();
+    expect(screen.queryByText("Saving is on")).toBeNull();
+  });
+
+  it("says that it could not be checked, and claims neither", async () => {
+    const { user } = await loseTheAnswer(["GET /api/session", "GET /api/consent"]);
+    await screen.findByText("We couldn't check whether saving was turned off. Please try again.");
+    expect(screen.queryByText("Not changed. Try again.")).toBeNull();
+    expect(screen.queryByText("Saving is on")).toBeNull();
+    expect(button("Sign out on this device")).toBeDefined();
+    await user.click(button("Try again"));
+    await screen.findByText("Saving is off, so Parvarish has stopped.");
+  });
+});
+
+it("signing out stays possible when Settings can't be loaded", async () => {
+  const fake = new FakeServices();
+  const as = fake.addFamily("FAM-A");
+  fake.plan("GET /api/consent", "down");
+  const { user } = openApp("/settings", { fake, as });
+  await screen.findByText("We couldn't load this. Please try again.");
+  await user.click(button("Sign out on all devices"));
+  await heading("Sign out on all devices?");
+  await user.click(button("Sign out everywhere"));
+  await screen.findByRole("link", { name: "Create account" });
+  expect(localStorage).toHaveLength(0);
+});

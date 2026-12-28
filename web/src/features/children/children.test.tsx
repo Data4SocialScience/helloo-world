@@ -312,3 +312,42 @@ describe("the children list (F01-S08)", () => {
     expect(screen.queryByRole("button", { name: /delete/i })).toBeNull();
   });
 });
+
+it("SR-04 a nickname can't change while it is being saved", async () => {
+  const app = open("/children/new", "FAM-E");
+  await fill(app, { alias: "Ann" });
+  const answered = app.fake.hold("POST /api/children");
+  await app.user.click(save());
+  await screen.findByRole("button", { name: "Saving…" });
+  await app.user.type(screen.getByLabelText("Nickname"), "a");
+  expect(screen.getByLabelText<HTMLInputElement>("Nickname").value).toBe("Ann");
+  answered();
+  await heading("Children");
+  await screen.findByText("Ann");
+});
+
+it("a save answered after the parent left doesn't take them back", async () => {
+  const app = open("/children/new", "FAM-E");
+  await fill(app, { alias: "Ann" });
+  const answered = app.fake.hold("POST /api/children");
+  await app.user.click(save());
+  await app.user.click(screen.getByRole("link", { name: "Cancel" }));
+  await heading("Children");
+  await app.user.click(await screen.findByRole("link", { name: "Settings" }));
+  await heading("Settings");
+  answered();
+  await screen.findByLabelText("Until");
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(app.path()).toBe("/settings");
+});
+
+it("AX-09 keeps a right-to-left nickname apart from the English sentence around it", async () => {
+  const app = open("/children/new", "FAM-E");
+  await fill(app, { alias: "زینب" });
+  await app.user.click(save());
+  await heading("Children");
+  await app.user.click(await screen.findByRole("link", { name: "Add a child" }));
+  await fill(app, { alias: "زینب" });
+  await app.user.click(save());
+  await screen.findByText("You already have a child called \u2068زینب\u2069.");
+});

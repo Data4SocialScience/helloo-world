@@ -298,3 +298,14 @@ describe("what is not an ended sign-in", () => {
     });
   });
 });
+
+it("AX-05 the prompt is described by its text and the safety line", async () => {
+  await endedOverForm();
+  const dialog = screen.getByRole("dialog");
+  const described = (dialog.getAttribute("aria-describedby") ?? "")
+    .split(" ")
+    .map((id) => document.getElementById(id)?.textContent ?? "")
+    .join(" ");
+  expect(described).toContain("Your sign-in has ended.");
+  expect(described).toContain("[REVIEWER_COPY: SESSION_EXPIRED_SAFETY_LINE]");
+});
