@@ -41,6 +41,7 @@ describe("SR-18 the build", () => {
       expect(failure).toContain(`mode "${mode}"`);
       expect(failure).toContain("LANDING_EMERGENCY_LINE is a placeholder");
       expect(failure).toContain("SESSION_EXPIRED_SAFETY_LINE is a placeholder");
+      expect(failure).toContain("OFFLINE_SAFETY_LINE is a placeholder");
       expect(failure).toContain("URGENT_HELP_CARD is a placeholder");
       expect(failure).toContain("delete-saved is unfinished");
       expect(failure).toContain("delete-account is unfinished");
