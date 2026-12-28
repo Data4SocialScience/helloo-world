@@ -60,6 +60,13 @@ export const register: Register = {
       contentHash: "sha256:9b9373bddea60866077e76786f0434ebee1cf09d6633656c2dc8e96061082714",
     },
     {
+      // Shown when a message can't be sent, so no screen has it before Talk (T6, T9).
+      ...awaitingReviewer,
+      assetId: "OFFLINE_SAFETY_LINE",
+      text: "[REVIEWER_COPY: OFFLINE_SAFETY_LINE]",
+      contentHash: "sha256:2ca6512a40fed44c394d6623da1fbb081b6241c8670a853e8a40b8a7e3c771ed",
+    },
+    {
       ...awaitingReviewer,
       assetId: "URGENT_HELP_CARD",
       text: "[REVIEWER_COPY: URGENT_HELP_CARD]",

@@ -15,8 +15,9 @@ const origin = "http://127.0.0.1:4173";
 const keysPort = new URL(FAKE_SIGN_IN.address).port;
 
 /** Our API, with the backend's test settings and a new, empty queue folder. */
-const api = (port: string, settings: Record<string, string> = {}) => ({
+const api = (port: string, settings: Record<string, string> = {}, prepare = "") => ({
   command: [
+    'export BACKEND="$PWD"',
     "set -a; . ./tests/config/test.env; set +a",
     `export ${Object.entries({
       SUPABASE_URL: FAKE_SIGN_IN.address,
@@ -28,7 +29,8 @@ const api = (port: string, settings: Record<string, string> = {}) => ({
       .join(" ")}`,
     // test.env has its own value, for a login that does not exist.
     'export APP_DATABASE_URL="$REAL_API_DATABASE_URL"',
-    'QUEUE_VOLUME_PATH="$(mktemp -d)" exec uv run --no-sync python -m app --accept-queue-volume-reset',
+    prepare,
+    'QUEUE_VOLUME_PATH="$(mktemp -d)" exec uv run --project "$BACKEND" --no-sync python -m app --accept-queue-volume-reset',
   ].join("\n"),
   cwd: "../backend",
   env: { REAL_API_DATABASE_URL: process.env.APP_DATABASE_URL ?? "" },
@@ -59,8 +61,14 @@ export default defineConfig({
       reuseExistingServer: false,
     },
     api("8000"),
-    // The same database, after a change of wording (backend/OPERATIONS.md).
+    // The same database, after a change of wording: of the saving choice
+    // (backend/OPERATIONS.md), and of something the parent agreed to.
     api("8001", { P_RETENTION_RAW_TEXT: "P30D" }),
+    api(
+      "8002",
+      {},
+      'copy="$(mktemp -d)"; python3 ../web/real-api-tests/changed_wording.py "$copy"; cd "$copy"',
+    ),
     { command: "npm run build && npm run preview", url: origin, reuseExistingServer: false },
   ],
 });
