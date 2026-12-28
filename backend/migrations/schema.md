@@ -352,9 +352,9 @@ Apply the T2 checks above to every new table, plus:
 - a changed wording asks for agreement again, deletes nothing, and keeps the earlier rows;
 - the migration reruns unchanged, and the pinned inventory lists every new grant, policy and function after review.
 
-## T4 · Proposed content contract for 0003
+## T4 · Approved content contract for 0003
 
-**Approved by the founder on 28 December 2026 for building and testing.** Decisions §2 records approval of the contract, database design and staff permissions. This section describes the proposed changes to T2 and T3. Leave 0001 and 0002 intact. Preserve their constraints and grants except where explicitly narrowed or extended below. Use F07, SR-09, SR-11, SR-18 and the approved 29 November importer.
+**Approved by the founder on 28 December 2026 for building and testing.** Decisions §2 records approval of the contract, database design and staff permissions. This section describes the approved changes to T2 and T3. Leave 0001 and 0002 intact. Preserve their constraints and grants except where explicitly narrowed or extended below. Use F07, SR-09, SR-11, SR-18 and the approved 29 November importer.
 
 ### Who can act
 
@@ -372,7 +372,7 @@ One human has one stable staff ID. Permissions may overlap. The staff sign-in sc
 | Place or lift a manual hold, resolve an imported hold | Clinical reviewer only, with reason. Import can only add restrictions. |
 | Expire | System only, through a bounded content operation. No staff impersonation. |
 
-**Identity and database boundary.** Proposed private roster in content, keyed by staff UUID with unique verified subject UUID, active status, permission set and review class assignments. Only a separately authorised provisioning operation may create, revoke or change it. No HTTP enrolment, no direct roster grants to runtime roles. Keep revoked entries reserved. Never bind an external identity merely by email. Verify that one person is not provisioned twice. Require the external editor list even when empty. Reject unresolved or inconsistent human editor identities before transfer. Machine provenance stays separate.
+**Identity and database boundary.** Approved private roster in content, keyed by staff UUID with unique verified subject UUID, active status, permission set and review class assignments. Only a separately authorised provisioning operation may create, revoke or change it. No HTTP enrolment, no direct roster grants to runtime roles. Keep revoked entries reserved. Never bind an external identity merely by email. Verify that one person is not provisioned twice. Require the external editor list even when empty. Reject unresolved or inconsistent human editor identities before transfer. Machine provenance stays separate.
 
 - Serialize provisioning and family creation by the same transaction advisory key derived from the verified subject in a distinct identity namespace. Acquire before family work. Use Read Committed and separate fresh reads after the lock. Provisioning rejects an existing family via a restricted operator-only existence check. The account insert guard rejects reserved subjects even during a race. Exactly one side can commit. No staff role can invoke family lookup or provisioning.
 - Before any family lookup, including session and onboarding, reject a reserved subject with generic 403 not_allowed. The app role can call only a boolean reservation check for the verified subject, never list staff. T3 sign_in_lookup remains unchanged. In a race, an account insert waiting on provisioning must repeat its reservation check under the lock before proceeding. A staff request uses the verifier only, then a dedicated connector with SET LOCAL ROLE staff_runtime, never the family connector or a family scope. Parent, revoked or unassigned requests get generic 403 before path, query or body validation. Invalid authentication gives 401, unavailable verification or roster gives 503. No fall-through.

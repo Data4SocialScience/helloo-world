@@ -222,7 +222,7 @@ class Sample:
         """Synthetic placeholder content. Approved by default, so families may cite it."""
         # Recreate pre-0003 state only in the disposable cluster. Runtime writes
         # are now checked functions, tested independently in test_t4_lifecycle.
-        with connect() as db, db.transaction():
+        with scoped("content_writer") as db:
 
             def asset(kind, reviewed=False):
                 key = uuid4()

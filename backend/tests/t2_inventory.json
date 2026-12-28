@@ -1235,7 +1235,12 @@
    ]
   },
   "content.asset_decision": {
-   "column_grants": [],
+   "column_grants": [
+    "asset app_runtime SELECT",
+    "hash app_runtime SELECT",
+    "revision app_runtime SELECT",
+    "template_fields app_runtime SELECT"
+   ],
    "columns": [
     "asset uuid not null",
     "revision bigint not null",
@@ -1245,7 +1250,8 @@
     "occurred_at timestamp with time zone not null default clock_timestamp()",
     "fields jsonb not null",
     "hash bytea not null",
-    "reason text"
+    "reason text",
+    "template_fields jsonb default \nCASE\n    WHEN (state = 'approved'::text) THEN (fields - ARRAY['notes'::text])\n    ELSE NULL::jsonb\nEND"
    ],
    "constraints": [
     "asset_decision_actor_fkey: FOREIGN KEY (actor) REFERENCES content.staff(id)",
@@ -1273,6 +1279,7 @@
    ],
    "policies": [
     "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "approved_template PERMISSIVE SELECT to {app_runtime} using ((state = 'approved'::text) AND (EXISTS ( SELECT\n   FROM content.asset a\n  WHERE ((a.id = asset_decision.asset) AND (a.kind = ANY (ARRAY['template'::text, 'goal_template'::text])) AND (a.approval_state = 'approved'::text) AND (a.hash = asset_decision.hash))))) check -",
     "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "writer PERMISSIVE ALL to {content_writer} using true check true"
    ],
@@ -1465,6 +1472,7 @@
    ],
    "policies": [
     "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "available_detail RESTRICTIVE SELECT to {app_runtime} using ((NOT content.blocked(card_version)) OR (EXISTS ( SELECT\n   FROM family.reply_card r\n  WHERE ((r.card_version = card_claim.card_version) AND (NOT (r.cited_revision IS DISTINCT FROM card_claim.revision))))) OR (EXISTS ( SELECT\n   FROM family.plan_card p\n  WHERE ((p.card_version = card_claim.card_version) AND (NOT (p.cited_revision IS DISTINCT FROM card_claim.revision)))))) check -",
     "editorial PERMISSIVE ALL to {staff_runtime} using true check true",
     "pinned_detail RESTRICTIVE SELECT to {app_runtime} using ((revision IS NULL) OR (EXISTS ( SELECT\n   FROM content.card_version v\n  WHERE (((v.id = card_claim.card_version) AND (v.snapshot_revision = card_claim.revision)) AND ((v.lifecycle = ANY (ARRAY['approved'::text, 'published'::text])) OR (EXISTS ( SELECT\n           FROM content.asset a\n          WHERE (a.id = v.asset))))))) OR (EXISTS ( SELECT\n   FROM family.reply_card r\n  WHERE ((r.card_version = card_claim.card_version) AND (r.cited_revision = card_claim.revision)))) OR (EXISTS ( SELECT\n   FROM family.plan_card p\n  WHERE ((p.card_version = card_claim.card_version) AND (p.cited_revision = card_claim.revision))))) check -",
     "readable_version PERMISSIVE SELECT to {app_runtime} using (EXISTS ( SELECT\n   FROM content.card_version v\n  WHERE (v.id = card_claim.card_version))) check -",
@@ -1579,6 +1587,7 @@
    ],
    "policies": [
     "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "available_embeddings RESTRICTIVE SELECT to {app_runtime} using (NOT content.blocked(card_version)) check -",
     "editorial PERMISSIVE ALL to {staff_runtime} using true check true",
     "readable_version PERMISSIVE SELECT to {app_runtime} using (EXISTS ( SELECT\n   FROM content.card_version v\n  WHERE (v.id = card_embedding.card_version))) check -",
     "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
@@ -1629,6 +1638,7 @@
    ],
    "policies": [
     "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "available_examples RESTRICTIVE SELECT to {app_runtime} using (NOT content.blocked(card_version)) check -",
     "editorial PERMISSIVE ALL to {staff_runtime} using true check true",
     "pinned_detail RESTRICTIVE SELECT to {app_runtime} using ((revision IS NULL) OR (EXISTS ( SELECT\n   FROM content.card_version v\n  WHERE (((v.id = card_example.card_version) AND (v.snapshot_revision = card_example.revision)) AND ((v.lifecycle = ANY (ARRAY['approved'::text, 'published'::text])) OR (EXISTS ( SELECT\n           FROM content.asset a\n          WHERE (a.id = v.asset))))))) OR (EXISTS ( SELECT\n   FROM family.reply_card r\n  WHERE ((r.card_version = card_example.card_version) AND (r.cited_revision = card_example.revision)))) OR (EXISTS ( SELECT\n   FROM family.plan_card p\n  WHERE ((p.card_version = card_example.card_version) AND (p.cited_revision = card_example.revision))))) check -",
     "readable_version PERMISSIVE SELECT to {app_runtime} using (EXISTS ( SELECT\n   FROM content.card_version v\n  WHERE (v.id = card_example.card_version))) check -",
@@ -1699,6 +1709,7 @@
     "card_search_pkey: PRIMARY KEY (card_version)"
    ],
    "grants": [
+    "app_runtime SELECT",
     "content_writer DELETE",
     "content_writer INSERT",
     "content_writer SELECT",
@@ -1718,6 +1729,7 @@
    ],
    "policies": [
     "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "current_search PERMISSIVE SELECT to {app_runtime} using (EXISTS ( SELECT\n   FROM (content.card_version v\n     JOIN content.asset a ON ((a.id = v.asset)))\n  WHERE ((v.id = card_search.card_version) AND (a.hash = card_search.reviewed_hash) AND (v.lifecycle = 'published'::text) AND (v.review_date > ((clock_timestamp() AT TIME ZONE 'UTC'::text))::date) AND (NOT content.blocked(v.id))))) check -",
     "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "writer PERMISSIVE ALL to {content_writer} using true check true"
    ],
@@ -1830,7 +1842,7 @@
     "content_transition_private_reason_check: CHECK ((length(private_reason) <= 500))",
     "content_transition_reviewed_hash_check: CHECK (((reviewed_hash IS NOT NULL) AND (octet_length(reviewed_hash) > 0)))",
     "content_transition_to_state_check: CHECK ((to_state = ANY (ARRAY['draft'::text, 'in_review'::text, 'approved'::text, 'published'::text, 'withdrawn'::text])))",
-    "transition_matrix: CHECK ((((revision IS NULL) AND (cycle IS NULL) AND (actor_kind = 'staff'::text) AND (staff_id IS NOT NULL) AND (from_state <> to_state) AND (reason = ANY (ARRAY['submit'::text, 'review'::text, 'approve'::text, 'publish'::text, 'withdraw'::text, 'reject'::text, 'edit'::text]))) OR ((revision IS NOT NULL) AND (cycle IS NOT NULL) AND (cycle > 0) AND (revision > 0) AND (((actor_kind = 'system'::text) AND (staff_id IS NULL) AND (reason = 'expire'::text)) OR ((actor_kind = 'staff'::text) AND (staff_id IS NOT NULL) AND (reason <> 'expire'::text))) AND\nCASE reason\n    WHEN 'create'::text THEN ((from_state = 'draft'::text) AND (to_state = 'draft'::text) AND (revision = 1))\n    WHEN 'import'::text THEN ((from_state = 'draft'::text) AND (to_state = 'draft'::text) AND (revision = 1))\n    WHEN 'edit'::text THEN ((from_state = 'draft'::text) AND (to_state = 'draft'::text))\n    WHEN 'submit'::text THEN ((from_state = 'draft'::text) AND (to_state = 'in_review'::text))\n    WHEN 'request_changes'::text THEN ((from_state = 'in_review'::text) AND (to_state = 'draft'::text))\n    WHEN 'approve'::text THEN ((from_state = 'in_review'::text) AND (to_state = 'approved'::text))\n    WHEN 'return_to_draft'::text THEN ((from_state = 'approved'::text) AND (to_state = 'draft'::text))\n    WHEN 'publish'::text THEN ((from_state = 'approved'::text) AND (to_state = 'published'::text))\n    WHEN 'withdraw'::text THEN ((from_state = 'published'::text) AND (to_state = 'withdrawn'::text))\n    WHEN 'replace'::text THEN ((from_state = 'published'::text) AND (to_state = 'withdrawn'::text))\n    WHEN 'expire'::text THEN ((from_state = 'published'::text) AND (to_state = 'withdrawn'::text))\n    WHEN 'classify'::text THEN ((from_state = 'withdrawn'::text) AND (to_state = 'withdrawn'::text))\n    WHEN 'confirm_class'::text THEN ((from_state = 'withdrawn'::text) AND (to_state = 'withdrawn'::text))\n    WHEN 'hold'::text THEN (from_state = to_state)\n    WHEN 'lift_hold'::text THEN (from_state = to_state)\n    ELSE false\nEND AND ((reason <> ALL (ARRAY['request_changes'::text, 'return_to_draft'::text, 'withdraw'::text, 'classify'::text, 'confirm_class'::text, 'hold'::text, 'lift_hold'::text])) OR COALESCE((private_reason ~ '[^[:space:]]'::text), false)))))"
+    "transition_matrix: CHECK ((((revision IS NULL) AND (cycle IS NULL) AND (actor_kind = 'staff'::text) AND (staff_id IS NOT NULL) AND (from_state <> to_state) AND (reason = ANY (ARRAY['submit'::text, 'review'::text, 'approve'::text, 'publish'::text, 'withdraw'::text, 'reject'::text, 'edit'::text]))) OR ((revision IS NOT NULL) AND (cycle IS NOT NULL) AND (cycle > 0) AND (revision > 0) AND (((actor_kind = 'system'::text) AND (staff_id IS NULL) AND (reason = 'expire'::text)) OR ((actor_kind = 'staff'::text) AND (staff_id IS NOT NULL) AND (reason <> 'expire'::text))) AND\nCASE reason\n    WHEN 'create'::text THEN ((from_state = 'draft'::text) AND (to_state = 'draft'::text) AND (revision = 1))\n    WHEN 'import'::text THEN ((from_state = 'draft'::text) AND (to_state = 'draft'::text) AND (revision = 1))\n    WHEN 'edit'::text THEN ((from_state = 'draft'::text) AND (to_state = 'draft'::text))\n    WHEN 'submit'::text THEN ((from_state = 'draft'::text) AND (to_state = 'in_review'::text))\n    WHEN 'request_changes'::text THEN ((from_state = 'in_review'::text) AND (to_state = 'draft'::text))\n    WHEN 'approve'::text THEN ((from_state = 'in_review'::text) AND (to_state = 'approved'::text))\n    WHEN 'return_to_draft'::text THEN ((from_state = 'approved'::text) AND (to_state = 'draft'::text))\n    WHEN 'publish'::text THEN ((from_state = 'approved'::text) AND (to_state = 'published'::text))\n    WHEN 'withdraw'::text THEN ((from_state = 'published'::text) AND (to_state = 'withdrawn'::text))\n    WHEN 'replace'::text THEN ((from_state = 'published'::text) AND (to_state = 'withdrawn'::text))\n    WHEN 'expire'::text THEN ((from_state = 'published'::text) AND (to_state = 'withdrawn'::text))\n    WHEN 'classify'::text THEN ((from_state = 'withdrawn'::text) AND (to_state = 'withdrawn'::text))\n    WHEN 'confirm_class'::text THEN ((from_state = 'withdrawn'::text) AND (to_state = 'withdrawn'::text))\n    WHEN 'rights'::text THEN (from_state = to_state)\n    WHEN 'hold'::text THEN (from_state = to_state)\n    WHEN 'lift_hold'::text THEN (from_state = to_state)\n    ELSE false\nEND AND ((reason <> ALL (ARRAY['request_changes'::text, 'return_to_draft'::text, 'withdraw'::text, 'classify'::text, 'confirm_class'::text, 'hold'::text, 'lift_hold'::text])) OR COALESCE((private_reason ~ '[^[:space:]]'::text), false)))))"
    ],
    "grants": [
     "content_writer INSERT",
@@ -1870,11 +1882,13 @@
    "columns": [
     "card_version uuid not null",
     "staff_id uuid not null",
-    "first_contributed_at timestamp with time zone not null"
+    "first_contributed_at timestamp with time zone not null",
+    "verified_editor uuid"
    ],
    "constraints": [
     "contributor_card_version_fkey: FOREIGN KEY (card_version) REFERENCES content.card_version(id)",
-    "contributor_pkey: PRIMARY KEY (card_version, staff_id)"
+    "contributor_pkey: PRIMARY KEY (card_version, staff_id)",
+    "contributor_verified_editor_fkey: FOREIGN KEY (verified_editor) REFERENCES content.staff(id)"
    ],
    "grants": [
     "content_writer INSERT",
@@ -1907,17 +1921,24 @@
    ]
   },
   "content.draft_revision": {
-   "column_grants": [],
+   "column_grants": [
+    "card_version app_runtime SELECT",
+    "hash app_runtime SELECT",
+    "revision app_runtime SELECT",
+    "runtime_fields app_runtime SELECT"
+   ],
    "columns": [
     "card_version uuid not null",
     "revision bigint not null",
     "fields jsonb not null",
     "hash bytea not null",
-    "saved_at timestamp with time zone not null default clock_timestamp()"
+    "saved_at timestamp with time zone not null default clock_timestamp()",
+    "runtime_fields jsonb default (fields - ARRAY['notes'::text, 'claims'::text, 'conditions'::text, 'licence'::text, 'situation_version_id'::text])"
    ],
    "constraints": [
     "draft_revision_card_version_fkey: FOREIGN KEY (card_version) REFERENCES content.card_version(id)",
     "draft_revision_card_version_revision_hash_key: UNIQUE (card_version, revision, hash)",
+    "draft_revision_fields_check1: CHECK (((fields - ARRAY['title'::text, 'content_class'::text, 'age_min_months'::text, 'age_max_months'::text, 'situation_version_id'::text, 'events'::text, 'facets'::text, 'contexts'::text, 'exclusions'::text, 'red_flags'::text, 'techniques'::text, 'programme'::text, 'licence'::text, 'disclosure'::text, 'claims'::text, 'conditions'::text, 'variants'::text, 'adaptations'::text, 'examples'::text, 'incompatible_cards'::text, 'goal_template_version_id'::text, 'notes'::text]) = '{}'::jsonb))",
     "draft_revision_fields_check: CHECK ((jsonb_typeof(fields) = 'object'::text))",
     "draft_revision_hash_check: CHECK ((octet_length(hash) = 32))",
     "draft_revision_pkey: PRIMARY KEY (card_version, revision)",
@@ -1942,6 +1963,7 @@
    ],
    "policies": [
     "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "current_snapshot PERMISSIVE SELECT to {app_runtime} using (EXISTS ( SELECT\n   FROM (content.card_version v\n     JOIN content.asset a ON ((a.id = v.asset)))\n  WHERE (((v.id = draft_revision.card_version) AND (v.snapshot_revision = draft_revision.revision)) AND (v.lifecycle <> 'withdrawn'::text) AND (a.hash = draft_revision.hash) AND (NOT content.blocked(v.id))))) check -",
     "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "writer PERMISSIVE ALL to {content_writer} using true check true"
    ],
@@ -2018,6 +2040,7 @@
     "fact_revision_version_check: CHECK ((version > 0))"
    ],
    "grants": [
+    "app_runtime SELECT",
     "content_writer INSERT",
     "content_writer SELECT",
     "migrator DELETE",
@@ -2039,6 +2062,7 @@
    "policies": [
     "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "visible_fact PERMISSIVE SELECT to {app_runtime} using (EXISTS ( SELECT\n   FROM content.question_version q\n  WHERE (q.fact_revision = fact_revision.id))) check -",
     "writer PERMISSIVE ALL to {content_writer} using true check true"
    ],
    "rls": [
@@ -2053,12 +2077,14 @@
     "external_key text not null",
     "version integer not null",
     "fingerprint bytea not null",
-    "card_version uuid not null"
+    "card_version uuid not null",
+    "input_hash bytea not null"
    ],
    "constraints": [
     "import_item_card_version_fkey: FOREIGN KEY (card_version) REFERENCES content.card_version(id)",
     "import_item_card_version_key: UNIQUE (card_version)",
     "import_item_fingerprint_check: CHECK ((length(fingerprint) = 32))",
+    "import_item_input_hash_check: CHECK ((length(input_hash) = 32))",
     "import_item_pkey: PRIMARY KEY (external_key, version)",
     "import_item_version_check: CHECK ((version > 0))"
    ],
@@ -2081,6 +2107,7 @@
    ],
    "policies": [
     "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "receipt_mapping RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.receipt_line l\n  WHERE (l.card_version = import_item.card_version))) check -",
     "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "writer PERMISSIVE ALL to {content_writer} using true check true"
    ],
@@ -2096,12 +2123,14 @@
     "id uuid not null",
     "fingerprint bytea not null",
     "actor uuid not null",
-    "committed_at timestamp with time zone not null default clock_timestamp()"
+    "committed_at timestamp with time zone not null default clock_timestamp()",
+    "selection_hash bytea not null"
    ],
    "constraints": [
     "import_receipt_actor_fkey: FOREIGN KEY (actor) REFERENCES content.staff(id)",
     "import_receipt_fingerprint_check: CHECK ((length(fingerprint) = 32))",
-    "import_receipt_pkey: PRIMARY KEY (id)"
+    "import_receipt_pkey: PRIMARY KEY (id)",
+    "import_receipt_selection_hash_check: CHECK ((length(selection_hash) = 32))"
    ],
    "grants": [
     "content_writer INSERT",
@@ -2121,6 +2150,7 @@
    ],
    "policies": [
     "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "receipt_author RESTRICTIVE SELECT to {staff_runtime} using (actor = content.actor('author'::text)) check -",
     "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "writer PERMISSIVE ALL to {content_writer} using true check true"
    ],
@@ -2202,6 +2232,7 @@
     "preview_exception_sequence_check: CHECK ((sequence > 0))"
    ],
    "grants": [
+    "content_writer SELECT",
     "migrator DELETE",
     "migrator INSERT",
     "migrator MAINTAIN",
@@ -2223,6 +2254,7 @@
     "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "editorial PERMISSIVE ALL to {staff_runtime} using true check true",
     "exception_read PERMISSIVE SELECT to {app_runtime} using true check -",
+    "preview_reader RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes)\n  WHERE ('publisher'::text = ANY (current_staff.permissions)))) check -",
     "publisher_only RESTRICTIVE INSERT to {staff_runtime} using - check (changed_by = content.actor('publisher'::text))",
     "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "writer PERMISSIVE ALL to {content_writer} using true check true"
@@ -2364,6 +2396,7 @@
    ],
    "policies": [
     "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "line_author RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.import_receipt r\n  WHERE (r.id = receipt_line.receipt))) check -",
     "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "writer PERMISSIVE ALL to {content_writer} using true check true"
    ],
@@ -2808,6 +2841,7 @@
     "setting_change_setting_sequence_key: UNIQUE (setting, sequence)"
    ],
    "grants": [
+    "content_writer SELECT",
     "migrator DELETE",
     "migrator INSERT",
     "migrator MAINTAIN",
@@ -2825,6 +2859,7 @@
    ],
    "policies": [
     "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "draft_reader RESTRICTIVE SELECT to {staff_runtime} using ((setting <> 'draft_citation'::text) OR (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes)\n  WHERE ('publisher'::text = ANY (current_staff.permissions))))) check -",
     "editorial PERMISSIVE ALL to {staff_runtime} using true check true",
     "publisher_only RESTRICTIVE INSERT to {staff_runtime} using - check ((setting <> 'draft_citation'::text) OR (changed_by = content.actor('publisher'::text)))",
     "setting_read PERMISSIVE SELECT to {app_runtime} using true check -",
@@ -2882,7 +2917,9 @@
    "triggers": []
   },
   "content.source_revision": {
-   "column_grants": [],
+   "column_grants": [
+    "id content_writer UPDATE"
+   ],
    "columns": [
     "id uuid not null",
     "external_key text not null",
@@ -2978,7 +3015,14 @@
    "triggers": []
   },
   "content.withdrawal_decision": {
-   "column_grants": [],
+   "column_grants": [
+    "card_version app_runtime SELECT",
+    "changes_step app_runtime SELECT",
+    "classification app_runtime SELECT",
+    "cross_card_replacement app_runtime SELECT",
+    "id app_runtime SELECT",
+    "prior app_runtime SELECT"
+   ],
    "columns": [
     "id uuid not null",
     "card_version uuid not null",
@@ -3014,6 +3058,7 @@
    ],
    "policies": [
     "active_staff PERMISSIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
+    "historical_withdrawal PERMISSIVE SELECT to {app_runtime} using (EXISTS ( SELECT\n   FROM content.card_version v\n  WHERE (v.id = withdrawal_decision.card_version))) check -",
     "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "writer PERMISSIVE ALL to {content_writer} using true check true"
    ],

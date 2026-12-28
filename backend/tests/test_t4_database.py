@@ -88,45 +88,6 @@ def test_F07_AC21_worker_denied_hold_and_staff_denied_queue():
             db.execute("SELECT content.claim_reconciliation()")
 
 
-def test_F07_AC19_two_sessions_share_then_exclude():
-    from concurrent.futures import ThreadPoolExecutor
-    from time import monotonic
-
-    from tests.t2_support import Sample
-
-    sample = Sample()
-    sample.content()
-    with connect() as reader, connect() as writer, ThreadPoolExecutor(1) as pool:
-        key = (sample.card_version,)
-        writer_pid = writer.info.backend_pid
-        with transaction(reader, APP, sample.family):
-            reader.execute("SELECT pg_advisory_xact_lock_shared(hashtextextended(%s::text,0))", key)
-
-            def stop():
-                with transaction(writer, "content_writer"):
-                    writer.execute("SET LOCAL lock_timeout='8s'")
-                    writer.execute("SELECT content.lock_card(%s)", (sample.card,))
-                    writer.execute(
-                        """UPDATE content.card_version SET lifecycle='withdrawn'
-                                   WHERE id=%s""",
-                        key,
-                    )
-
-            task = pool.submit(stop)
-            deadline = monotonic() + 5
-            while not reader.execute(
-                "SELECT pg_backend_pid()=ANY(pg_blocking_pids(%s))",
-                (writer_pid,),
-            ).fetchone()[0]:
-                assert monotonic() < deadline and not task.done()
-        task.result(timeout=5)
-        with transaction(reader, APP, sample.family):
-            reader.execute("SELECT pg_advisory_xact_lock_shared(hashtextextended(%s::text,0))", key)
-            assert not reader.execute(
-                "SELECT FROM content.card_version WHERE id=%s AND lifecycle<>'withdrawn'", key
-            ).fetchall()
-
-
 def test_F07_AC01_AC02_owner_execution_boundaries():
     from tests.t2_support import Sample
 
@@ -156,3 +117,70 @@ def test_F07_AC01_AC02_owner_execution_boundaries():
                 ):
                     with rejected(db, DENIED):
                         db.execute(query)
+
+
+def test_F07_AC02_every_owner_function_has_explicit_callers():
+    # Each is exercised with its real caller here or in the lifecycle, import
+    # and T3 tests. A new definer requires a new explicit permission decision.
+    allowed = {
+        "family.signed_in_family": {APP},
+        "ops.log_gap": {APP},
+        "content.staff_reserved": {APP},
+        "content.current_staff": {STAFF},
+        "content.actor": {STAFF},
+        "content.provision_staff": set(),
+        "content.revoke_staff": set(),
+        "content.set_staff_permissions": set(),
+        "content.create_card": {STAFF},
+        "content.save_card": {STAFF},
+        "content.move_card": {STAFF},
+        "content.hold_card": {STAFF},
+        "content.blocked": {APP, STAFF},
+        "content.add_dependency": {STAFF},
+        "content.import_drafts": {STAFF},
+        "content.review_asset": {STAFF},
+        "content.expire_card": {WORKER},
+        "content.claim_reconciliation": {WORKER},
+        "content.finish_reconciliation": {WORKER},
+    }
+    with connect() as db:
+        actual = {}
+        for oid, name, config, login, bypass, superuser in db.execute(
+            """SELECT p.oid,n.nspname||'.'||p.proname,p.proconfig,r.rolcanlogin,
+                   r.rolbypassrls,r.rolsuper FROM pg_proc p
+               JOIN pg_namespace n ON n.oid=p.pronamespace JOIN pg_roles r ON r.oid=p.proowner
+               WHERE p.prosecdef AND n.nspname IN ('family','content','ops','app','signup')"""
+        ).fetchall():
+            assert not bypass and not superuser
+            assert name == "ops.log_gap" or not login
+            assert config == ["search_path=pg_catalog, pg_temp"]
+            assert name not in actual
+            actual[name] = {
+                role
+                for role in (APP, STAFF, WORKER, "anon", "authenticated", "service_role")
+                if db.execute(
+                    "SELECT has_function_privilege(%s,%s,'EXECUTE')", (role, oid)
+                ).fetchone()[0]
+            }
+        assert actual == allowed
+
+
+def test_F07_AC01_nonpublisher_cannot_impersonate_switch_actor():
+    from tests.t2_support import Sample
+
+    with connect() as db:
+        author, staff = provision(db, "author")
+        publisher, other = provision(db, "publisher")
+        sample = Sample()
+        sample.content(approved=False)
+        for subject, claimed in ((author, staff), (publisher, staff)):
+            with transaction(db, STAFF):
+                bind(db, subject)
+                with rejected(db, DENIED):
+                    db.execute(
+                        """INSERT INTO content.preview_exception
+                        (id,card_version,sequence,allowed,changed_by,changed_at,reason)
+                        VALUES (%s,%s,1,true,%s,now(),'fixture')""",
+                        (uuid4(), sample.card_version, claimed),
+                    )
+        assert staff != other

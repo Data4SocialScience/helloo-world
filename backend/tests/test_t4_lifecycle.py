@@ -83,7 +83,7 @@ def move(db, version, action, search=None, **params):
     )
 
 
-def test_F07_AC04_AC05_AC07_AC08_AC11_AC24_review_cycles_and_atomic_replacement():
+def test_F07_AC04_AC05_AC07_AC08_AC11_AC19_AC24_review_cycles_and_atomic_replacement():
     start = {
         "title": "fixture",
         "content_class": 3,
@@ -201,3 +201,44 @@ def test_F07_AC04_AC05_AC07_AC08_AC11_AC24_review_cycles_and_atomic_replacement(
                 "SELECT runtime_fields FROM content.draft_revision WHERE card_version=%s",
             ]:
                 assert not db.execute(query, (copy,)).fetchall()
+        # A hold is not a withdrawal. The publisher can still stop the version.
+        assert_ordered_withdrawal(db, author, copy)
+
+
+def assert_ordered_withdrawal(reader, publisher, version):
+    from concurrent.futures import ThreadPoolExecutor
+    from time import monotonic
+
+    from tests.t2_support import APP
+
+    key = (version,)
+    lock = "SELECT pg_advisory_xact_lock_shared(hashtextextended(%s::text,0))"
+    with connect() as writer, ThreadPoolExecutor(1) as pool:
+        writer_pid = writer.info.backend_pid
+
+        def withdraw():
+            with transaction(writer, STAFF):
+                bind(writer, publisher)
+                writer.execute("SET LOCAL lock_timeout='8s'")
+                move(writer, version, "withdraw", reason="fixture", classification="error")
+
+        with transaction(reader, APP):
+            reader.execute(lock, key)
+            task = pool.submit(withdraw)
+            deadline = monotonic() + 5
+            while not reader.execute(
+                "SELECT pg_backend_pid()=ANY(pg_blocking_pids(%s))", (writer_pid,)
+            ).fetchone()[0]:
+                assert monotonic() < deadline and not task.done()
+            assert reader.execute(
+                "SELECT lifecycle FROM content.card_version WHERE id=%s", key
+            ).fetchone() == ("published",)
+        task.result(timeout=5)
+        with transaction(reader, APP):
+            reader.execute(lock, key)
+            assert not reader.execute(
+                "SELECT FROM content.card_version WHERE id=%s AND lifecycle<>'withdrawn'", key
+            ).fetchall()
+        with transaction(reader, STAFF):
+            bind(reader, publisher)
+            assert guard(reader, version)["state"] == "withdrawn"
