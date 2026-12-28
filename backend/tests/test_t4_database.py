@@ -14,7 +14,9 @@ DENIED = psycopg.errors.InsufficientPrivilege
 def provision(db, *permissions):
     subject, staff = uuid4(), uuid4()
     with transaction(db, "migrator"):
-        db.execute("SELECT content.provision_staff(%s,%s,%s,ARRAY[3])", (staff, subject, list(permissions)))
+        db.execute(
+            "SELECT content.provision_staff(%s,%s,%s,ARRAY[3])", (staff, subject, list(permissions))
+        )
     return subject, staff
 
 
@@ -53,13 +55,15 @@ def test_F07_AC02_no_view_or_membership_escape():
         for role in (APP, STAFF, WORKER):
             assert not db.execute(
                 """SELECT rolname FROM pg_roles WHERE rolname<>%s
-                   AND pg_has_role(%s,oid,'MEMBER')""", (role, role)
+                   AND pg_has_role(%s,oid,'MEMBER')""",
+                (role, role),
             ).fetchall()
             assert not db.execute(
                 """SELECT relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
                    WHERE c.relkind IN ('v','m') AND n.nspname NOT IN ('information_schema','pg_catalog')
                    AND has_schema_privilege(%s,n.oid,'USAGE')
-                   AND has_any_column_privilege(%s,c.oid,'SELECT')""",(role, role)
+                   AND has_any_column_privilege(%s,c.oid,'SELECT')""",
+                (role, role),
             ).fetchall()
 
 
