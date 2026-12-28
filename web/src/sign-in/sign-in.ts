@@ -10,6 +10,7 @@ import {
   type AuthError,
   type Session,
 } from "@supabase/auth-js";
+import { fetchInTime } from "../api/time-limit";
 import { GOOGLE_RETURN_PAGE, type GoogleReturn } from "./google";
 import { SIGN_IN_STORAGE_KEY, type SignInSettings } from "./settings";
 
@@ -88,6 +89,24 @@ function hasStoredSignIn(): boolean {
 }
 
 /**
+ * Takes the sign-in, and all that the client keeps with it, out of the
+ * browser's storage at once. Returns what was there.
+ */
+function takeStoredSignIn(): Partial<Session> | null {
+  try {
+    const stored = localStorage.getItem(SIGN_IN_STORAGE_KEY);
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(SIGN_IN_STORAGE_KEY)) {
+        localStorage.removeItem(key);
+      }
+    }
+    return stored === null ? null : (JSON.parse(stored) as Partial<Session> | null);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The client deletes the sign-in when a renewal fails with anything but the
  * handful of server errors it knows: also after "too many requests", or a web
  * page from a firewall or a café's sign-on. Only the sign-in service's own
@@ -98,7 +117,7 @@ function hasStoredSignIn(): boolean {
  * no device was signed out. Those become a 503 too.
  */
 async function fetchForClient(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const response = await fetch(input, init);
+  const response = await fetchInTime(input, init);
   const { searchParams } = new URL(input instanceof Request ? input.url : input);
   if (response.ok) {
     return response;
@@ -185,6 +204,27 @@ export function createSignIn({ address, key }: SignInSettings): SignIn {
     return who.id === accountId
       ? { state: "ready", token: data.session.access_token }
       : { state: "someone_else", who };
+  }
+
+  /**
+   * Tells the service that a sign-in already gone from this device has ended.
+   * Nothing waits for it, and nothing it gets back is kept.
+   */
+  async function endAtService({ access_token, refresh_token, expires_at = 0 }: Partial<Session>) {
+    let token = access_token;
+    if (expires_at * 1000 <= Date.now()) {
+      // The service takes only a pass that still works, so ask for one last pass.
+      const renewed = await fetchInTime(`${address}/auth/v1/token?grant_type=refresh_token`, {
+        method: "POST",
+        headers: { apikey: key, "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token }),
+      });
+      token = renewed.ok ? ((await renewed.json()) as Session).access_token : undefined;
+    }
+    if (token !== undefined) {
+      // The default scope would sign the parent out on every device.
+      await client.admin.signOut(token, "local");
+    }
   }
 
   return {
@@ -285,12 +325,19 @@ export function createSignIn({ address, key }: SignInSettings): SignIn {
         // Before the client's own event, so that other tabs know which kind it is.
         tabs.postMessage("signed-out");
       }
-      // The client clears this device before it tells the service, so a slow or
-      // unreachable service does not keep the parent waiting.
+      // First, and in the press itself. With a pass that has run out, the client
+      // would try to renew it for half a minute before clearing anything, and the
+      // next person to open the app would be signed in as this parent. It would
+      // then clear whatever sign-in it found, even the next person's.
+      const ended = takeStoredSignIn();
+      if (ended) {
+        endAtService(ended).catch(() => undefined);
+      }
+      // The client finds nothing now, so it only tells this page and other tabs.
+      // Where the browser allows no storage, it clears its own memory here.
       const cleared = new Promise<void>((resolve) => {
         deviceCleared = resolve;
       });
-      // The default scope would sign the parent out on every device.
       await Promise.race([cleared, client.signOut({ scope: "local" })]);
       deviceCleared = null;
     },

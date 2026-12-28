@@ -7,51 +7,62 @@ import { OneMoment } from "./Waiting";
 
 interface Loaded<T> {
   data: T | null;
-  /** Shown in place of the content until there is some. */
+  /**
+   * Still reading. Draw nothing below what is loading until this is false:
+   * content that arrives would move it from under the parent's finger.
+   */
+  isLoading: boolean;
+  /** Shown in place of the content until there is some: a moment, or what failed. */
   waiting: React.ReactNode;
-  /** Reads it again, for example after it changed elsewhere. */
-  again: () => Promise<void>;
+  /** Forgets it and reads it again, for example after it changed elsewhere. */
+  reload: () => void;
 }
 
 /** Reads something from the server when the page opens. `read` must not change. */
-export function useLoad<T>(read: () => Promise<Answer<T>>): Loaded<T> {
+export function useLoad<T>(
+  read: () => Promise<Answer<T>>,
+  failedText: string = WORDS.loadFailed,
+): Loaded<T> {
   const [data, setData] = useState<T | null>(null);
   const [failed, setFailed] = useState(false);
 
   const state = useAccountState();
   const isCovered = state.status === "ready" && state.ended !== undefined;
 
-  const again = useCallback(async () => {
-    const answer = await read();
-    if (answer.ok) {
-      setData(answer.data);
-    }
-    // With the sign-in ended there is nothing to report: it is read again afterwards.
-    setFailed(!answer.ok && answer.why !== "signed_out");
-  }, [read]);
-
-  const isMissing = data === null;
+  const isMissing = data === null && !failed;
   useEffect(() => {
-    if (isMissing && !isCovered) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- it sets state only after the answer
-      void again();
+    if (!isMissing || isCovered) {
+      return;
     }
-  }, [again, isMissing, isCovered]);
+    let isWanted = true;
+    void read().then((answer) => {
+      if (!isWanted) {
+        return;
+      }
+      if (answer.ok) {
+        setData(answer.data);
+      } else if (answer.why !== "signed_out") {
+        // With the sign-in ended there is nothing to report: it is read again afterwards.
+        setFailed(true);
+      }
+    });
+    return () => {
+      isWanted = false;
+    };
+  }, [read, isMissing, isCovered]);
+
+  const reload = useCallback(() => {
+    setData(null);
+    setFailed(false);
+  }, []);
 
   const waiting = failed ? (
     <>
-      <Notice kind="problem">{WORDS.loadFailed}</Notice>
-      <Button
-        onClick={() => {
-          setFailed(false);
-          void again();
-        }}
-      >
-        {WORDS.tryAgain}
-      </Button>
+      <Notice kind="problem">{failedText}</Notice>
+      <Button onClick={reload}>{WORDS.tryAgain}</Button>
     </>
   ) : (
     <OneMoment />
   );
-  return { data, waiting, again };
+  return { data, isLoading: isMissing, waiting, reload };
 }

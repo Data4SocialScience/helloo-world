@@ -80,6 +80,7 @@ export const register: Register = {
       id: "account-recovery",
       missing: "[POLICY_COPY: UNREACHABLE_ACCOUNT] for a parent who has lost their email (F01-X03)",
     },
+    { id: "household-facts", missing: "Settings doesn't show them yet (F01-A08, F06-S01); T8, once the list of constraints exists" },
     { id: "talk", missing: "the ready page stands in for Talk, and one draft line mentions it (T9)" },
     {
       id: "sign-up-wording",

@@ -2,6 +2,7 @@
 // account: if someone else is signed in now, nothing is sent.
 import type { SignIn, Who } from "../sign-in/sign-in";
 import type { components } from "./contract.generated";
+import { fetchInTime } from "./time-limit";
 
 type Schemas = components["schemas"];
 export type Session = Schemas["Session"];
@@ -18,8 +19,11 @@ export type Answer<T> =
   | { ok: true; data: T }
   /** The server said no; `refusal` says why. */
   | { ok: false; why: "refused"; refusal: Refusal }
-  /** No usable answer: offline, a fault, or "can't check right now". */
-  | { ok: false; why: "unavailable"; signInDown?: true }
+  /**
+   * No usable answer: offline, a fault, or "can't check right now".
+   * `signInDown`: who could not reach the sign-in service, if that is why.
+   */
+  | { ok: false; why: "unavailable"; signInDown?: "browser" | "server" }
   /** The sign-in ended. The sign-in prompt is already open over the page. */
   | { ok: false; why: "signed_out" };
 
@@ -76,12 +80,12 @@ export function createApi(signIn: SignIn, accountId: string, events: ApiEvents):
       return SIGNED_OUT;
     }
     if (pass.state === "unavailable") {
-      return { ...UNAVAILABLE, signInDown: true };
+      return { ...UNAVAILABLE, signInDown: "browser" };
     }
 
     let response: Response;
     try {
-      response = await fetch(path, {
+      response = await fetchInTime(path, {
         method,
         cache: "no-store",
         headers: {
@@ -95,7 +99,10 @@ export function createApi(signIn: SignIn, accountId: string, events: ApiEvents):
     }
     const answer = await bodyOf(response);
     if (answer === null || response.status >= 500) {
-      return UNAVAILABLE;
+      const { code } = (answer ?? {}) as Partial<Refusal>;
+      return code === "sign_in_unavailable"
+        ? { ...UNAVAILABLE, signInDown: "server" }
+        : UNAVAILABLE;
     }
     if (response.ok) {
       return { ok: true, data: answer as T };

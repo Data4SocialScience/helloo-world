@@ -1,20 +1,23 @@
 import { useState } from "react";
 import { useNavigate } from "react-router";
-import type { Consent } from "../../api/api";
+import type { Answer, Consent } from "../../api/api";
 import { useParent } from "../../account/use-account";
 import { PAUSED } from "../../app/places";
 import { useSave } from "../../app/use-save";
 import { WORDS } from "../../copy/words";
-import { Button, Notice, StillTrying } from "../../ui/controls";
+import { Button, Notice, Outcome } from "../../ui/controls";
 import { StorageExplanation } from "../onboarding/StorageExplanation";
 
 interface TurnSavingOffProps {
   consent: Consent;
   /** Reads the new words, which the parent then sees here. */
   onTextChanged: () => Promise<void>;
-  /** Back to Settings, with saving still on. */
-  onDone: (result: "kept" | "not_changed") => void;
+  /** Back to Settings, which reads again whether saving is on. */
+  onDone: (result: "kept" | "unclear") => void;
 }
+
+const isNewText = (answer: Answer<Consent>) =>
+  !answer.ok && answer.why === "refused" && answer.refusal.reason === "text_changed";
 
 /**
  * The confirmation (F06-S02), in the saving step's own words. DECISION_PENDING:
@@ -27,16 +30,19 @@ export function TurnSavingOff({ consent, onTextChanged, onDone }: TurnSavingOffP
   const [textChanged, setTextChanged] = useState(false);
 
   async function turnOff() {
-    const result = await run(() =>
-      api.chooseStorage({
+    const result = await run(async () => {
+      const answer = await api.chooseStorage({
         storage_on: false,
         text_version: consent.storage_wording.text_version,
         version: consent.storage.version,
-      }),
-    );
+      });
+      if (isNewText(answer)) {
+        await onTextChanged();
+      }
+      return answer;
+    });
     if (result && "refusal" in result && result.refusal.reason === "text_changed") {
       setTextChanged(true);
-      await onTextChanged();
       return;
     }
     // Ask what is true now: the answer may be lost although the choice was saved.
@@ -48,7 +54,7 @@ export function TurnSavingOff({ consent, onTextChanged, onDone }: TurnSavingOffP
     if (now.session.storage_on === false) {
       await navigate(PAUSED);
     } else {
-      onDone("not_changed");
+      onDone("unclear");
     }
   }
 
@@ -60,13 +66,14 @@ export function TurnSavingOff({ consent, onTextChanged, onDone }: TurnSavingOffP
         <StorageExplanation wording={consent.storage_wording} on={false} />
       </div>
       <p>{WORDS.nothingDeleted}</p>
-      {problem && <Notice kind="problem">{problem}</Notice>}
+      <Outcome busy={busy} problem={problem} />
       <div className="actions">
         <Button busy={busy && WORDS.saving} onClick={() => void turnOff()}>
           {WORDS.turnSavingOff}
         </Button>
         <Button
           kind="other"
+          busy={busy && WORDS.keepSavingOn}
           onClick={() => {
             onDone("kept");
           }}
@@ -74,7 +81,6 @@ export function TurnSavingOff({ consent, onTextChanged, onDone }: TurnSavingOffP
           {WORDS.keepSavingOn}
         </Button>
       </div>
-      <StillTrying active={busy} />
       {/* Named and explained, but not offered: T13 builds it (register: delete-saved). */}
       <section className="aside" aria-label={WORDS.deleteSaved}>
         <h2>{WORDS.deleteSaved}</h2>

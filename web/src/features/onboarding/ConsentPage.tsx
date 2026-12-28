@@ -4,10 +4,11 @@ import type { Consent } from "../../api/api";
 import { useParent } from "../../account/use-account";
 import { Page } from "../../app/Page";
 import { SAVING, SETTINGS } from "../../app/places";
+import { useIsOpen } from "../../app/use-is-open";
 import { useLoad } from "../../app/use-load";
 import { useSave } from "../../app/use-save";
 import { DRAFT, WORDS } from "../../copy/words";
-import { Button, Form, Notice, StillTrying, Tick } from "../../ui/controls";
+import { Button, Fields, Form, Notice, Outcome, Tick } from "../../ui/controls";
 import { DeleteAccount } from "./DeleteAccount";
 
 /**
@@ -16,7 +17,7 @@ import { DeleteAccount } from "./DeleteAccount";
  */
 export function ConsentPage() {
   const { api, who, account, session } = useParent();
-  const { data, waiting, again } = useLoad(api.getConsent);
+  const { data, waiting, reload } = useLoad(api.getConsent);
   const [justChanged, setJustChanged] = useState(false);
   const [declined, setDeclined] = useState(false);
 
@@ -58,12 +59,11 @@ export function ConsentPage() {
       {justChanged && <Notice>{WORDS.consentJustChanged}</Notice>}
       {data ? (
         <ConsentForm
-          // New words start with every box unticked.
-          key={data.items.map((item) => item.text_version).join()}
           consent={data}
+          // New words start with every box unticked.
           onTextChanged={() => {
             setJustChanged(true);
-            void again();
+            reload();
           }}
           onDecline={() => {
             setDeclined(true);
@@ -85,6 +85,7 @@ interface ConsentFormProps {
 function ConsentForm({ consent, onTextChanged, onDecline }: ConsentFormProps) {
   const { api, session, account } = useParent();
   const navigate = useNavigate();
+  const isOpen = useIsOpen();
   const items = consent.items.filter((item) => item.accepted_at === null);
   const changedLater = items.some((item) => item.first_accepted_at);
   const [ticked, setTicked] = useState<readonly string[]>([]);
@@ -111,7 +112,7 @@ function ConsentForm({ consent, onTextChanged, onDecline }: ConsentFormProps) {
       }
       return;
     }
-    if (session.storage_on === false) {
+    if (session.storage_on === false && isOpen()) {
       // They were turning saving back on, so that is where they go next.
       await navigate(SAVING);
     }
@@ -122,23 +123,25 @@ function ConsentForm({ consent, onTextChanged, onDecline }: ConsentFormProps) {
     <Form errors={errors} onSubmit={() => void agree()}>
       {changedLater && <Notice>{WORDS.consentChanged}</Notice>}
       <p>{WORDS.consentIntro}</p>
-      {items.map(({ key, text }) => (
-        <Tick
-          key={key}
-          label={text}
-          checked={ticked.includes(key)}
-          error={errors[key]}
-          onChange={(checked) => {
-            setTicked(checked ? [...ticked, key] : ticked.filter((one) => one !== key));
-          }}
-        />
-      ))}
-      {problem && <Notice kind="problem">{problem}</Notice>}
+      <Fields locked={busy}>
+        {items.map(({ key, text }) => (
+          <Tick
+            key={key}
+            label={text}
+            checked={ticked.includes(key)}
+            error={errors[key]}
+            onChange={(checked) => {
+              setTicked(checked ? [...ticked, key] : ticked.filter((one) => one !== key));
+            }}
+          />
+        ))}
+      </Fields>
+      <Outcome busy={busy} problem={problem} />
       <div className="actions">
         <Button type="submit" busy={busy && WORDS.saving}>
           {WORDS.agree}
         </Button>
-        <Button kind="quiet" onClick={onDecline}>
+        <Button kind="quiet" busy={busy && WORDS.disagree} onClick={onDecline}>
           {WORDS.disagree}
         </Button>
         {changedLater && (
@@ -147,7 +150,6 @@ function ConsentForm({ consent, onTextChanged, onDecline }: ConsentFormProps) {
           </Link>
         )}
       </div>
-      <StillTrying active={busy} />
     </Form>
   );
 }

@@ -2,6 +2,7 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
@@ -57,21 +58,40 @@ export function useSlow(active: boolean): boolean {
   return isSlow;
 }
 
-/** Says that something is still running, once it is slow. Always present, so it is announced. */
-export function StillTrying({ active }: { active: boolean }) {
-  const isSlow = useSlow(active);
-  return (
-    <p role="status" className="hint">
-      {isSlow ? WORDS.stillTrying : ""}
-    </p>
-  );
-}
-
 /** A message about the page. A problem interrupts a screen reader; news waits. */
 export function Notice({ kind = "news", children }: { kind?: "news" | "problem"; children: ReactNode }) {
   return (
     <div className={`notice ${kind}`} role={kind === "problem" ? "alert" : "status"}>
       {children}
+    </div>
+  );
+}
+
+interface OutcomeProps {
+  /** The work is running. */
+  busy: boolean;
+  problem?: string | false | null | undefined;
+  news?: string | null | undefined;
+}
+
+/**
+ * What came of a press, above its button. Its place opens with the press and
+ * stays, so that nothing below moves when the answer arrives. Both live regions
+ * are there before their words, because some screen readers say only a change.
+ */
+export function Outcome({ busy, problem, news }: OutcomeProps) {
+  const isSlow = useSlow(busy);
+  const [isOpen, setIsOpen] = useState(false);
+  if (!isOpen && (busy || problem || news)) {
+    setIsOpen(true);
+  }
+  return (
+    <div className={isOpen ? "outcome open" : "outcome"}>
+      <div role="status">
+        {news && <p className="notice news">{news}</p>}
+        {isSlow && <p className="hint">{WORDS.stillTrying}</p>}
+      </div>
+      <div role="alert">{problem && <p className="notice problem">{problem}</p>}</div>
     </div>
   );
 }
@@ -101,6 +121,33 @@ export function Form({ children, errors, onSubmit }: FormProps) {
     >
       {children}
     </form>
+  );
+}
+
+/**
+ * The fields of a form, locked while a save runs. Otherwise a parent could change
+ * one after it was sent, and read "Saved." about what never was (SR-04).
+ */
+export function Fields({ locked, children }: { locked: boolean; children: ReactNode }) {
+  const frame = useRef<HTMLFieldSetElement>(null);
+  const hadFocus = useRef<HTMLElement | null>(null);
+  // Before the browser takes the focus from a field it has just locked.
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    if (locked) {
+      const isHere = active instanceof HTMLElement && frame.current?.contains(active) === true;
+      hadFocus.current = isHere ? active : null;
+    } else {
+      if (active === document.body || active === hadFocus.current) {
+        hadFocus.current?.focus();
+      }
+      hadFocus.current = null;
+    }
+  }, [locked]);
+  return (
+    <fieldset ref={frame} className="fields" role="presentation" disabled={locked}>
+      {children}
+    </fieldset>
   );
 }
 

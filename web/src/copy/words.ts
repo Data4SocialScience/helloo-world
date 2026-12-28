@@ -2,6 +2,10 @@
 // so that it can be reviewed. Consent and saving texts come from the server;
 // reviewer-owned lines are in register.ts.
 
+/** Text that runs from right to left would otherwise mix up the sentence around it. */
+const apart = (alias: string) =>
+  /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufeff]/.test(alias) ? `\u2068${alias}\u2069` : alias;
+
 /** DRAFT COPY from docs/spec/flows (F01 and F06), as written there. Test version only. */
 export const DRAFT = {
   signInDown: "Sign-in isn't working right now. Please try again.",
@@ -11,14 +15,17 @@ export const DRAFT = {
   ageNotCoveredYet:
     "We don't cover this age yet. If you're worried about safety, Talk can still point you to help.",
   outOfCohort: (alias: string) =>
-    `${alias} is now outside the ages this app covers. Their records stay until you delete them.`,
-  nicknameTaken: (alias: string) => `You already have a child called ${alias}.`,
+    `${apart(alias)} is now outside the ages this app covers. Their records stay until you delete them.`,
+  nicknameTaken: (alias: string) => `You already have a child called ${apart(alias)}.`,
   noContactsYet: (country: string) => `We don't have verified contacts for ${country} yet.`,
   countryUse: "Used only to show verified safety contacts.",
   addChildForGuidance: "Add a child to get guidance",
   addFirstChild: "Add your first child",
   notChanged: "Not changed. Try again.",
   paused: "Saving is off, so Parvarish has stopped.",
+  // F06-S03. Marked on screen: it says what is kept, so it needs a legal review.
+  savingOnAgain:
+    "[POLICY_COPY: SAVING_ON_AGAIN] From now, conversations are saved. Nothing from the unsaved conversation is carried over.",
 } as const;
 
 /** Approved with the T3 plan (section 4, 25 December 2026). */
@@ -41,6 +48,7 @@ export const WORDS = {
   stillTrying: "This is taking longer than usual. Still trying…",
   tryAgain: "Try again",
   unavailableTitle: "Can't connect right now",
+  serverDown: "Parvarish can't be reached right now. Please try again.",
   loadFailed: "We couldn't load this. Please try again.",
   continue: "Continue",
   cancel: "Cancel",
@@ -94,7 +102,6 @@ export const WORDS = {
   codeWrong: "That code didn't work. It may be mistyped or too old. Check it, or ask for a new one.",
   checking: "Checking…",
   codeWait: "No email yet? Look in your spam folder. You can ask for a new code after a minute.",
-  codeLate: "No email yet? Look in your spam folder, or ask for a new code.",
   newCode: "Send a new code",
   newCodeSent: "We've sent a new code. Use the newest email.",
   otherEmail: "Use a different email",
@@ -160,7 +167,7 @@ export const WORDS = {
   talkLater: "Conversations aren't part of this test version yet.",
   childrenTitle: "Children",
   change: "Change",
-  changeDetailsOf: (alias: string) => `Change ${alias}'s details`,
+  changeDetailsOf: (alias: string) => `Change ${apart(alias)}'s details`,
   born: (when: string) => `Born ${when}`,
 
   pausedTitle: "Parvarish is paused",
@@ -172,6 +179,7 @@ export const WORDS = {
   savingSection: "Saving",
   chooseSaving: "Choose about saving",
   turnSavingOff: "Turn saving off",
+  savingNotChecked: "We couldn't check whether saving was turned off. Please try again.",
   turnOffTitle: "Turn saving off?",
   turnOffIntro: "This is what happens with saving off:",
   nothingDeleted: "Nothing is deleted unless you delete it.",

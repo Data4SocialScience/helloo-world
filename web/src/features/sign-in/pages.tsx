@@ -2,10 +2,9 @@ import { useEffect, useState } from "react";
 import { Link, Navigate, useLocation } from "react-router";
 import type { SignInNotice } from "../../account/account";
 import { useAccount, useAccountState } from "../../account/use-account";
-import { Checking, OneMoment, Unavailable } from "../../app/Waiting";
+import { Checking, EmergencyLine, OneMoment, Unavailable } from "../../app/Waiting";
 import { Page, PRODUCT_NAME } from "../../app/Page";
 import { HOME, returnPageFrom } from "../../app/places";
-import { reviewedLine } from "../../copy/register";
 import { WORDS } from "../../copy/words";
 import { Notice } from "../../ui/controls";
 import { goToGoogle } from "../../sign-in/google";
@@ -43,7 +42,7 @@ export function Welcome() {
           </Link>
         </div>
         <p className="hint">{WORDS.signInFirst}</p>
-        <p className="reviewed">{reviewedLine("LANDING_EMERGENCY_LINE")}</p>
+        <EmergencyLine />
       </Page>
     </div>
   );
@@ -94,6 +93,7 @@ function SignInStart({ notice, returnTo }: SignInStartProps) {
             setSentTo(null);
           }}
         />
+        <EmergencyLine />
       </Page>
     );
   }
@@ -115,6 +115,7 @@ function SignInStart({ notice, returnTo }: SignInStartProps) {
         }}
       />
       <p className="hint">{WORDS.emailWorksEverywhere}</p>
+      <EmergencyLine />
     </Page>
   );
 }

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useAccount } from "../../account/use-account";
 import { DRAFT, WORDS } from "../../copy/words";
 import type { CheckCodeResult, SendCodeResult } from "../../sign-in/sign-in";
-import { Button, Form, Notice, StillTrying, TextField } from "../../ui/controls";
+import { Button, Form, Outcome, TextField } from "../../ui/controls";
 
 const NEW_CODE_AFTER_MS = 60_000;
 
@@ -47,7 +47,6 @@ export function EmailStep({
 
   return (
     <Form errors={errors} onSubmit={() => void send()}>
-      {problem && <Notice kind="problem">{problem}</Notice>}
       <TextField
         label={WORDS.email}
         type="email"
@@ -61,10 +60,10 @@ export function EmailStep({
           setEmail(event.target.value);
         }}
       />
+      <Outcome busy={busy} problem={problem} />
       <Button type="submit" busy={busy && WORDS.sending}>
         {WORDS.sendCode}
       </Button>
-      <StillTrying active={busy} />
     </Form>
   );
 }
@@ -127,8 +126,6 @@ export function CodeStep({ email, onOtherEmail }: { email: string; onOtherEmail:
       <p>
         {WORDS.codeSentTo} <strong>{email}</strong>.
       </p>
-      {problem && <Notice kind="problem">{problem}</Notice>}
-      {news && <Notice>{news}</Notice>}
       <TextField
         label={WORDS.code}
         className="code"
@@ -141,17 +138,20 @@ export function CodeStep({ email, onOtherEmail }: { email: string; onOtherEmail:
           setCode(event.target.value);
         }}
       />
+      <Outcome busy={busy} problem={problem} news={news} />
       <Button type="submit" busy={busy && WORDS.checking}>
         {WORDS.signIn}
       </Button>
-      <StillTrying active={busy} />
-      <p className="hint">{canResend ? WORDS.codeLate : WORDS.codeWait}</p>
+      <p className="hint">{WORDS.codeWait}</p>
       <div className="actions">
-        {canResend && (
-          <Button kind="other" onClick={() => void resend()}>
-            {WORDS.newCode}
-          </Button>
-        )}
+        {/* Its place is kept, so the button below never moves. */}
+        <Button
+          kind="other"
+          onClick={() => void resend()}
+          style={{ visibility: canResend ? "visible" : "hidden" }}
+        >
+          {WORDS.newCode}
+        </Button>
         <Button kind="quiet" onClick={onOtherEmail}>
           {WORDS.otherEmail}
         </Button>

@@ -72,6 +72,7 @@ describe("SR-18 the register", () => {
       "delete-account",
       "delete-saved",
       "account-recovery",
+      "household-facts",
       "talk",
       "sign-up-wording",
     ]);

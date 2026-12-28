@@ -35,6 +35,7 @@ export function SignInPrompt({ ended, email }: { ended: Ended; email: string }) 
     <dialog
       ref={dialog}
       aria-labelledby="prompt-title"
+      aria-describedby="prompt-text prompt-safety"
       onCancel={(event) => {
         event.preventDefault();
       }}
@@ -44,8 +45,8 @@ export function SignInPrompt({ ended, email }: { ended: Ended; email: string }) 
       }}
     >
       <h2 id="prompt-title">{WORDS.promptTitle}</h2>
-      <p>{WORDS.promptText}</p>
-      <p className="reviewed">{reviewedLine("SESSION_EXPIRED_SAFETY_LINE")}</p>
+      <p id="prompt-text">{WORDS.promptText}</p>
+      <p id="prompt-safety" className="reviewed">{reviewedLine("SESSION_EXPIRED_SAFETY_LINE")}</p>
       {ended.state === "checking" ? (
         <OneMoment />
       ) : (

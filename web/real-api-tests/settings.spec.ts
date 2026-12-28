@@ -132,6 +132,9 @@ test("signing out on all devices ends here too", async ({ page, real }) => {
   await press(page, "Sign out on all devices");
   await press(page, "Sign out everywhere");
   await expect(page.getByRole("link", { name: "Create account" })).toBeVisible();
+  // Every device, not only this one: the page alone would look the same.
+  const told = real.fake.seen.filter(({ operation }) => operation === "POST /logout");
+  expect(told.map(({ url }) => new URL(url).searchParams.get("scope"))).toEqual(["global"]);
   await page.goto("/settings");
   await expect(title(page, "Sign in or create an account")).toBeVisible();
 });

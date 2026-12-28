@@ -12,7 +12,7 @@ import { newsFrom } from "../children/news";
 export function ReadyPage() {
   const { api } = useParent();
   const news = newsFrom(useLocation().state);
-  const { data, waiting } = useLoad(api.listChildren);
+  const { data, isLoading, waiting } = useLoad(api.listChildren);
   return (
     <Page title={WORDS.readyTitle}>
       {news && <Notice>{news}</Notice>}
@@ -26,20 +26,24 @@ export function ReadyPage() {
           <ChildSummary child={child} />
         </div>
       ))}
-      <p className="hint">{WORDS.talkLater}</p>
-      <div className="actions">
-        {data?.length === 0 && (
-          <Link className="button" to="/children/new">
-            {WORDS.addChildTitle}
-          </Link>
-        )}
-        <Link className={data?.length === 0 ? "button other" : "button"} to="/children">
-          {WORDS.seeChildren}
-        </Link>
-        <Link className="button quiet" to={SETTINGS}>
-          {WORDS.settingsTitle}
-        </Link>
-      </div>
+      {!isLoading && (
+        <>
+          <p className="hint">{WORDS.talkLater}</p>
+          <div className="actions">
+            {data?.length === 0 && (
+              <Link className="button" to="/children/new">
+                {WORDS.addChildTitle}
+              </Link>
+            )}
+            <Link className={data?.length === 0 ? "button other" : "button"} to="/children">
+              {WORDS.seeChildren}
+            </Link>
+            <Link className="button quiet" to={SETTINGS}>
+              {WORDS.settingsTitle}
+            </Link>
+          </div>
+        </>
+      )}
     </Page>
   );
 }

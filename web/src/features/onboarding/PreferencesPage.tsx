@@ -10,8 +10,7 @@ import { countryName, SettingsForm } from "../settings/SettingsForm";
 /** Step 3 (F01-S04). Nothing here is guessed: no country is ever filled in. */
 export function PreferencesPage() {
   const { api, account } = useParent();
-  const { data, waiting, again } = useLoad(api.getSettings);
-  const [changed, setChanged] = useState(false);
+  const { data, waiting } = useLoad(api.getSettings);
   const [noContactsIn, setNoContactsIn] = useState<string | null>(null);
   const skipping = useSave();
 
@@ -35,16 +34,10 @@ export function PreferencesPage() {
   return (
     <Page title={WORDS.preferencesTitle} step={3}>
       <p>{WORDS.preferencesIntro}</p>
-      {changed && <Notice>{WORDS.changedElsewhere}</Notice>}
       {data ? (
         <SettingsForm
-          key={data.version}
           settings={data}
           saveLabel={WORDS.saveAndContinue}
-          onChanged={() => {
-            setChanged(true);
-            void again();
-          }}
           onSaved={(saved) => {
             if (saved.country !== null && !saved.country_has_verified_contacts) {
               setNoContactsIn(saved.country);

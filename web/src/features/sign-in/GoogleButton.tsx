@@ -36,6 +36,11 @@ export function GoogleButton({ onPress, onAddress, onNoAddress }: GoogleButtonPr
       return;
     }
     showNotice(undefined);
+    if (!navigator.onLine) {
+      // Leaving now would end on the browser's own error page.
+      showNotice("google_failed");
+      return;
+    }
     if (onPress?.() === false) {
       return;
     }

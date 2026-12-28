@@ -276,6 +276,20 @@ form > .button,
   background: var(--color-problem);
 }
 
+/* Room for a message of two lines, kept from the press until the page is left. */
+.outcome.open {
+  min-height: 4.75rem;
+  margin-top: var(--space-2);
+}
+
+.outcome .notice {
+  margin: 0;
+}
+
+.outcome + .button {
+  margin-top: var(--space-2);
+}
+
 .actions + .notice,
 .card + .notice {
   margin-top: var(--space-2);
@@ -387,6 +401,10 @@ legend {
   padding: 0;
 }
 
+.fields {
+  margin: 0;
+}
+
 .pair {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
@@ -397,7 +415,7 @@ legend {
   min-width: 0;
 }
 
-fieldset .field {
+fieldset:not(.fields) .field {
   margin-bottom: var(--space-1);
 }
 

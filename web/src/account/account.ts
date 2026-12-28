@@ -19,8 +19,8 @@ export type Ended = { state: "asking"; notice?: SignInNotice } | { state: "check
 export type AccountState =
   | { status: "checking" }
   | { status: "nobody"; notice?: SignInNotice }
-  /** Something could not be reached. Nothing is cleared. */
-  | { status: "unavailable" }
+  /** Something could not be reached: sign-in, or our own server. Nothing is cleared. */
+  | { status: "unavailable"; signInDown: boolean }
   /** While `ended` is set, the page stays as it is under the sign-in prompt. */
   | { status: "ready"; who: Who; session: Session; api: Api; ended?: Ended };
 
@@ -70,7 +70,8 @@ export function createAccount({
   let state: AccountState = { status: "checking" };
   /** Whose page this is. Null when nobody is signed in. */
   let open: { who: Who; api: Api } | null = null;
-  let signInDown = false;
+  /** The client could not renew the sign-in, and remembers that. */
+  let renewalFailed = false;
   const listeners = new Set<() => void>();
 
   const set = (next: AccountState) => {
@@ -184,8 +185,9 @@ export function createAccount({
     if (answer.ok) {
       set({ status: "ready", who, session: answer.data, api });
     } else if (!keepPage) {
-      signInDown = answer.why === "unavailable" && answer.signInDown === true;
-      set({ status: "unavailable" });
+      const down = answer.why === "unavailable" ? answer.signInDown : undefined;
+      renewalFailed = down === "browser";
+      set({ status: "unavailable", signInDown: down !== undefined });
     }
   }
 
@@ -217,8 +219,8 @@ export function createAccount({
       return;
     }
     if (who === "unavailable") {
-      signInDown = true;
-      set({ status: "unavailable" });
+      renewalFailed = true;
+      set({ status: "unavailable", signInDown: true });
     } else if (who === "nobody") {
       set({ status: "nobody" });
     } else if (who === "ended") {
@@ -264,7 +266,7 @@ export function createAccount({
     recheck: () => load(true),
     async retry() {
       // The client remembers a failed renewal for a minute; a new page doesn't.
-      if (signInDown) {
+      if (renewalFailed) {
         reload();
       } else {
         await load();

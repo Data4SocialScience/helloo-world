@@ -3,7 +3,7 @@ import type { Answer, Child, FieldErrors, Refusal } from "../../api/api";
 import { useParent } from "../../account/use-account";
 import { useSave } from "../../app/use-save";
 import { DRAFT, WORDS } from "../../copy/words";
-import { Button, Form, Notice, SelectField, StillTrying, TextField } from "../../ui/controls";
+import { Button, Fields, Form, Outcome, SelectField, TextField } from "../../ui/controls";
 import { monthName } from "./ChildSummary";
 
 export type ChildDetails = Pick<Child, "alias" | "birth_year" | "birth_month">;
@@ -105,60 +105,61 @@ export function ChildForm({ start, saveLabel, save, onSaved, onRefused, children
 
   return (
     <Form errors={errors} onSubmit={() => void submit()}>
-      <TextField
-        label={WORDS.nickname}
-        hint={DRAFT.nicknameHint}
-        type="text"
-        dir="auto"
-        autoComplete="off"
-        value={alias}
-        error={errors.alias}
-        onChange={(event) => {
-          setAlias(event.target.value);
-        }}
-      />
-      <div className="pair">
-        <SelectField
-          label={WORDS.birthMonth}
-          value={month}
-          error={errors.birth_month}
+      <Fields locked={busy}>
+        <TextField
+          label={WORDS.nickname}
+          hint={DRAFT.nicknameHint}
+          type="text"
+          dir="auto"
+          autoComplete="off"
+          value={alias}
+          error={errors.alias}
           onChange={(event) => {
-            setMonth(event.target.value);
+            setAlias(event.target.value);
           }}
-        >
-          <option value="">{WORDS.chooseOne}</option>
-          {Array.from({ length: 12 }, (_, i) => i + 1).map((one) => (
-            <option key={one} value={one}>
-              {monthName(one)}
-            </option>
-          ))}
-        </SelectField>
-        <SelectField
-          label={WORDS.birthYear}
-          value={year}
-          error={errors.birth_year}
-          onChange={(event) => {
-            setYear(event.target.value);
-          }}
-        >
-          <option value="">{WORDS.chooseOne}</option>
-          {[...years]
-            .sort((a, b) => b - a)
-            .map((one) => (
+        />
+        <div className="pair">
+          <SelectField
+            label={WORDS.birthMonth}
+            value={month}
+            error={errors.birth_month}
+            onChange={(event) => {
+              setMonth(event.target.value);
+            }}
+          >
+            <option value="">{WORDS.chooseOne}</option>
+            {Array.from({ length: 12 }, (_, i) => i + 1).map((one) => (
               <option key={one} value={one}>
-                {one}
+                {monthName(one)}
               </option>
             ))}
-        </SelectField>
-      </div>
-      {problem && <Notice kind="problem">{problem}</Notice>}
+          </SelectField>
+          <SelectField
+            label={WORDS.birthYear}
+            value={year}
+            error={errors.birth_year}
+            onChange={(event) => {
+              setYear(event.target.value);
+            }}
+          >
+            <option value="">{WORDS.chooseOne}</option>
+            {[...years]
+              .sort((a, b) => b - a)
+              .map((one) => (
+                <option key={one} value={one}>
+                  {one}
+                </option>
+              ))}
+          </SelectField>
+        </div>
+      </Fields>
+      <Outcome busy={busy} problem={problem} />
       <div className="actions">
         <Button type="submit" busy={busy && WORDS.saving}>
           {saveLabel}
         </Button>
         {children}
       </div>
-      <StillTrying active={busy} />
     </Form>
   );
 }

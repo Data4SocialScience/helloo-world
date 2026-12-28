@@ -4,6 +4,7 @@ import type { Answer, Child, Refusal } from "../../api/api";
 import { useParent } from "../../account/use-account";
 import { Page } from "../../app/Page";
 import { HOME, SETTINGS } from "../../app/places";
+import { useIsOpen } from "../../app/use-is-open";
 import { useLoad } from "../../app/use-load";
 import { useSave } from "../../app/use-save";
 import { DRAFT, WORDS } from "../../copy/words";
@@ -15,7 +16,7 @@ import { newsFrom, withNews } from "./news";
 export function ChildrenPage() {
   const { api, session } = useParent();
   const news = newsFrom(useLocation().state);
-  const { data, waiting } = useLoad(api.listChildren);
+  const { data, isLoading, waiting } = useLoad(api.listChildren);
   // Decision J: while saving is off, a child can be corrected but not added.
   const canAdd = session.storage_on === true;
   return (
@@ -39,19 +40,21 @@ export function ChildrenPage() {
           ))}
         </ul>
       )}
-      <div className="actions">
-        {data !== null && canAdd && (
-          <Link className="button" to="/children/new">
-            {WORDS.addChildTitle}
+      {!isLoading && (
+        <div className="actions">
+          {data !== null && canAdd && (
+            <Link className="button" to="/children/new">
+              {WORDS.addChildTitle}
+            </Link>
+          )}
+          <Link className="button quiet" to={SETTINGS}>
+            {WORDS.settingsTitle}
           </Link>
-        )}
-        <Link className="button quiet" to={SETTINGS}>
-          {WORDS.settingsTitle}
-        </Link>
-        <Link className="button quiet" to={HOME}>
-          {WORDS.back}
-        </Link>
-      </div>
+          <Link className="button quiet" to={HOME}>
+            {WORDS.back}
+          </Link>
+        </div>
+      )}
     </Page>
   );
 }
@@ -111,6 +114,7 @@ export function FirstChildPage() {
 
 export function NewChildPage() {
   const navigate = useNavigate();
+  const isOpen = useIsOpen();
   const save = useNewChild();
   return (
     <Page title={WORDS.addChildTitle}>
@@ -118,9 +122,13 @@ export function NewChildPage() {
       <ChildForm
         saveLabel={WORDS.save}
         save={save}
-        onSaved={() => void navigate("/children", withNews("saved"))}
+        onSaved={() => {
+          if (isOpen()) {
+            void navigate("/children", withNews("saved"));
+          }
+        }}
         onRefused={(refusal) => {
-          if (wasSavedEarlier(refusal)) {
+          if (wasSavedEarlier(refusal) && isOpen()) {
             void navigate("/children", withNews("already_saved"));
           }
           return wasSavedEarlier(refusal);
@@ -149,6 +157,7 @@ export function EditChildPage() {
 function EditChild({ child }: { child: Child }) {
   const { api } = useParent();
   const navigate = useNavigate();
+  const isOpen = useIsOpen();
   const [current, setCurrent] = useState(child);
   const changedElsewhere = current !== child;
 
@@ -170,12 +179,16 @@ function EditChild({ child }: { child: Child }) {
         start={current}
         saveLabel={WORDS.save}
         save={(details) => save(details)}
-        onSaved={() => void navigate("/children", withNews("saved"))}
+        onSaved={() => {
+          if (isOpen()) {
+            void navigate("/children", withNews("saved"));
+          }
+        }}
         onRefused={({ code, current: newer }) => {
           if (newer) {
             // F01-X05: show the child as it is now, and let the parent redo the change.
             setCurrent(newer);
-          } else if (code === "not_found") {
+          } else if (code === "not_found" && isOpen()) {
             void navigate("/children", { replace: true });
           }
           return newer !== undefined || code === "not_found";
