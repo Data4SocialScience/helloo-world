@@ -60,6 +60,8 @@ export function openGoogleWindow(): Window | null {
   const opened = window.open("", "", "popup,width=480,height=680");
   sessionStorage.removeItem(RETURN_TO);
   if (opened) {
+    // And its own note as well, so that nothing depends on when the browser copies.
+    opened.sessionStorage.setItem(RETURN_TO, IN_WINDOW);
     // The pages it visits must not be able to change this one.
     opened.opener = null;
   }

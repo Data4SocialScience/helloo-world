@@ -300,7 +300,10 @@ test.describe("Google, from the session-expired prompt", () => {
     opening = page.waitForEvent("popup");
     await google(page).click();
     await expect(message).toHaveCount(0);
-    await (await opening).getByRole("link", { name: "Cancel" }).click();
+    const second = await opening;
+    await second.getByRole("link", { name: "Cancel" }).click();
+    // It knows that it is the separate window, and closes itself.
+    await expect.poll(() => second.isClosed()).toBe(true);
     await expect(message).toBeVisible();
     await expect(page.getByLabel("Nickname")).toHaveValue(NICKNAME);
 
