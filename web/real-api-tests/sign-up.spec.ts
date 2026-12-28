@@ -1,7 +1,16 @@
-import { agreeToAll, choose, expect, press, signInByCode, test, title } from "./real-api";
+import {
+  agreeToAll,
+  changeApi,
+  choose,
+  expect,
+  fillChild,
+  press,
+  signInByCode,
+  test,
+  title,
+} from "./real-api";
 
 const SAVING = "Saving your conversations";
-// The step after saving. Its own content comes with the settings operations.
 const NEXT = "Your preferences";
 
 test("F01-S01 to S03: an email code, the agreements and the saving choice", async ({
@@ -119,12 +128,7 @@ test("wording that changes under an open page is shown and chosen again", async 
   await expect(page.getByText("365 days")).toBeVisible();
 
   // From here the page talks to the API that has the changed wording.
-  const ours = `${baseURL ?? ""}/api/**`;
-  await context.route(ours, async (route) => {
-    const url = new URL(route.request().url());
-    url.port = "8001";
-    await route.fulfill({ response: await route.fetch({ url: url.toString() }) });
-  });
+  const changeBack = await changeApi(context, baseURL ?? "", "8001");
   await choose(page, "Save my conversations");
   await expect(page.getByText("The wording has just changed.")).toBeVisible();
   await expect(page.getByText("30 days")).toBeVisible();
@@ -134,11 +138,57 @@ test("wording that changes under an open page is shown and chosen again", async 
   await expect(title(page, NEXT)).toBeVisible();
 
   // And changed again, for a parent who has chosen: they are asked once more.
-  await context.unroute(ours);
+  await changeBack();
   await page.reload();
   await expect(title(page, SAVING)).toBeVisible();
   await expect(page.getByText("This wording has changed since you chose.")).toBeVisible();
   await choose(page, "Save my conversations");
   await expect(title(page, NEXT)).toBeVisible();
   expect((await real.consent()).storage).toMatchObject({ storage_on: true, version: 2 });
+});
+
+test("F01-S04 to S06: preferences, the first child, and the ready page", async ({ page, real }) => {
+  await signInByCode(page, real.email("parent"));
+  await agreeToAll(page);
+  await choose(page, "Save my conversations");
+  await expect(title(page, NEXT)).toBeVisible();
+  await page.getByLabel("Country (optional)").selectOption({ label: "France" });
+  await page.getByLabel("From").fill("10:30");
+  await page.getByRole("checkbox", { name: "Show me check-ins" }).uncheck();
+  await press(page, "Save and continue");
+  await expect(page.getByText("We don't have verified contacts for France yet.")).toBeVisible();
+  await press(page, "Continue");
+  expect(await real.settings()).toMatchObject({
+    country: "FR",
+    checkins_on: false,
+    prompt_hours: { start: "10:30", end: "20:00" },
+  });
+
+  await expect(title(page, "Add a child")).toBeVisible();
+  const year = new Date().getFullYear() - 8;
+  await fillChild(page, "  Bee   Two ", 1, year);
+  await press(page, "Save and continue");
+  await expect(title(page, "You're ready")).toBeVisible();
+  await expect(page.getByText("Bee Two")).toBeVisible();
+  await expect(page.getByText(`Born January ${String(year)}`)).toBeVisible();
+  const [child, ...others] = await real.children();
+  expect(others).toEqual([]);
+  expect(child).toMatchObject({ alias: "Bee Two", birth_year: year, birth_month: 1 });
+  expect(child?.coverage).toBe("covered");
+});
+
+test("F01-A05 both later steps can be skipped, and are not asked again", async ({ page, real }) => {
+  await signInByCode(page, real.email("parent"));
+  await agreeToAll(page);
+  await choose(page, "Save my conversations");
+  await expect(title(page, NEXT)).toBeVisible();
+  await press(page, "Skip for now");
+  await expect(title(page, "Add a child")).toBeVisible();
+  await press(page, "Skip for now");
+  await expect(title(page, "You're ready")).toBeVisible();
+  await expect(page.getByText("Add a child to get guidance")).toBeVisible();
+  await page.goto("/");
+  await expect(title(page, "You're ready")).toBeVisible();
+  expect((await real.session()).next_step).toBe("done");
+  expect(await real.children()).toEqual([]);
 });

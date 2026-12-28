@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { expect, test as base, type BrowserContext, type Page, type Route } from "@playwright/test";
 import { watchPage } from "../browser-tests/checks";
-import type { Consent, Session } from "../src/api/api";
+import type { Child, Consent, Session, Settings } from "../src/api/api";
 import { FAKE_SIGN_IN } from "../src/sign-in/settings.ts";
 import { FakeServices, GMAIL } from "../src/test/fake.ts";
 
@@ -115,16 +115,71 @@ export class RealApi {
   }
 
   /** Asks the API itself, past the page, as the parent who signed in last. */
-  private async ask<T>(path: string): Promise<T> {
+  async send(method: string, path: string, body?: object): Promise<{ status: number; body: unknown }> {
     const response = await fetch(`http://127.0.0.1:8000${path}`, {
-      headers: { authorization: `Bearer ${this.latest}` },
+      method,
+      headers: { authorization: `Bearer ${this.latest}`, "content-type": "application/json" },
+      ...(body && { body: JSON.stringify(body) }),
     });
-    expect(response.status, path).toBe(200);
-    return (await response.json()) as T;
+    return { status: response.status, body: await response.json() };
+  }
+
+  private async ask<T>(path: string): Promise<T> {
+    const { status, body } = await this.send("GET", path);
+    expect(status, path).toBe(200);
+    return body as T;
+  }
+
+  private async must(method: string, path: string, body: object): Promise<void> {
+    const answer = await this.send(method, path, body);
+    expect([200, 201], `${method} ${path}`).toContain(answer.status);
   }
 
   session = () => this.ask<Session>("/api/session");
   consent = () => this.ask<Consent>("/api/consent");
+  settings = () => this.ask<Settings>("/api/settings");
+  children = async () => (await this.ask<{ items: Child[] }>("/api/children?limit=100")).items;
+
+  /** Someone changes the settings on another device. */
+  async changeSettings(changes: Partial<Settings>): Promise<void> {
+    const { country, checkins_on, prompt_hours, time_zone, version } = await this.settings();
+    const now = { country, checkins_on, prompt_hours, time_zone, version };
+    await this.must("PUT", "/api/settings", { ...now, ...changes });
+  }
+
+  addChild(alias: string, age: number): Promise<void> {
+    const birth_year = new Date().getFullYear() - age;
+    const child = { id: crypto.randomUUID(), alias, birth_year, birth_month: 1 };
+    return this.must("POST", "/api/children", child);
+  }
+
+  /** Signs in on the page, and does the sign-up steps past it. Then opens `path`. */
+  async signedUp(page: Page, path: string, children: readonly [string, number][] = []) {
+    await signInByCode(page, this.email("parent"));
+    await expect(title(page, "Before you start")).toBeVisible();
+    const { items, storage_wording } = await this.consent();
+    const accepted = items.map(({ key, text_version }) => ({ key, text_version }));
+    await this.must("POST", "/api/consent/items", { items: accepted });
+    const { text_version } = storage_wording;
+    await this.must("PUT", "/api/consent/storage", { storage_on: true, text_version, version: null });
+    await this.must("POST", "/api/onboarding/skip", { step: "preferences" });
+    await this.must("POST", "/api/onboarding/skip", { step: "child" });
+    for (const [alias, age] of children) {
+      await this.addChild(alias, age);
+    }
+    await page.goto(path);
+  }
+}
+
+/** From now on the page talks to the API with changed wording: 8001 or 8002. */
+export async function changeApi(context: BrowserContext, origin: string, port: "8001" | "8002") {
+  const ours = `${origin}/api/**`;
+  await context.route(ours, async (route) => {
+    const url = new URL(route.request().url());
+    url.port = port;
+    await route.fulfill({ response: await route.fetch({ url: url.toString() }) });
+  });
+  return () => context.unroute(ours);
 }
 
 interface Fixtures {
@@ -177,4 +232,10 @@ export async function agreeToAll(page: Page): Promise<void> {
 export async function choose(page: Page, choice: "Save my conversations" | "Don't save") {
   await page.getByRole("radio", { name: choice }).check();
   await press(page, "Continue");
+}
+
+export async function fillChild(page: Page, alias: string, month: number, year: number) {
+  await page.getByLabel("Nickname").fill(alias);
+  await page.getByLabel("Birth month").selectOption(String(month));
+  await page.getByLabel("Birth year").selectOption(String(year));
 }
