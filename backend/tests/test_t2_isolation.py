@@ -108,7 +108,7 @@ def test_T2_02_functions_and_grants():
                 (role, role),
             ).fetchone()
             assert not direct and effective == public
-            for schema in (*CATALOG, "app", "public"):
+            for schema in (*CATALOG, "app", "public", "signup"):
                 assert not db.execute(
                     "SELECT has_schema_privilege(%s,%s,'CREATE')", (role, schema)
                 ).fetchone()[0]
@@ -257,8 +257,19 @@ def test_T2_02_runtime_cannot_edit_content(role):
 # function; and default ACLs. Any widening, such as an extra column grant, a
 # second permissive policy or EXECUTE for PUBLIC, changes this inventory.
 INVENTORY = Path(__file__).with_name("t2_inventory.json")
-SCHEMAS = ("family", "content", "ops", "app")
-ROLES = (APP, WORKER, STAFF, "migrator", "anon", "authenticated", "service_role", "t2_purge")
+SCHEMAS = ("family", "content", "ops", "app", "signup")
+ROLES = (
+    APP,
+    WORKER,
+    STAFF,
+    "migrator",
+    "anon",
+    "authenticated",
+    "service_role",
+    "t2_purge",
+    "sign_in_lookup",
+    "supabase_auth_admin",
+)
 
 
 def inventory(db):

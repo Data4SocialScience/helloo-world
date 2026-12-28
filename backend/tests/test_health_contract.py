@@ -1,4 +1,5 @@
-"""GET /health and the contract (api/openapi.yaml, approved 2026-11-22)."""
+"""GET /api/health and the contract (api/openapi.yaml, approved 2026-11-22; moved
+from /health by T3 PR 2, agreed with the frontend lead)."""
 
 from __future__ import annotations
 
@@ -57,8 +58,16 @@ def test_app_routes_equal_contract_operations() -> None:
     assert planned & app_ops == set()
 
 
+def test_health_is_served_under_api_and_nowhere_else() -> None:
+    paths = _contract()["paths"]
+    assert "/api/health" in paths and "/health" not in paths
+    assert paths["/api/health"]["get"]["operationId"] == "getHealth"
+    assert paths["/api/health"]["get"]["security"] == []
+    assert _client().get("/health").status_code == 404
+
+
 def test_health_returns_contract_body_and_no_store() -> None:
-    response = _client().get("/health")
+    response = _client().get("/api/health")
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
     schema = _contract()["components"]["schemas"]["Health"]
@@ -69,5 +78,5 @@ def test_health_returns_contract_body_and_no_store() -> None:
 
 def test_no_route_outside_the_contract_is_served() -> None:
     client = _client()
-    for path in ("/docs", "/redoc", "/openapi.json", "/"):
+    for path in ("/docs", "/redoc", "/openapi.json", "/", "/health", "/api", "/api/docs"):
         assert client.get(path).status_code == 404, path

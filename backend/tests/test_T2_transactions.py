@@ -412,6 +412,98 @@ def test_T2_02_transaction_ended_by_caller_is_reported_and_connection_closed(aut
         assert db.execute("SELECT time_zone FROM family.family").fetchone() == ("Asia/Karachi",)
 
 
+@pytest.mark.parametrize("autocommit", [True, False])
+def test_T2_02_N1_ended_transaction_then_failed_statement_is_transaction_ended(autocommit):
+    """T2 re-check N1. The caller's own connection commits the scope's work and
+    a later statement on it fails (autocommit off, or the caller begins a new
+    transaction). The work before the COMMIT is committed, so this is never
+    reported as an ordinary rollback: transaction_ended, connection closed,
+    and nothing it set at session level reaches another user."""
+    a = Sample()
+    with scoped(APP, a.family) as db:
+        a.start(db)
+    with connect() as db:
+        db.autocommit = autocommit
+        with (
+            pytest.raises(ScopeError) as caught,
+            family_transaction(db, Role.APP, FamilyScope(a.family), EXPIRY) as tx,
+        ):
+            tx.execute("UPDATE family.family SET time_zone='Asia/Karachi'")
+            db.execute("COMMIT")
+            if autocommit:
+                db.execute("BEGIN")
+            db.execute("SELECT 1/0")
+        assert caught.value.reason == "transaction_ended"
+        assert db.closed
+    # Honest: the update before the COMMIT was committed.
+    with scoped(APP, a.family) as db:
+        assert db.execute("SELECT time_zone FROM family.family").fetchone() == ("Asia/Karachi",)
+
+
+def test_T2_02_N2_swallowed_database_error_is_transaction_failed_and_connection_kept():
+    """T2 re-check N2. The block catches a database error from the handle and
+    ends normally. Nothing was committed, so the boundary rolls back and
+    reports transaction_failed, not transaction_ended, and keeps the
+    connection clean and usable."""
+    a, b = two_families()
+    with connect() as db:
+        with (
+            pytest.raises(ScopeError) as caught,
+            family_transaction(db, Role.APP, FamilyScope(a.family), EXPIRY) as tx,
+        ):
+            tx.execute("UPDATE family.family SET time_zone='Asia/Karachi'")
+            try:
+                tx.execute("SELECT 1/0")
+            except psycopg.errors.DivisionByZero:
+                pass  # the caller's mistake under test
+        assert caught.value.reason == "transaction_failed"
+        assert not db.closed
+        assert idle(db) and outside(db) == CLEAN
+        with family_transaction(db, Role.APP, FamilyScope(b.family), EXPIRY) as tx:
+            assert family(tx) == [b.family]
+    with scoped(APP, a.family) as db:
+        assert db.execute("SELECT time_zone FROM family.family").fetchone() == ("UTC",)
+
+
+def test_T2_02_N2_swallowed_unique_violation_is_transaction_failed():
+    """The re-check's own case: a caught UniqueViolation (here a second
+    account row for the same subject) is a failed transaction, not an ended one."""
+    a, b = two_families()
+    with connect() as db:
+        with (
+            pytest.raises(ScopeError) as caught,
+            family_transaction(db, Role.APP, FamilyScope(a.family), EXPIRY) as tx,
+        ):
+            try:
+                tx.execute(
+                    "INSERT INTO family.account (family_id, id, subject, created_at)"
+                    " VALUES (%s, %s, %s, %s)",
+                    (a.family, uuid4(), b.subject, NOW),
+                )
+            except psycopg.errors.UniqueViolation:
+                pass
+        assert caught.value.reason == "transaction_failed"
+        assert not db.closed
+        assert idle(db) and outside(db) == CLEAN
+
+
+def test_T2_02_N1_failed_statement_without_caller_commit_is_still_a_rollback():
+    """The positive control for N1: an error in the scope's own transaction
+    rolls back and is re-raised as itself, with the connection kept."""
+    a, _ = two_families()
+    with connect() as db:
+        with (
+            pytest.raises(psycopg.errors.DivisionByZero),
+            family_transaction(db, Role.APP, FamilyScope(a.family), EXPIRY) as tx,
+        ):
+            tx.execute("UPDATE family.family SET time_zone='Asia/Karachi'")
+            tx.execute("SELECT 1/0")
+        assert not db.closed
+        assert idle(db) and outside(db) == CLEAN
+        with family_transaction(db, Role.APP, FamilyScope(a.family), EXPIRY) as tx:
+            assert tx.execute("SELECT time_zone FROM family.family").fetchone() == ("UTC",)
+
+
 def test_T2_02_handle_refuses_statements_after_transaction_ended():
     a, _ = two_families()
     with connect() as db:

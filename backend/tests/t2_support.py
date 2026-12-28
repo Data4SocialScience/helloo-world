@@ -2,7 +2,7 @@
 
 import os
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from uuid import uuid4
 
 import psycopg
@@ -26,6 +26,7 @@ message moment moment_participant extracted_field derived_label record record_ve
 dependency reply reply_context reply_card reply_block block_claim incident prompt answered_question
 plan plan_card goal checkin goal_observation job job_source job_effect safety_event safety_context
 safety_trigger event_target question_target exclusion
+consent_item settings onboarding_step
 """.split()
 CONTENT = """
 asset card card_version card_incompatibility card_claim card_condition question_version
@@ -196,6 +197,9 @@ class Sample:
             setattr(self, name, uuid4())
 
     def add(self, db, table, **fields):
+        if table == "consent":
+            # 0002: every storage choice names the 32-byte wording it was made under.
+            fields.setdefault("wording_version", DIGEST)
         return insert(db, "family." + table, family_id=self.family, **fields)
 
     def content(self, approved=True):
@@ -292,6 +296,7 @@ class Sample:
             storage_on=True,
             retention_policy="pilot",
             chosen_at=NOW,
+            wording_version=DIGEST,
         )
         self.add(
             db,
@@ -696,6 +701,25 @@ class Sample:
         self.content()
         with scoped(APP, self.family) as db:
             self.start(db)
+            self.add(
+                db,
+                "settings",
+                country=None,
+                checkins_on=True,
+                prompt_start=time(9),
+                prompt_end=time(20),
+                version=1,
+                updated_at=NOW,
+            )
+            self.add(
+                db,
+                "consent_item",
+                id=self.consent_item,
+                item_key="adult_caregiver",
+                text_version=DIGEST,
+                accepted_at=NOW,
+            )
+            self.add(db, "onboarding_step", step="child", outcome="skipped", at=NOW)
             self.add(
                 db,
                 "household_fact",

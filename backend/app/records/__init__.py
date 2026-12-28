@@ -29,7 +29,12 @@ the handle. Behind it:
 - if the transaction ended inside the scope, which can happen only through the
   caller's own connection, work before that point may already be committed. The
   boundary reports transaction_ended, never a rollback, and closes the
-  connection.
+  connection;
+- if a statement failed, the boundary rolls back and asks the database what
+  happened to the scope's own transaction (pg_xact_status). Only a committed
+  one is transaction_ended (T2 re-check N1). Otherwise the error is re-raised,
+  or, when the block swallowed it, reported as transaction_failed, and the
+  connection is kept (N2).
 
 The scope ends with the transaction, at commit or rollback, and the handle is
 closed with it, so the connection is safe to reuse after commit, rollback or an
@@ -84,6 +89,7 @@ Reason = Literal[
     "scope_changed",
     "scope_closed",
     "transaction_ended",
+    "transaction_failed",
 ]
 
 NIL = UUID(int=0)
@@ -248,6 +254,15 @@ _active: set[int] = set()
 _active_lock = threading.Lock()
 
 
+def _committed(conn: psycopg.Connection[Any], xid: str) -> bool:
+    """Roll back whatever is open, then ask what became of the scope's own
+    transaction. True means its work is stored."""
+    conn.rollback()
+    row = conn.execute("SELECT pg_xact_status(%s::xid8)", (xid,)).fetchone()
+    conn.rollback()  # the question itself opens a transaction without autocommit
+    return row is not None and row[0] == "committed"
+
+
 def _ended(conn: psycopg.Connection[Any], marker: str) -> bool:
     """True if the scope's transaction is no longer the open one."""
     if conn.info.transaction_status != TransactionStatus.INTRANS:
@@ -304,15 +319,26 @@ def _scope(
     )
     handle = FamilyTransaction(conn, role, scope)
     committing = False
+    settled = False  # the failed transaction has already been judged
+    xid: str | None = None
     try:
         if conn.autocommit:
             conn.execute("BEGIN")
         conn.execute(sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(role.value)))
         conn.execute(_BIND, values)
+        row = conn.execute("SELECT pg_current_xact_id()::text").fetchone()
+        xid = str(row[0]) if row else None
         try:
             yield handle
         finally:
             handle._close()
+        # A statement failed and the block carried on.
+        if conn.info.transaction_status == TransactionStatus.INERROR and xid is not None:
+            if _committed(conn, xid):
+                conn.close()
+                raise ScopeError("transaction_ended")
+            settled = True
+            raise ScopeError("transaction_failed")
         if _ended(conn, marker):
             conn.close()
             raise ScopeError("transaction_ended")
@@ -323,11 +349,15 @@ def _scope(
         committing = True
         conn.commit()
     except BaseException as error:
-        if conn.closed or committing:
+        if conn.closed or committing or settled:
             # A failed COMMIT has already rolled the transaction back.
             raise
         if conn.info.transaction_status == TransactionStatus.INERROR:
-            conn.rollback()
+            if xid is None:
+                conn.rollback()
+            elif _committed(conn, xid):
+                conn.close()
+                raise ScopeError("transaction_ended") from error
             raise
         if _ended(conn, marker):
             conn.close()

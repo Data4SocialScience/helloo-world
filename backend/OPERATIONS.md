@@ -90,7 +90,7 @@ pull request; to be settled before T6).
 | 73 | Queue volume reset refused: the operator option is needed |
 | 74 | Queue volume unusable (directory, ownership, permission, lock or I/O failure, unreadable, corrupt or oversized counter) |
 | 75 | Admission lock held by another process |
-| 78 | Configuration invalid |
+| 78 | Configuration invalid (`config_invalid`), or content that may not be served with `ALLOW_PLACEHOLDERS` false (`content_refused`) |
 
 Exit code 2, which Python's `argparse` uses for a usage error, is never
 returned: usage errors are mapped to 64 and logged as `usage_invalid`
@@ -229,3 +229,88 @@ the app, with the operator's approval:
   The boundary only requires a future time with a time zone.
 - `FamilyScope` checks the type of the ID, not where it came from. T3 must be
   the only place that builds one.
+
+# Sign-in and consent (T3 PR 2)
+
+Status: DRAFT. Nothing is deployed.
+
+## Settings
+
+All required; there are no defaults. A bad one stops the start (exit 78) and
+the value is never logged.
+
+| Setting | Rule | Meaning |
+|---|---|---|
+| `SUPABASE_URL` | `https://<host>`, nothing after it; `http` only on `127.0.0.1`, `localhost` or `[::1]` | The Supabase project. The API takes the token issuer (`/auth/v1`) and the public keys (`/auth/v1/.well-known/jwks.json`) from it |
+| `APP_DATABASE_URL` | A PostgreSQL connection string | The API's own `NOINHERIT` login, a member of `app_runtime` only. A secret: host's secret store |
+| `P_ALIAS_MAX_CHARS` | Integer above zero | Nickname limit |
+| `P_RETENTION_RAW_TEXT` | ISO 8601 duration in days and smaller, above zero and at most `P36500D` (D06 not decided; the bound is only what a date can hold) | Keeping period in the storage wording. **Changing it is a wording change: every parent is asked to choose storage again** |
+| `P_DEFAULT_PROMPT_HOURS` | `HH:MM-HH:MM`, start before end | New families' prompt hours |
+| `ALLOW_PLACEHOLDERS` | `true` or `false` | Whether placeholder, synthetic or unapproved content may be served (AGENTS.md §3 rule 8, SR-18). `true` only in local runs, tests and staging; **`false` wherever real families use the app** |
+
+## Content check at start (SR-18)
+
+Before the queue volume is opened, the API checks the consent and storage
+wording it serves (`app/consent/wording.json`). Every entry must have its SR-18
+metadata and a matching content hash. With `ALLOW_PLACEHOLDERS` false, each
+must also be approved, not a placeholder, not synthetic, and free of
+placeholder markers such as `[POLICY_COPY: …]`. Otherwise the API logs one
+`content_refused` record per entry (asset id and rule), then
+`startup_refused` with reason `content_refused`, and exits 78. Today's wording
+is placeholder copy, so a start with `ALLOW_PLACEHOLDERS` false is refused
+until the legal reviewer's approved wording replaces it.
+
+| Rule | Meaning |
+|---|---|
+| `metadata` | The entry is missing, or its metadata is incomplete |
+| `hash` | The content hash does not match the text |
+| `placeholder`, `synthetic`, `unapproved`, `marker` | Not servable with `ALLOW_PLACEHOLDERS` false |
+
+The API never holds a Supabase secret or service-role key. It makes no database
+connection at start-up, so `/api/health` does not report the database.
+
+## Signing keys
+
+The API keeps the project's public keys in memory, fetches them again after
+10 minutes, and at most once every 30 seconds for a token naming a key it does
+not hold. If the fetch fails it keeps the last good keys, logs
+`jwks_refresh_failed`, and tries again no sooner than 30 seconds later. Requests
+that arrive during a fetch wait for it (at most 6 seconds) and use its result,
+so an outage costs one fetch at a time; `/api/health` never waits for one.
+
+**Revoking a signing key** (for example after a leak): revoke it in Supabase,
+then **restart the API**. A running process accepts the revoked key until its
+next successful fetch (up to 10 minutes, longer while the key address is
+failing).
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `jwks_refresh_failed` | The key address did not give a usable key set. Only the exception type is logged | If it persists, check `SUPABASE_URL` and Supabase's status. With no cached keys, sign-in answers 503 `sign_in_unavailable` |
+| `storage_failed` | A database error; the parent got 503 `storage_unavailable`. Only the exception type and SQLSTATE are logged | Check the database and the login's grants. `42501` or `42883` usually means a missing grant or migration |
+
+## Signing in locally, without Supabase (test builds only)
+
+The fake sign-in (`testhooks/signin.py`) is not in the production image. A
+test-build API trusts its key only because `SUPABASE_URL` points at its key
+server, as `tests/config/test.env` does. The API needs Linux, macOS or WSL2 (the queue volume uses
+`flock`). From `backend/`:
+
+```text
+# terminal 1: the key server (loopback only)
+uv run python -m testhooks.signin serve --port 55480
+
+# terminal 2: the API with the test configuration and a migrated database.
+# APP_DATABASE_URL must name a NOINHERIT login that is a member of app_runtime;
+# the value in test.env is synthetic and no such login exists until you create it.
+set -a; . tests/config/test.env; set +a
+export APP_DATABASE_URL='<that login>'
+mkdir -p -m 700 ../.local/queue
+QUEUE_VOLUME_PATH="$PWD/../.local/queue" PORT=8000 BIND_HOST=127.0.0.1 uv run python -m app
+
+# a signed-in token for a synthetic parent; send it as "Authorization: Bearer <token>"
+uv run python -m testhooks.signin token --supabase-url http://127.0.0.1:55480 --user parent-a
+```
+
+The first start on a new queue folder needs `--accept-queue-volume-reset` once
+(see "First deploy" above). Add `--method google` to the token command for a
+Google sign-in. The same `--user` is the same parent.

@@ -5,7 +5,8 @@ Builds the production wheel with uv and fails if it contains anything but the
 package, if any module other than `app/hooks.py` could install a hook
 registry (only the test-only package may, so every checkpoint stays a no-op
 in production; `registry_access` says what is and is not caught), or if it
-depends on a development-only package. Also checks that the production
+depends on a development-only package or carries the test signing key's id
+or seed. Also checks that the production
 Dockerfile copies only the `app` package.
 
 Run: `make check-prod-build`.
@@ -23,7 +24,13 @@ from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[1]
 DOCKERFILE = BACKEND / "Dockerfile"
-DEV_ONLY = {"pytest", "httpx", "ruff", "mypy", "openapi-spec-validator"}
+DEV_ONLY = {"pytest", "ruff", "mypy", "openapi-spec-validator", "jsonschema", "referencing"}
+# The fake sign-in's key id and seed (testhooks/signin.py; a test keeps them
+# equal). Neither may appear in any file of the production package.
+TEST_KEY_MARKERS = (
+    "parvarish-test-signing-key-1",
+    "parvarish synthetic test signing key, never trusted outside test builds:",
+)
 _IMPORTS_HOOKS = re.compile(r"^\s*(from|import)\s+testhooks\b", re.MULTILINE)
 HOOKS_MODULE = "app/hooks.py"
 
@@ -76,6 +83,10 @@ def check_wheel(wheel: Path) -> list[str]:
                 problems.append(f"wheel contains {name}, outside the app package")
             if "testhooks" in name:
                 problems.append(f"wheel contains test-hook file {name}")
+            if top == "app":
+                content = zf.read(name)
+                if any(marker.encode("utf-8") in content for marker in TEST_KEY_MARKERS):
+                    problems.append(f"{name} holds the test signing key's id or seed")
             if name.endswith(".py") and top == "app":
                 source = zf.read(name).decode("utf-8", errors="replace")
                 if _IMPORTS_HOOKS.search(source):
