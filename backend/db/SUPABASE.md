@@ -1,57 +1,165 @@
 # Supabase operator checklist
 
-Hosted verification is outstanding. Use only a separately authorized synthetic project.
-Do not run the disposable init directory there.
+Use only a separately authorized project with synthetic data until every step
+below is signed off. Do not run the disposable init directory there. Never put a
+password, key, connection string or project ref in this repository.
 
-1. Disable the Data API. Exclude family, content, ops and app from exposed schemas.
-   Verify that browser identities cannot reach any table or routine. Sign-in goes
-   through the service boundary. Keep service-role and migration credentials with
-   the operator. No runtime uses administrative credentials.
-2. Provision migrator, app_runtime, worker_runtime and staff_runtime as separate
-   restricted database identities without membership, admin options, ownership
-   outside their remit, superuser, BYPASSRLS, replication, CREATEDB or CREATEROLE.
-   Only migrator owns the empty private app, family, content, ops and signup
-   schemas. Use the project's approved credential process. Leave managed roles
-   unchanged.
+**Who can read and change everything.** Supabase staff, and anyone who can sign
+in to the Supabase account (the dashboard, its SQL editor, and connectors and
+agents that use them), can read, change or delete all data. Row-level security
+does not stop them. Protect the account with two-factor authentication and keep
+its members to a minimum.
+
+1. **Data API.** Supabase's Data API (PostgREST) exposes only `public` and
+   `graphql_public` by default, and `pg_graphql` is not installed. Keep family,
+   content, ops, app and signup out of the exposed schemas. Turn the Data API off
+   in the dashboard (Project Settings, Data API); there is no SQL for it. Verify
+   that browser identities (`anon`, `authenticated`) reach no table or routine of
+   ours, in the database and over HTTP. Sign-in goes through the service
+   boundary. Keep service-role and migration credentials with the operator. No
+   runtime uses administrative credentials.
+2. **Our identities.** Provision migrator, app_runtime, worker_runtime and
+   staff_runtime as separate restricted database identities without membership,
+   admin options, ownership outside their remit, superuser, BYPASSRLS,
+   replication, CREATEDB or CREATEROLE. Only migrator owns the private app,
+   family, content, ops and signup schemas. Use the project's approved
+   credential process. Leave managed roles unchanged.
+   - Hosted, the connector and the SQL editor sign in as `postgres`. It is not a
+     superuser; it has CREATEROLE, CREATEDB, REPLICATION and BYPASSRLS. To act
+     as one of our roles (including `CREATE SCHEMA ... AUTHORIZATION migrator`)
+     it needs `GRANT <role> TO postgres WITH SET TRUE, INHERIT FALSE`, taken
+     back in the same transaction.
+   - On Postgres 16 and later an administrator that is not a superuser also
+     holds an admin-only membership in each role it creates (hosted, the grantor
+     shows as `supabase_admin`). Record it and confirm it neither inherits nor
+     can SET ROLE. It still lets `postgres` give itself any of our roles: this is
+     provider access (step 5). Leave it.
    For T3 (migration 0002), the administrator also creates, before migrating:
    - `CREATE SCHEMA signup AUTHORIZATION migrator;` (holds only the sign-up hook);
    - `CREATE ROLE sign_in_lookup NOLOGIN NOINHERIT;` with no other attribute,
      membership or grant;
    - `GRANT sign_in_lookup TO migrator WITH INHERIT FALSE, ADMIN FALSE;`, the one
      membership any of these identities holds, used only to set the lookup
-     function's owner. On Postgres 16 and later an administrator that is not a
-     superuser also holds an admin-only membership in a role it creates; record
-     it and confirm it neither inherits nor can SET ROLE.
-3. Enable vector in extensions. Verify schema and type usage for migrator, staff
-   and app. Check SR-09 advisory lock privileges and preserve the separate T6
-   session lock. Remove direct CREATE and TEMP grants to runtimes only. Preserve
-   PUBLIC TEMP and provider defaults. Report any inherited capability, including
-   effective TEMP, before asserting isolation. Effective TEMP must be gone before
-   hosted sign-off: with it, a runtime could create a temporary trigger whose
-   statements run at trigger depth one or more and so meet the checks that rely
-   on pg_trigger_depth (registry writes, cleanup deletes, invalidation), within
-   its own family. Prefer revoking TEMP from PUBLIC on the database once the
-   provider's own roles are confirmed not to need it.
-4. Before the runner creates its ledger, remove PUBLIC execution on future
-   migrator functions and PUBLIC usage on future migrator types globally for that
-   owner, as in the last two statements of the local bootstrap. Check that no
-   default grants expose tables, sequences, types or functions, including grants
-   specific to any of the four namespaces. Run migrations as migrator only.
-5. Inventory actual ownership, ACLs, role flags and all inherited and switchable
-   memberships, including pg_read_all_data, service_role, postgres, supabase_admin,
-   supabase_read_only_user, authenticator (which can switch to anon, authenticated
-   and service_role), supabase_auth_admin, supabase_storage_admin, dashboard_user
-   and pgbouncer. Check each path separately for RLS bypass.
-   Check PUBLIC and direct grants with has_database_privilege, has_schema_privilege,
-   has_any_column_privilege and has_function_privilege. Verify FORCE and policies,
-   test the contract's two-family matrix and rerun migrations unchanged. Record
-   roles and capabilities only. Stop on extra access or inconclusive checks.
-   Services must log in as their own identity and SET LOCAL ROLE to app_runtime
-   or worker_runtime: the integrity checks refuse any other identity, including
-   one that inherits a runtime role.
-   Check the text collation folds non-ASCII case, which the nickname rule relies
-   on: `SELECT lower('É') = 'é';` must return true in the application database
-   (record its collation and ctype). Stop if it does not.
+     function's owner.
+3. **Extensions and runtime capabilities.**
+   - Enable vector in extensions and grant USAGE on that schema to migrator,
+     staff_runtime and app_runtime. The vector type belongs to `supabase_admin`
+     and PUBLIC already has USAGE on it, so a `GRANT USAGE ON TYPE` has no effect
+     hosted: verify instead that the three roles can use it.
+   - Check SR-09 advisory lock privileges and preserve the separate T6 session
+     lock.
+   - Remove direct CREATE and TEMP grants on the database from the runtimes.
+   - **Close temporary objects** (an operator step run as `postgres`, never a
+     migration). By default PUBLIC has TEMP on the database, so every role, ours
+     included, can create temporary tables and functions. A runtime with TEMP
+     can build a temporary trigger whose statements run at trigger depth one or
+     more, and so pass the checks that rely on pg_trigger_depth (registry
+     writes, cleanup deletes, invalidation) within the family its setting names.
+     Temporary objects also outlive a transaction on a pooled session. Do this
+     before any runtime has a login, or end existing runtime sessions afterwards:
+
+         BEGIN;
+         GRANT TEMPORARY ON DATABASE postgres TO authenticator, pgbouncer,
+             supabase_auth_admin, supabase_storage_admin, supabase_realtime_admin;
+         REVOKE TEMPORARY ON DATABASE postgres FROM PUBLIC;
+         COMMIT;
+
+     `postgres`, `supabase_admin` and `dashboard_user` keep TEMP without a new
+     grant. Our five roles (migrator, the three runtimes and sign_in_lookup),
+     `anon`, `authenticated`, `service_role`, `supabase_etl_admin`,
+     `supabase_read_only_user`, `supabase_replication_admin` and
+     `supabase_privileged_role` deliberately lose it. TEMP is checked against
+     the current role, so a grant to `authenticator` does not cover the roles it
+     switches to. Then check Auth, Storage, Realtime and the SQL editor, prove
+     that our roles cannot create a temporary table or function, and record it.
+     Undo: `GRANT TEMPORARY ON DATABASE postgres TO PUBLIC;`, then revoke the
+     explicit grants above.
+   - Repeat the "no TEMP" check after every provider upgrade, restore or new
+     branch, and before go-live: PUBLIC without TEMP, and
+     `has_database_privilege(..., 'TEMP')` false for our roles and the roles
+     listed above.
+4. **Default privileges.** Before the runner creates its ledger, remove PUBLIC
+   execution on future migrator functions and PUBLIC usage on future migrator
+   types globally for that owner, as in the last two statements of the local
+   bootstrap. Check that no default grants expose tables, sequences, types or
+   functions, including grants specific to any of our namespaces. Expect
+   Supabase's own default-privilege lines for `postgres`, `supabase_admin` and
+   `supabase_auth_admin` on their schemas; they do not touch ours. Run
+   migrations as migrator only (step 5a).
+5. **Inventory and isolation.** Inventory actual ownership, ACLs, role flags and
+   all inherited and switchable memberships, including pg_read_all_data,
+   service_role, postgres, supabase_admin, supabase_read_only_user,
+   authenticator (which can switch to anon, authenticated and service_role),
+   supabase_auth_admin, supabase_storage_admin, dashboard_user and pgbouncer.
+   Check each path separately for RLS bypass and for write access.
+   - Check PUBLIC and direct grants with has_database_privilege,
+     has_schema_privilege, has_any_column_privilege and has_function_privilege.
+     Compare our schemas exactly with the pinned inventory
+     (`backend/tests/t2_inventory.json`), reading the catalogue with
+     `search_path` set to `"$user", public`. Expect provider extras only on the
+     `public` and `extensions` schema ACLs and in provider default privileges.
+   - Verify FORCE and policies, test the contract's two-family matrix in both
+     directions with made-up families, and rerun migrations unchanged. The
+     matrix includes `ops.adverse_report` and `ops.severity_history` (private
+     through `family.exclusion`); refusals of the right kind (`family_scope`,
+     privilege, or the policy's WITH CHECK, also tested on its own with user
+     triggers switched off inside a rolled-back block); every foreign key
+     between family tables pinning family_id; and fail-closed with no, empty and
+     malformed settings on every readable table.
+   - Confirm who may call the T3 functions: `family.signed_in_family` only
+     app_runtime (and its owner sign_in_lookup); `signup.before_user_created`
+     only supabase_auth_admin (and its owner migrator). sign_in_lookup reads only
+     `family.account (subject, family_id)` and owns only that function.
+   - Record roles and capabilities only. Stop on extra access or inconclusive
+     checks.
+   - Services must log in as their own identity and SET LOCAL ROLE to
+     app_runtime or worker_runtime: the integrity checks refuse any other
+     identity, including one that inherits a runtime role. Set the family
+     setting only from the verified sign-in: any SQL injection or leaked runtime
+     credential can name any family.
+   - Check the text collation folds non-ASCII case, which the nickname rule
+     relies on: `SELECT lower('É') = 'é';` must return true in the application
+     database (record its collation and ctype). Stop if it does not.
+   - **Provider access.** These roles pass RLS or can start replication; treat
+     each as provider access and confirm the list on every check:
+     - `supabase_admin`: superuser; reads and writes everything.
+     - `postgres`: BYPASSRLS, pg_read_all_data, and admin on our roles, so one
+       GRANT lets it change or delete everything and switch RLS off. It is the
+       identity of the connector and the SQL editor.
+     - `supabase_etl_admin`: pg_read_all_data and replication.
+     - `supabase_read_only_user`: pg_read_all_data.
+     - `supabase_replication_admin`: replication.
+     - `service_role`: BYPASSRLS. It reaches nothing only because it has no
+       grant on our schemas; a single grant would open every family to the
+       secret key. Never grant it anything in our schemas.
+   - PUBLIC can read `extensions.pg_stat_statements` (a Supabase default). Roles
+     with USAGE on `extensions` (migrator, app_runtime, staff_runtime) see query
+     statistics, but not other roles' query text.
+5a. **Migrations.** Our ledger is `app.schema_migrations`, written by
+    `backend/scripts/migrate.py` as migrator. Never use a connector's
+    `apply_migration` or Supabase's migration history for our files: they write
+    Supabase's own ledger. A rerun applies nothing.
+    - For production, give migrator a login whose password the founder sets in
+      the dashboard and keeps only in a password manager or an encrypted CI
+      secret, and run `migrate.py`.
+    - On a synthetic staging project, an operator may instead send a merged
+      file through the SQL connector, in one transaction that checks the
+      SHA-256 of the text in the database against the value computed by tool
+      from `git show <merge commit>:backend/migrations/<file>` (not the working
+      tree), checks the ledger, runs the text as migrator, writes the ledger row
+      and takes back the temporary membership. Keep files small. Review must
+      reject `RESET ROLE`, `SET ROLE`, `SET SESSION AUTHORIZATION` and
+      transaction control inside a file, because the session is `postgres`.
+      Statements that cannot run in a transaction (such as
+      `CREATE INDEX CONCURRENTLY`) need another route. Afterwards, compare the
+      live inventory with the merge commit and confirm that no SET membership
+      is left.
+5b. **Go-live checks.** Before any family uses the project: the Data API is off
+    (or provably exposes none of our schemas); the "no TEMP" check passes
+    (step 3); there is no replication slot, subscription, read replica or ETL
+    pipeline, and none of our tables is in `supabase_realtime` or any other
+    publication; no grant in our schemas goes to PUBLIC, `anon`,
+    `authenticated`, `service_role` or `authenticator`; steps 6 and 7 are done.
 6. The D-A retention period and the D-B draft switch are database settings,
    changed only by appending a recorded row as staff_runtime (who, why; the
    database stamps when). Confirm the retention period with legal and clinical

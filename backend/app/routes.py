@@ -130,8 +130,8 @@ def _database(services: Services) -> Iterator[psycopg.Connection[Any]]:
 def _transaction(
     services: Services, conn: psycopg.Connection[Any], scope: FamilyScope
 ) -> Iterator[FamilyTransaction]:
-    # The expiry of any prior values a correction keeps. Nothing here corrects
-    # a record; T11 sets the period. DECISION_PENDING: D06
+    # The expiry of any prior values a correction keeps (a child's corrected
+    # nickname or birth month, PR 3). DECISION_PENDING: D06
     expires = datetime.now(UTC) + services.settings.retention_raw_text
     with family_transaction(conn, Role.APP, scope, expires) as tx:
         yield tx
