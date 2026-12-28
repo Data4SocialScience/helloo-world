@@ -29,6 +29,7 @@ test("F01-S01 to S03: an email code, the agreements and the saving choice", asyn
     await expect(page.getByText(line, { exact: true }).first()).toBeVisible();
   }
   await expect(page.getByText("365 days")).toBeVisible();
+  await expect(page.getByRole("radio")).toHaveCount(2);
   for (const radio of await page.getByRole("radio").all()) {
     await expect(radio).not.toBeChecked();
   }
@@ -74,6 +75,7 @@ test("signing out and in again finds the same account, and someone else gets the
   await expect(title(page, "Before you start")).toBeVisible();
   const first = await real.session();
   await press(page, "Use a different sign-in");
+  await expect(title(page, "Sign in or create an account")).toBeVisible();
 
   await signInByCode(page, real.email("second"));
   await agreeToAll(page);

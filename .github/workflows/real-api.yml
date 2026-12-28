@@ -46,6 +46,11 @@ jobs:
       - name: make web-real-api-test
         run: make web-real-api-test
 
+      # Synthetic people only, so what the page showed may be in the log.
+      - name: What the page showed in each failed test
+        if: failure()
+        run: find web/test-results -name error-context.md -exec cat {} +
+
       - name: make db-down
         if: always()
         run: make db-down

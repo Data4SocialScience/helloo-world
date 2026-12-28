@@ -166,6 +166,8 @@ export async function signInByCode(page: Page, email: string): Promise<void> {
 
 export async function agreeToAll(page: Page): Promise<void> {
   await expect(title(page, "Before you start")).toBeVisible();
+  // The title is there before the server's items are.
+  await page.getByRole("checkbox").first().waitFor();
   for (const box of await page.getByRole("checkbox").all()) {
     await box.check();
   }
