@@ -5,6 +5,26 @@ import { emailOf, FakeServices, GMAIL } from "../../test/fake";
 import { openApp } from "../../test/open-app";
 
 const EMAIL = "new-parent@example.test";
+/**
+ * With the clock held: waits, in real time, until `check` passes. The client
+ * makes a code request's proof with real cryptography, which no clock moves.
+ */
+async function until(check: () => unknown) {
+  for (let tries = 0; tries < 200; tries += 1) {
+    try {
+      check();
+      return;
+    } catch {
+      // React draws only once `act` has ended, so look again after each short wait.
+      await act(async () => {
+        await new Promise((resolve) => realTimeout(resolve, 10));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    }
+  }
+  check();
+}
+const realTimeout = globalThis.setTimeout;
 const heading = (name: string) => screen.findByRole("heading", { level: 1, name });
 
 async function askForCode(app: ReturnType<typeof openApp>, email = EMAIL) {
@@ -338,9 +358,10 @@ describe("M3 signing out with a pass that has run out", () => {
     await pass(0);
     fireEvent.change(screen.getByLabelText("Email address"), { target: { value: email } });
     fireEvent.click(screen.getByRole("button", { name: "Email me a code" }));
-    await pass(0);
+    await until(() => screen.getByLabelText("Code from the email"));
     fireEvent.change(screen.getByLabelText("Code from the email"), { target: { value: code } });
     fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await until(() => screen.getByRole("heading", { name: "You're ready" }));
     await pass(100);
   }
 
@@ -479,6 +500,9 @@ describe("m3 a connection that stalls", () => {
     await pass(100);
     fireEvent.change(screen.getByLabelText("Email address"), { target: { value: EMAIL } });
     fireEvent.click(screen.getByRole("button", { name: "Email me a code" }));
+    await until(() => {
+      expect(fake.operations()).toContain("POST /otp");
+    });
     await pass(30_000);
     expect(screen.getByText("Sign-in isn't working right now. Please try again.")).toBeDefined();
   });
