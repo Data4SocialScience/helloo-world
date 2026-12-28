@@ -1,0 +1,178 @@
+"""Process-local gates for trusted family keys. DECISION_PENDING: D46."""
+
+from dataclasses import dataclass
+from threading import Event, Lock
+from time import monotonic
+from typing import Literal
+from uuid import UUID, uuid4
+
+type Mark = tuple[int, int]
+type Tier = Literal["concern", "urgent", "emergency"]
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    mode: Literal["unknown", "on", "off"]
+    version: int | None
+
+
+UNKNOWN = Snapshot("unknown", None)
+
+
+@dataclass(frozen=True)
+class Admission:
+    family: UUID
+    mark: Mark
+
+
+@dataclass(frozen=True)
+class Detection(Admission):
+    event: UUID
+    tier: Tier
+    codes: tuple[int, ...]
+    snapshot: Snapshot
+    conversation: UUID | None
+
+
+class Family:
+    def __init__(self, key: UUID, boot: int):
+        self._key = key
+        self._boot = boot
+        self._lock = Lock()
+        self._epoch = 0
+        self._urgent = 0
+        self._pending: dict[UUID, Detection] = {}
+        self._offline: set[UUID] = set()
+        self._changed = Event()
+        self._generation = 0
+        self._changing = False
+        self._snapshot = UNKNOWN
+        self._version = -1
+
+    def generation(self) -> int:
+        with self._lock:
+            return self._generation
+
+    def fill(self, generation: int, value: Snapshot) -> bool:
+        with self._lock:
+            if (
+                generation != self._generation
+                or self._changing
+                or value.version is None
+                or value.version < self._version
+                or (
+                    value.version == self._version
+                    and self._snapshot != UNKNOWN
+                    and value != self._snapshot
+                )
+            ):
+                return False
+            self._version = value.version
+            self._snapshot = value
+            return True
+
+    def begin_change(self) -> None:
+        with self._lock:
+            if self._changing:
+                raise RuntimeError("concurrent switch")
+            self._generation += 1
+            self._changing = True
+            self._snapshot = UNKNOWN
+
+    def finish_change(self, value: Snapshot | None) -> None:
+        """Publish after commit. Leave unknown on rollback or uncertain acknowledgement."""
+        with self._lock:
+            if not self._changing:
+                raise RuntimeError("no switch")
+            self._generation += 1
+            self._changing = False
+            if value and value.version is not None and value.version > self._version:
+                self._version = value.version
+                self._snapshot = value
+
+    def detect(
+        self,
+        tier: Tier,
+        codes: tuple[int, ...],
+        *,
+        admitted: Snapshot | None = None,
+        conversation: UUID | None = None,
+    ) -> Detection:
+        # Prepare entropy outside. Bind the id and order atomically.
+        event = uuid4()
+        with self._lock:
+            self._epoch += 1
+            if tier in ("urgent", "emergency"):
+                self._urgent = self._epoch
+            hit = Detection(
+                self._key,
+                (self._boot, self._epoch),
+                event,
+                tier,
+                codes,
+                admitted or self._snapshot,
+                conversation,
+            )
+            self._pending[event] = hit
+            return hit
+
+    def last_urgent(self) -> int:
+        # DECISION_PENDING: D49. Observation only.
+        with self._lock:
+            return self._urgent
+
+    def confirm(self, event: UUID) -> None:
+        signal = Event()
+        with self._lock:
+            self._pending.pop(event, None)
+            self._offline.discard(event)
+            previous, self._changed = self._changed, signal
+        previous.set()
+
+    def flushed_offline(self, event: UUID) -> None:
+        signal = Event()
+        with self._lock:
+            if self._pending.pop(event, None) is None:
+                return
+            self._offline.add(event)
+            previous, self._changed = self._changed, signal
+        previous.set()
+
+    def admit(self, wait_s: float) -> Admission | None:
+        """Blocking caller only. None means pending timeout or replay required."""
+        deadline = monotonic() + wait_s
+        while True:
+            with self._lock:
+                if self._offline:
+                    return None
+                if not self._pending:
+                    return Admission(self._key, (self._boot, self._epoch))
+                changed = self._changed
+            left = deadline - monotonic()
+            if left <= 0 or not changed.wait(left):
+                return None
+
+    def current(self, token: Admission) -> bool:
+        with self._lock:
+            return (
+                token.family == self._key
+                and token.mark == (self._boot, self._epoch)
+                and not self._pending
+                and not self._offline
+            )
+
+
+class Families:
+    def __init__(self, boot: int):
+        self._boot = boot
+        self._items: dict[UUID, Family] = {}
+        self._lock = Lock()
+
+    def get(self, key: UUID) -> Family:
+        with self._lock:
+            existing = self._items.get(key)
+        if existing is not None:
+            return existing
+        candidate = Family(key, self._boot)
+        with self._lock:
+            return self._items.setdefault(key, candidate)
