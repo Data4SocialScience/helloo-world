@@ -132,10 +132,15 @@ web-browser-test:
 
 ## Web: the screens against the real API and the local test database, in a test
 ## build (not part of `make ci`). First run setup, web-browsers, db-up and
-## migrate.
+## migrate. Each run makes the API a new login in the throwaway database, as
+## backend/OPERATIONS.md describes: NOINHERIT, a member of app_runtime only.
 web-real-api-test:
-	cd $(WEB) && set -a && . ../backend/tests/config/test.env && set +a && \
-	  npm run test:real-api
+	@login="parvarish_api_$$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"; \
+	password="$$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"; \
+	echo "CREATE ROLE $$login LOGIN NOINHERIT PASSWORD '$$password'; GRANT app_runtime TO $$login;" \
+	  | $(COMPOSE) exec -T db psql -q -v ON_ERROR_STOP=1 -U postgres -d parvarish_test; \
+	export APP_DATABASE_URL="postgresql://$$login:$$password@127.0.0.1:55432/parvarish_test"; \
+	cd $(WEB) && npm run test:real-api
 
 ## Register status from committed run records (IR-12)
 register-status:
