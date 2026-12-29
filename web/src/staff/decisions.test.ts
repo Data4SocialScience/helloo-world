@@ -37,3 +37,21 @@ it("F07-AC03 X02 X05 incomplete evidence or a missing question cannot offer appr
   expect(allowed({ ...card, actions: [] }, reviewer)).toEqual([]);
   expect(allowed(card, { ...reviewer, roles: ["author"] })).toEqual([]);
 });
+
+
+it("F07-AC21 AC13 AC07 contributor, role, flag and publication checks are independent",()=>{
+ const cards=examples();
+ const held=cards.find(c=>c.summary.title==="Cedar");
+ const ready=cards.find(c=>c.summary.title==="Copper");
+ const card=cards[0];
+ if(!held||!ready||!card)throw Error();
+ expect(allowed(held,reviewer)).toContain("lift_hold");
+ expect(allowed({...held,contributors:[reviewer.staff_id]},reviewer)).not.toContain("lift_hold");
+ expect(allowed({...card,summary:{...card.summary,placeholder:true}},reviewer)).not.toContain("approve");
+ expect(allowed(card,{...reviewer,roles:["reviewer"]})).toEqual([]);
+ expect(allowed(ready,{...reviewer,roles:["clinical_reviewer"]})).not.toContain("publish");
+ expect(allowed({...ready,approver_role:"reviewer"},reviewer)).not.toContain("publish");
+ for(const delta of [{review_date:"2000-01-01"},{serving_version_id:card.summary.version_id},{placeholder:true}]){
+ expect(allowed({...ready,summary:{...ready.summary,...delta}},reviewer)).not.toContain("publish");
+ }
+});
