@@ -247,6 +247,7 @@ def test_T5_08_bool_only():
         "x=self.prop",
         "self._items.get(open)",
         "x=self._lock",
+        "x=[key for key in self._items]",
     ],
 )
 def test_IR03_unsafe_access(bad):
@@ -254,3 +255,18 @@ def test_IR03_unsafe_access(bad):
         "with self._lock:", f"with self._lock:\n            {bad}", 1
     )
     assert violations(source)
+
+
+def test_IR07_damaged_separator_keeps_good_suffix(tmp_path):
+    q = Queue(tmp_path)
+    q.append(entry(1, snapshot="on"))
+    q.append(entry(2, snapshot="on"))
+    damaged = q.path.read_bytes().replace(b"\n", b"!", 1)
+    q.path.write_bytes(damaged)
+    with pytest.raises(ValueError, match="queue_framing"):
+        Queue(tmp_path)
+    assert q.path.read_bytes() == damaged
+
+
+def test_IR03_raw_lock_outside_block():
+    assert violations(SOURCE.read_text() + "\nother = obj._lock\n")

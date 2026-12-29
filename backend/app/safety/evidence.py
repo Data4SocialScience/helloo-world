@@ -29,6 +29,12 @@ def _aligned(text: str, i: int) -> bool:
     # Diagnostic only, not full grapheme segmentation.
     if i in (0, len(text)):
         return True
+    if "🇦" <= text[i] <= "🇿":
+        start = i
+        while start and "🇦" <= text[start - 1] <= "🇿":
+            start -= 1
+        if (i - start) % 2:
+            return False
     return (
         category(text[i])[0] != "M"
         and text[i] not in "\u200c\u200d"
@@ -38,7 +44,20 @@ def _aligned(text: str, i: int) -> bool:
 
 
 def _boundary(text: str, i: int) -> bool:
-    return i in (0, len(text)) or not all(category(c)[0] in "LNM" for c in text[i - 1 : i + 1])
+    def internal(c: str) -> bool:
+        return category(c) == "Cf" or c in "'\u2019"
+
+    left, right = i - 1, i
+    while left >= 0 and internal(text[left]):
+        left -= 1
+    while right < len(text) and internal(text[right]):
+        right += 1
+    return (
+        left < 0
+        or right == len(text)
+        or category(text[left])[0] not in "LNM"
+        or category(text[right])[0] not in "LNM"
+    )
 
 
 def _offsets(text: str) -> dict[int, int]:

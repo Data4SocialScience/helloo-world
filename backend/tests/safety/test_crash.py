@@ -42,7 +42,7 @@ def child(root, stage, ready):
 
 
 @pytest.mark.parametrize("stage", ["before", "after", "rewrite"])
-def test_F03_AC36_AC37_IR07_kill(tmp_path, stage):
+def test_F03_AC36_IR07_file_kill(tmp_path, stage):
     q = Queue(tmp_path)
     first = entry(1, snapshot="on")
     q.append(first)
