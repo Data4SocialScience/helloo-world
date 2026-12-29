@@ -430,8 +430,6 @@ paths:
   /api/admin/session:
     get:
       operationId: getStaffSession
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Resolve the active roster entry without a family context
       responses:
