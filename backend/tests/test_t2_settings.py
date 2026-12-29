@@ -16,13 +16,13 @@ from tests import t2_support
 from tests.t2_support import (
     APP,
     NOW,
-    STAFF,
     WORKER,
     Sample,
     allow_preview,
     change_setting,
     connect,
     drafts_allowed,
+    editorial,
     insert,
     rejected,
     scoped,
@@ -128,7 +128,7 @@ def test_T2_08_settings_change_only_through_staff_log():
                         reason="synthetic",
                         **fields,
                     )
-    with scoped(STAFF) as db:
+    with editorial() as (db, _):
         for table in rows:
             relation = sql.Identifier("content", table)
             with rejected(db, DENIED):
@@ -248,7 +248,7 @@ def withdrawn():
     """Approved synthetic content whose card and question versions are then withdrawn."""
     s = Sample()
     s.content()
-    with scoped(STAFF) as db:
+    with scoped("content_writer") as db:
         db.execute(
             "UPDATE content.card_version SET lifecycle='withdrawn' WHERE id=%s", (s.card_version,)
         )
