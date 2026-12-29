@@ -259,3 +259,108 @@ def test_F07_AC19_history_is_scoped(mode):
                     "SELECT runtime_fields FROM content.draft_revision WHERE card_version=%s",
                 ):
                     assert bool(db.execute(query, (v,)).fetchall()) is visible
+
+
+@pytest.mark.parametrize("case", ["synthetic", "placeholder", "past", "class", "held"])
+def test_F07_AC04_AC05_refusals(case):
+    with connect() as db:
+        a, _ = provision(db, "author", "publisher")
+        r, _ = provision(db, "clinical_reviewer")
+        with transaction(db, STAFF):
+            v = make_card(
+                db,
+                a,
+                synthetic=case == "synthetic",
+                placeholder=case == "placeholder",
+                content_class=4 if case == "class" else 3,
+            )
+            move(db, v, "submit")
+            bind(db, r)
+            if case == "held":
+                hold(db, v)
+            with rejected(db, DENIED if case == "class" else CHECK):
+                move(db, v, "approve", review_date="2001-01-01" if case == "past" else DUE)
+            assert guard(db, v)["state"] == "in_review"
+
+
+def test_F07_AC08_overdue_unavailable_before_worker():
+    with connect() as db:
+        v, _, _, _ = ready(db)
+        overdue(db, v)
+        with transaction(db, APP):
+            assert not db.execute(
+                "SELECT id FROM content.card_version WHERE id=%s", (v,)
+            ).fetchall()
+        with transaction(db, WORKER):
+            assert db.execute("SELECT content.expire_card(%s)", (v,)).fetchone() == (True,)
+
+
+def test_F07_AC21_preexisting_hold_survives():
+    with connect() as db:
+        v, _, r, _ = ready(db)
+        db.execute(
+            """UPDATE content.card SET serving_hold=true,reason='adverse_report'
+            WHERE id=(SELECT card FROM content.card_version WHERE id=%s)""",
+            (v,),
+        )
+        with transaction(db, STAFF):
+            bind(db, r)
+            issue = hold(db, v)
+            hold(db, v, lift=issue)
+            assert db.execute("SELECT content.blocked(%s)", (v,)).fetchone() == (True,)
+
+
+def test_F07_AC04_AC08_decision_history():
+    with connect() as db:
+        a, _ = provision(db, "author", "publisher")
+        r, _ = provision(db, "clinical_reviewer")
+        with transaction(db, STAFF):
+            v = make_card(db, a)
+            move(db, v, "submit")
+            bind(db, r)
+            move(db, v, "request_changes", reason="fixture")
+            bind(db, a)
+            move(db, v, "submit")
+            bind(db, r)
+            move(db, v, "approve", review_date=DUE)
+            bind(db, a)
+            move(db, v, "publish", SEARCH)
+            move(db, v, "withdraw", classification="error", reason="fixture")
+            bind(db, r)
+            move(db, v, "classify", classification="safety", changes_step=True, reason="fixture")
+            bind(db, a)
+            with rejected(db, DENIED):
+                move(db, v, "confirm_class", classification="safety", reason="fixture")
+            bind(db, r)
+            move(db, v, "confirm_class", classification="safety", reason="fixture")
+            assert db.execute(
+                "SELECT count(*) FROM content.withdrawal_decision WHERE card_version=%s", (v,)
+            ).fetchone() == (3,)
+        from psycopg import sql
+
+        for table in (
+            "draft_revision",
+            "review_snapshot",
+            "review_approval",
+            "withdrawal_decision",
+            "content_transition",
+            "contributor",
+        ):
+            with rejected(db, CHECK, reason="immutable_card_record"):
+                db.execute(
+                    sql.SQL("DELETE FROM content.{} WHERE card_version=%s").format(
+                        sql.Identifier(table)
+                    ),
+                    (v,),
+                )
+
+
+def test_F07_operator_prerequisites():
+    from pathlib import Path
+
+    checklist = (Path(__file__).resolve().parents[1] / "db" / "SUPABASE.md").read_text(
+        encoding="utf8"
+    )
+    for role in ("staff_lookup", "staff_provisioner", "content_writer"):
+        assert role in checklist
+    assert checklist.index("Sign-up hook:") < checklist.index("Google: on")

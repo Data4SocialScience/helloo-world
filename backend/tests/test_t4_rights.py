@@ -103,6 +103,16 @@ def test_F07_AC21_M2_clear_publish_restrict(route):
             assert db.execute("SELECT content.blocked(%s)", (version,)).fetchone() == (False,)
             move(db, version, "approve", review_date=DUE)
             bind(db, author)
+            # A later restriction invalidates even the already-approved version.
+            dependency(db, "rights", restriction(source))
+            with rejected(db, CHECK):
+                move(db, version, "publish", SEARCH)
+        with transaction(db, "migrator"):
+            with rejected(db, CHECK):
+                db.execute("SELECT content.clear_rights(%s,current_date,'','fixture')", (source,))
+            clear(db, source)
+        with transaction(db, STAFF):
+            bind(db, author)
             move(db, version, "publish", SEARCH)
             assert guard(db, version)["state"] == "published"
             with rejected(db, DENIED):
