@@ -103,3 +103,32 @@ def test_F07_AC21_source_stop_follows_words_and_splits():
                 fresh["fields"]["claims"][0]["wording"] = words
                 target = transfer(db, fresh)
                 assert db.execute("SELECT content.blocked(%s)", (target,)).fetchone() == (expected,)
+
+
+def test_F07_AC01_AC03_creation_replay_belongs_to_one_author():
+    from psycopg.types.json import Jsonb
+
+    from tests.test_t4_fixes import START
+
+    with connect() as db:
+        first, _ = provision(db, "author")
+        second, _ = provision(db, "author")
+        key = uuid4()
+        with transaction(db, STAFF):
+            bind(db, first)
+
+            def create(title):
+                return db.execute(
+                    "SELECT content.start_item('card',%s,%s,%s,%s)",
+                    (key, Jsonb(START | {"title": title}), b"a" * 32, b"b" * 32),
+                ).fetchone()[0]
+
+            vid = create("fixture")
+            assert create("fixture") == vid
+            with rejected(db, psycopg.errors.UniqueViolation):
+                create("changed")
+            lookup = "SELECT version_id FROM content.creation_receipt WHERE request_id=%s"
+            assert db.execute(lookup, (key,)).fetchone() == (vid,)
+            bind(db, second)
+            assert db.execute(lookup, (key,)).fetchone() is None
+            assert create("fixture") != vid
