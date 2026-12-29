@@ -1,0 +1,1 @@
+"""Staff-only library operations."""

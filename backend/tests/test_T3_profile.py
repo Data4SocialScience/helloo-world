@@ -359,6 +359,11 @@ def test_T3_the_operations_are_built() -> None:
         assert "x-status" not in operations[name] and "x-task" not in operations[name], name
 
 
+# Staff identities are disjoint from families. Pin every staff operation
+# explicitly and exercise its separate gate in test_t4_staff.py.
+STAFF_ONLY = {"getStaffSession", "stopCardRights"}
+
+
 def test_T3_every_family_data_operation_is_in_the_gate_table() -> None:
     """A new operation must be added to GATE (and so proved below) or to the
     exempt list here."""
@@ -367,7 +372,7 @@ def test_T3_every_family_data_operation_is_in_the_gate_table() -> None:
         for name, op in _contract_operations().items()
         if op.get("x-status") != "planned" or op.get("x-task") == "T3 PR 3"
     }
-    assert built_or_due - EXEMPT == set(GATE)
+    assert built_or_due - EXEMPT == set(GATE) | STAFF_ONLY
 
 
 def test_T3_every_served_family_data_route_is_in_the_gate_table() -> None:
@@ -376,7 +381,12 @@ def test_T3_every_served_family_data_route_is_in_the_gate_table() -> None:
     from app.api import create_app
 
     served = {r.operation_id for r in create_app().routes if isinstance(r, APIRoute)}
-    assert served - EXEMPT == set(GATE)
+    assert served - EXEMPT == set(GATE) | STAFF_ONLY
+    assert {
+        r.operation_id
+        for r in create_app().routes
+        if isinstance(r, APIRoute) and r.path.startswith("/api/admin/")
+    } == STAFF_ONLY
 
 
 @pytest.mark.parametrize("operation", NEW_OPS)

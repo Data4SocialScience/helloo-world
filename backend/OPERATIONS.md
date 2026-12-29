@@ -315,3 +315,6 @@ uv run python -m testhooks.signin token --supabase-url http://127.0.0.1:55480 --
 The first start on a new queue folder needs `--accept-queue-volume-reset` once
 (see "First deploy" above). Add `--method google` to the token command for a
 Google sign-in. The same `--user` is the same parent.
+
+### Staff connector (T4)
+Set STAFF_DATABASE_URL only to a dedicated restricted NOINHERIT login able to assume staff_runtime and no family roles. Do not reuse APP_DATABASE_URL. With no staff connector the staff API fails closed. The family API checks reserved subjects separately. Staff transactions divide the configured commit budget between lock waits and idle limits and retry a deadlock or lock timeout at most once.
