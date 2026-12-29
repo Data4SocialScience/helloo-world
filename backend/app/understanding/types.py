@@ -14,7 +14,7 @@ false). Nothing here reads the parent's words.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
 from types import MappingProxyType
@@ -115,6 +115,30 @@ class Known(_NoBool):
     def __repr__(self) -> str:
         return f"Known(origin={self.origin.value!r})"
 
+    def changed(
+        self,
+        *,
+        requires_confirmation: bool | None = None,
+        prompt_id: UUID | None = None,
+        prompt_declined: bool | None = None,
+        reoffered: bool | None = None,
+    ) -> Known:
+        """The same stated value with different bookkeeping."""
+        return Known(
+            value=self.value,
+            origin=self.origin,
+            span=self.span,
+            question_version_id=self.question_version_id,
+            prompt_id=self.prompt_id if prompt_id is None else prompt_id,
+            requires_confirmation=(
+                self.requires_confirmation
+                if requires_confirmation is None
+                else requires_confirmation
+            ),
+            prompt_declined=self.prompt_declined if prompt_declined is None else prompt_declined,
+            reoffered=self.reoffered if reoffered is None else reoffered,
+        )
+
     @property
     def is_answered_question(self) -> bool:
         return self.origin in (FactOrigin.PROMPTED_TAP, FactOrigin.PROMPTED_TEXT)
@@ -149,6 +173,20 @@ class Unclear(_NoBool):
     concern_signal: bool = False
     prompt_declined: bool = False
     reoffered: bool = False
+
+    def changed(
+        self,
+        *,
+        prompt_declined: bool | None = None,
+        reoffered: bool | None = None,
+    ) -> Unclear:
+        return Unclear(
+            reason=self.reason,
+            span=self.span,
+            concern_signal=self.concern_signal,
+            prompt_declined=self.prompt_declined if prompt_declined is None else prompt_declined,
+            reoffered=self.reoffered if reoffered is None else reoffered,
+        )
 
 
 @dataclass(frozen=True)
@@ -270,23 +308,22 @@ def _merge_safety_states(
         if same_turn and existing_concern and lowers:
             # Both ways in one message: the concern wins and the app asks.
             if isinstance(existing, Known):
-                return replace(existing, requires_confirmation=True, prompt_declined=False)
+                return existing.changed(requires_confirmation=True, prompt_declined=False)
             return existing
         if not lowers and _was_asked_again(existing):
-            return replace(incoming, reoffered=True)
+            return incoming.changed(reoffered=True)
         return incoming
 
     # 2. Skip: never erases a concern, and ends the offers.
     if isinstance(incoming, Declined):
         if existing_concern and isinstance(existing, Known):
-            return replace(
-                existing,
+            return existing.changed(
                 prompt_id=incoming.prompt_id,
                 requires_confirmation=False,
                 prompt_declined=True,
             )
         if existing_concern and isinstance(existing, Unclear):
-            return replace(existing, prompt_declined=True)
+            return existing.changed(prompt_declined=True)
         return incoming
 
     # 3. A concern in words counts at once, whatever was there before.
@@ -307,14 +344,13 @@ def _merge_safety_states(
             isinstance(existing, (Known, Unclear)) and existing.prompt_declined
         )
         if isinstance(incoming, Known):
-            return replace(
-                incoming,
+            return incoming.changed(
                 requires_confirmation=need_confirm or incoming.requires_confirmation,
                 prompt_declined=skipped,
                 reoffered=reoffered,
             )
         if isinstance(incoming, Unclear):
-            return replace(incoming, reoffered=reoffered, prompt_declined=skipped)
+            return incoming.changed(reoffered=reoffered, prompt_declined=skipped)
         return incoming
 
     # 4. A passing safe remark, or something unclear: never lowers or replaces.
@@ -324,9 +360,9 @@ def _merge_safety_states(
         )
         if same_turn and isinstance(existing, Known):
             if unclear_reply:
-                return replace(existing, requires_confirmation=True, prompt_declined=False)
+                return existing.changed(requires_confirmation=True, prompt_declined=False)
             if isinstance(incoming, Known):
-                return replace(existing, requires_confirmation=True)
+                return existing.changed(requires_confirmation=True)
         return existing
     if isinstance(incoming, Known) and incoming.is_volunteered:
         if isinstance(existing, Declined):
@@ -423,10 +459,29 @@ class IncidentFactMemory:
         self,
         scopes: dict[tuple[UUID, UUID], Mapping[str, FactState]],
     ) -> IncidentFactMemory:
+        return self._rebuilt(scopes, self.pending_child_concern)
+
+    def _rebuilt(
+        self,
+        scopes: dict[tuple[UUID, UUID], Mapping[str, FactState]],
+        pending: Mapping[str, FactState] | None,
+    ) -> IncidentFactMemory:
         current: Mapping[str, FactState] = {}
         if self.child_id is not None:
             current = scopes.get((self.child_id, self.incident_id), {})
-        return replace(self, facts=current, _scoped_facts=MappingProxyType(scopes))
+        return IncidentFactMemory(
+            conversation_id=self.conversation_id,
+            incident_id=self.incident_id,
+            child_id=self.child_id,
+            facts=current,
+            _scoped_facts=MappingProxyType(scopes),
+            pending_child_concern=pending,
+        )
+
+    def with_pending_concern(self, concern: Mapping[str, FactState]) -> IncidentFactMemory:
+        """Add a concern whose child is not yet certain."""
+        merged = {**(self.pending_child_concern or {}), **concern}
+        return self._rebuilt(self._scopes_dict(), MappingProxyType(merged))
 
     def state_of(self, fact_key: str) -> FactState:
         return self.state_for(
@@ -447,7 +502,7 @@ class IncidentFactMemory:
         if fact_key in self.pending_child_concern:
             return self.pending_child_concern[fact_key]
         if isinstance(state, Known) and state.is_answered_question:
-            return replace(state, requires_confirmation=True)
+            return state.changed(requires_confirmation=True)
         return state
 
     def void_standing_answers(self) -> IncidentFactMemory:
@@ -460,7 +515,7 @@ class IncidentFactMemory:
 
         def ended(state: FactState) -> FactState:
             if isinstance(state, Known) and state.is_answered_question:
-                return replace(state, requires_confirmation=True)
+                return state.changed(requires_confirmation=True)
             return state
 
         scopes: dict[tuple[UUID, UUID], Mapping[str, FactState]] = {
@@ -482,8 +537,7 @@ class IncidentFactMemory:
             scope = dict(scopes.get((child_id, incident_id), {}))
             scope.update(self.pending_child_concern)
             scopes[(child_id, incident_id)] = MappingProxyType(scope)
-        cleared = replace(self, pending_child_concern=None, facts={}, _scoped_facts=scopes)
-        return cleared._with_scopes(scopes)
+        return self._rebuilt(scopes, None)
 
     def mark_asked(
         self,
@@ -497,7 +551,7 @@ class IncidentFactMemory:
         state = scope.get(fact_key)
         if not isinstance(state, (Known, Unclear)):
             return self
-        scope[fact_key] = replace(state, reoffered=True)
+        scope[fact_key] = state.changed(reoffered=True)
         scopes[(child_id, incident_id)] = MappingProxyType(scope)
         return self._with_scopes(scopes)
 

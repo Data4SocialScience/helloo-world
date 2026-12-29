@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Coroutine, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from types import MappingProxyType
 from typing import Any
@@ -166,16 +166,27 @@ def _apply_safety_tier(
     if memory is not None:
         memory = memory.void_standing_answers()
     effective = {
-        key: replace(state, requires_confirmation=True)
+        key: state.changed(requires_confirmation=True)
         if isinstance(state, Known) and state.is_answered_question
         else state
         for key, state in result.effective_facts.items()
     }
-    return replace(
-        result,
-        harm_possible=True,
-        updated_incident_memory=memory,
+    return UnderstandingTurnResult(
+        call_used=result.call_used,
+        tagging_deferred=result.tagging_deferred,
+        degraded_from_call_b_failure=result.degraded_from_call_b_failure,
+        failure_reason=result.failure_reason,
+        safe_failure=result.safe_failure,
+        child_resolution=result.child_resolution,
+        prompt_resolution=result.prompt_resolution,
+        intent_route=result.intent_route,
+        moments=result.moments,
+        incident_tags=result.incident_tags,
         effective_facts=MappingProxyType(effective),
+        updated_incident_memory=memory,
+        harm_possible=True,
+        ask_which_child_for_concern=result.ask_which_child_for_concern,
+        has_parent_words=result.has_parent_words,
     )
 
 
@@ -209,12 +220,7 @@ def _merge_with_memory(
             incident_id=turn.incident_id,
             child_id=confirmed_child_id,
         )
-        prior = replace(
-            prior,
-            pending_child_concern=MappingProxyType(
-                {**(prior.pending_child_concern or {}), **pending}
-            ),
-        )
+        prior = prior.with_pending_concern(pending)
 
     # M2(a): write NO facts to any child's memory while child identity is unconfirmed.
     if confirmed_child_id is None:
@@ -242,6 +248,16 @@ def _merge_with_memory(
         if key not in effective:
             effective[key] = val
     return MappingProxyType(effective), updated
+
+
+def _ask_again(reply: PromptResolution, fact_state: FactState | None) -> PromptResolution:
+    """A reply that was not taken: the parent is asked to confirm by tap."""
+    return PromptResolution(
+        status="needs_confirmation",
+        prompt_id=reply.prompt_id,
+        fact_key=reply.fact_key,
+        fact_state=fact_state,
+    )
 
 
 def _lowers_safety(spec: FactDefinitionSpec | None, state: FactState | None) -> bool:
@@ -499,7 +515,7 @@ class UnderstandingService:
             and fact_state is not None
         ):
             if has_words and _lowers_safety(self._prompt_fact_spec(turn), fact_state):
-                prompt_res = replace(prompt_res, status="needs_confirmation", fact_state=None)
+                prompt_res = _ask_again(prompt_res, None)
             else:
                 tap_turn_facts[fact_key] = fact_state
 
@@ -689,11 +705,7 @@ class UnderstandingService:
             and prompt_res.status == "answered"
             and _lowers_safety(prompt_spec, prompt_res.fact_state)
         ):
-            prompt_res = replace(
-                prompt_res,
-                status="needs_confirmation",
-                fact_state=Unclear("ambiguous_prompt_reply"),
-            )
+            prompt_res = _ask_again(prompt_res, Unclear("ambiguous_prompt_reply"))
 
         if (
             prompt_res.status in ("answered", "declined", "needs_confirmation")
