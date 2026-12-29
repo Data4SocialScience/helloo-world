@@ -132,7 +132,22 @@ def editorial():
 
 
 def change_setting(setting, *, enabled, retention_days=None, staff=None):
-    """Append one recorded change to a database setting, as staff."""
+    """The operator records D-A. Only publishers can change D-B."""
+    if setting == "adverse_report_retention":
+        with connect() as db, transaction(db, "migrator"):
+            insert(
+                db,
+                "content.setting_change",
+                id=uuid4(),
+                setting=setting,
+                sequence=next_sequence(db, "content.setting_change", "setting", setting),
+                enabled=enabled,
+                retention_days=retention_days,
+                changed_by=staff or uuid4(),
+                changed_at=NOW,
+                reason="founder:synthetic-proof synthetic test change",
+            )
+        return
     with editorial() as (db, actor):
         insert(
             db,
