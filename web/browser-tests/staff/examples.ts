@@ -42,6 +42,8 @@ export function examples(): Detail[] {
     const held = title === "Cedar";
     const current: Summary = {
       version_id: uuid(2 * i + 2),
+      latest_version_id: uuid(2 * i + 2),
+      latest_version: 2,
       revision: 1,
       version: 2,
       hash: "b".repeat(64),
@@ -95,6 +97,8 @@ export function examples(): Detail[] {
       },
       dependent_versions: [uuid(2), uuid(8)],
       actions: [],
+      blocks: [],
+      saved_at: time,
       issues: [],
       history: [],
       contributors: [],
@@ -114,6 +118,8 @@ export function examples(): Detail[] {
       const approved = summary.state === "approved" || summary.state === "published";
       const detail: Detail = {
         summary,
+        approval_cycle: 1,
+        blocks: [],
         versions: [old, current],
         fields: {
           title,
@@ -156,6 +162,13 @@ export function examples(): Detail[] {
           {
             source_version_id: source,
             source_key: "A",
+            current: {
+              source_version_id: source,
+              rights_revision: uuid(403),
+              state: "cleared",
+              permitted_uses: ["Review"],
+            },
+            evidence_pointers: claims.map((_, index) => "/fields/claims/" + String(index) + "/evidence"),
             citation: "Practice reference A",
             url: "https://example.invalid",
             population: "Population A",
@@ -225,6 +238,14 @@ export function examples(): Detail[] {
           ...first,
           source_version_id: uuid(405),
           source_key: "B",
+          current: {
+            source_version_id: uuid(405),
+            rights_revision: uuid(406),
+            state: "restricted",
+            permitted_uses: [],
+          },
+          rights_revision: uuid(406),
+          evidence_pointers: ["/situation/evidence/0"],
           citation: "Situation reference B",
           flag: "Restricted",
           permitted_uses: [],
