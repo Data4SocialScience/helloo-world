@@ -129,7 +129,7 @@ class DerivedTagSet:
     scope_kind: str
     is_app_suggestion: bool = True
     parent_override: bool = False
-    parent_override_area: str | None = None
+    parent_override_area: str | None = field(default=None, repr=False)
     provenance: Provenance | None = None
 
 
@@ -237,22 +237,43 @@ def recompute_tags_for_codebook(
     spiritual_opt_in: bool,
     source_text_expired: bool,
 ) -> DerivedTagSet:
-    # DECISION_PENDING: P14 - whether source_text_expired is True or False, pure
-    # codebook recomputation re-derives facets/areas from the frozen event_code
-    # and closed-list facts without calling a model; parent overrides survive (D34).
+    # DECISION_PENDING: P14 - pure codebook recomputation re-derives facets/areas
+    # from the frozen event_code and closed-list facts without calling a model;
+    # retired event codes retain their historical event_code rather than dropping
+    # to None, and parent overrides always survive (D34).
     _ = source_text_expired
-    recomputed = derive_tags(
-        codebook=new_codebook,
-        proposed_event_code=existing.event_code,
-        verified_facts=stored_closed_list_facts,
-        spiritual_opt_in=spiritual_opt_in,
-        explicit_spiritual_meaning=False,
-        provenance=existing.provenance,
-    )
+    if existing.event_code is not None and existing.event_code not in new_codebook.events:
+        recomputed = DerivedTagSet(
+            codebook_version=new_codebook.codebook_version,
+            abstained=True,
+            event_code=existing.event_code,
+            canonical_event_code=existing.canonical_event_code,
+            facets=(),
+            areas=(),
+            scope_kind=existing.scope_kind,
+            is_app_suggestion=True,
+            parent_override=False,
+            parent_override_area=None,
+            provenance=existing.provenance,
+        )
+    else:
+        recomputed = derive_tags(
+            codebook=new_codebook,
+            proposed_event_code=existing.event_code,
+            verified_facts=stored_closed_list_facts,
+            spiritual_opt_in=spiritual_opt_in,
+            explicit_spiritual_meaning=False,
+            provenance=existing.provenance,
+        )
     if existing.parent_override:
+        chosen = (
+            existing.parent_override_area
+            if existing.parent_override_area in new_codebook.areas
+            else None
+        )
         return apply_parent_area_override(
             recomputed,
-            chosen_area=existing.parent_override_area,
+            chosen_area=chosen,
             codebook=new_codebook,
         )
     return recomputed

@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Literal
 from uuid import UUID
 
 from app.children import age_months, band
-from app.understanding.spans import find_whole_word_alias
+from app.understanding.spans import find_whole_word_alias, locate_span
 
 ChildOutcome = Literal[
     "resolved",
@@ -21,6 +23,84 @@ ChildOutcome = Literal[
 ]
 
 _BAND_LABELS: tuple[Literal["5-8", "9-11", "12-15"], ...] = ("5-8", "9-11", "12-15")
+_DIGIT_RE = re.compile(r"\d+")
+_WORD_SPLIT_RE = re.compile(r"[^\s.!?,;:\u061f\u06d4\u060c\u061b\"'()\[\]-]+")
+
+_NON_AGE_DURATION_UNITS = frozenset(
+    {
+        "minute",
+        "minutes",
+        "min",
+        "mins",
+        "hour",
+        "hours",
+        "hr",
+        "hrs",
+        "second",
+        "seconds",
+        "ghanta",
+        "ghante",
+        "\u0645\u0646\u0679",
+        "\u06af\u06be\u0646\u0679\u06c1",
+        "\u06af\u06be\u0646\u0679\u06d2",
+    }
+)
+
+_NUMBER_WORDS: dict[str, int] = {
+    "zero": 0,
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "eleven": 11,
+    "twelve": 12,
+    "thirteen": 13,
+    "fourteen": 14,
+    "fifteen": 15,
+    "sixteen": 16,
+    "seventeen": 17,
+    "eighteen": 18,
+    "ek": 1,
+    "do": 2,
+    "teen": 3,
+    "char": 4,
+    "chaar": 4,
+    "paanch": 5,
+    "panch": 5,
+    "chhe": 6,
+    "saat": 7,
+    "aath": 8,
+    "nau": 9,
+    "das": 10,
+    "gyarah": 11,
+    "barah": 12,
+    "terah": 13,
+    "chaudah": 14,
+    "pandrah": 15,
+    "solah": 16,
+    "\u0627\u06cc\u06a9": 1,
+    "\u062f\u0648": 2,
+    "\u062a\u06cc\u0646": 3,
+    "\u0686\u0627\u0631": 4,
+    "\u067e\u0627\u0646\u0686": 5,
+    "\u0686\u06be": 6,
+    "\u0633\u0627\u062a": 7,
+    "\u0622\u0679\u06be": 8,
+    "\u0646\u0648": 9,
+    "\u062f\u0633": 10,
+    "\u06af\u06cc\u0627\u0631\u06c1": 11,
+    "\u0628\u0627\u0631\u06c1": 12,
+    "\u062a\u06cc\u0631\u06c1": 13,
+    "\u0686\u0648\u062f\u06c1": 14,
+    "\u067e\u0646\u062f\u0631\u06c1": 15,
+    "\u0633\u0648\u0644\u06c1": 16,
+}
 
 
 @dataclass(frozen=True)
@@ -62,6 +142,25 @@ class ChildResolution:
     participants: tuple[ParticipantEntry, ...] = ()
     open_age_conflict_prompt: bool = False
     offer_add_child_notice: bool = False
+
+
+def verify_stated_age_span(count: int, span: str, message: str) -> bool:
+    """Verify both that `span` is verbatim in `message` and that the quoted
+    slice actually expresses `count` as an age rather than an unrelated phrase."""
+    loc = locate_span(span, message)
+    if loc.span is None:
+        return False
+    quoted = unicodedata.normalize("NFC", message[loc.span.start : loc.span.end])
+    words = [tok.casefold() for tok in _WORD_SPLIT_RE.findall(quoted)]
+    if any(tok in _NON_AGE_DURATION_UNITS for tok in words):
+        return False
+    for raw_num in _DIGIT_RE.findall(quoted):
+        try:
+            if int(raw_num) == count:
+                return True
+        except ValueError:
+            continue
+    return any(_NUMBER_WORDS.get(tok) == count for tok in words)
 
 
 def _dedup_participants(

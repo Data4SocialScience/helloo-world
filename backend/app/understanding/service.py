@@ -27,6 +27,7 @@ from app.understanding.child import (
     ParticipantEntry,
     StatedAgeCheck,
     resolve_child,
+    verify_stated_age_span,
 )
 from app.understanding.codebook import (
     CodebookSnapshot,
@@ -50,13 +51,17 @@ from app.understanding.prompts_reply import (
     TapReply,
     resolve_prompt_reply,
 )
-from app.understanding.spans import locate_span
 from app.understanding.types import (
     FactState,
     IncidentFactMemory,
+    Known,
     SafetyClearance,
+    Unclear,
     Unknown,
+    merge_fact_states,
 )
+
+_CONFIRMED_CHILD_OUTCOMES = frozenset({"resolved", "age_conflict_cross_band"})
 
 
 @dataclass(frozen=True)
@@ -144,30 +149,54 @@ def _consume_task_result(done: asyncio.Task[UnderstandingTurnResult]) -> None:
         done.exception()
 
 
+def _confirmed_child_id(child_res: ChildResolution) -> UUID | None:
+    if child_res.outcome in _CONFIRMED_CHILD_OUTCOMES and child_res.active_child is not None:
+        return child_res.active_child.child_id
+    return None
+
+
 def _merge_with_memory(
     turn: TurnUnderstandingInput,
-    active_child_id: UUID | None,
+    confirmed_child_id: UUID | None,
     turn_facts: Mapping[str, FactState],
 ) -> tuple[Mapping[str, FactState], IncidentFactMemory | None]:
-    if active_child_id is None:
-        return MappingProxyType(dict(turn_facts)), turn.prior_incident_memory
+    # M2(a): write NO facts to any child's memory while child identity is unconfirmed.
+    if confirmed_child_id is None:
+        effective_unconfirmed = {
+            key: turn_facts.get(key, Unknown("not_stated")) for key in turn.fact_registry
+        }
+        return MappingProxyType(effective_unconfirmed), turn.prior_incident_memory
 
     seed = turn.prior_incident_memory or IncidentFactMemory(
         conversation_id=turn.conversation_id,
         incident_id=turn.incident_id,
-        child_id=active_child_id,
+        child_id=confirmed_child_id,
     )
     updated = seed.merge_turn(
         turn_facts,
         active_conversation_id=turn.conversation_id,
         active_incident_id=turn.incident_id,
-        active_child_id=active_child_id,
+        active_child_id=confirmed_child_id,
+        fact_registry=turn.fact_registry,
     )
     effective: dict[str, FactState] = {key: updated.state_of(key) for key in turn.fact_registry}
     for key, val in updated.facts.items():
         if key not in effective:
             effective[key] = val
     return MappingProxyType(effective), updated
+
+
+def _has_verified_spiritual_meaning(
+    fact_registry: Mapping[str, FactDefinitionSpec],
+    facts: Mapping[str, FactState],
+) -> bool:
+    for key, spec in fact_registry.items():
+        if not spec.marks_spiritual_meaning:
+            continue
+        state = facts.get(key)
+        if isinstance(state, Known) and state.value is True:
+            return True
+    return False
 
 
 def _provenance_for(
@@ -209,6 +238,13 @@ class UnderstandingService:
             return self._resolve_direct_tap(turn)
 
         available_for_b = budget.time_left() - self.budgets.downstream_reserve_s
+        if available_for_b < self.budgets.fast_b_min_budget_s:
+            safe_code = SafeFailure.X13 if budget.time_left() <= 0 else SafeFailure.X04
+            return self._degrade_on_failure(
+                turn,
+                Call.B_FAST,
+                CallFailed(Call.B_FAST, FailureReason.TIMEOUT, safe_code, ()),
+            )
         if available_for_b >= self.budgets.full_b_min_budget_s:
             chosen_call = Call.B
             tagging_deferred = False
@@ -216,7 +252,7 @@ class UnderstandingService:
             chosen_call = Call.B_FAST
             tagging_deferred = True
 
-        time_limit_s = min(self.budgets.input_budget_s, max(0.0, available_for_b))
+        time_limit_s = min(self.budgets.input_budget_s, available_for_b)
 
         ref_to_id = {
             f"CHILD_{index}": profile.child_id
@@ -262,6 +298,11 @@ class UnderstandingService:
             ref_to_id=ref_to_id,
         )
 
+    def _prompt_fact_spec(self, turn: TurnUnderstandingInput) -> FactDefinitionSpec | None:
+        if turn.open_prompt is not None and turn.open_prompt.fact_key is not None:
+            return turn.fact_registry.get(turn.open_prompt.fact_key)
+        return None
+
     def _resolve_direct_tap(self, turn: TurnUnderstandingInput) -> UnderstandingTurnResult:
         child_res = resolve_child(
             children=turn.children,
@@ -275,19 +316,16 @@ class UnderstandingService:
             bands=turn.bands,
             age_prompt_already_asked_for=turn.age_prompt_already_asked_for,
         )
-        active_cid = (
-            child_res.active_child.child_id
-            if child_res.active_child is not None
-            else turn.selected_child_id
-        )
+        confirmed_cid = _confirmed_child_id(child_res)
         prompt_res = resolve_prompt_reply(
             open_prompt=turn.open_prompt,
             active_conversation_id=turn.conversation_id,
-            active_child_id=active_cid,
+            active_child_id=confirmed_cid,
             now=turn.received_at,
             tap=turn.tap,
             free_text_proposal=None,
             message=turn.message,
+            fact_spec=self._prompt_fact_spec(turn),
         )
         turn_facts: dict[str, FactState] = {
             key: Unknown("not_stated") for key in turn.fact_registry
@@ -299,7 +337,7 @@ class UnderstandingService:
         ):
             turn_facts[prompt_res.fact_key] = prompt_res.fact_state
 
-        effective, memory = _merge_with_memory(turn, active_cid, turn_facts)
+        effective, memory = _merge_with_memory(turn, confirmed_cid, turn_facts)
         route = route_intents(
             proposed_intents=(PilotIntent.REPLY_TO_PROMPT.value,),
             language_status="english",
@@ -338,29 +376,38 @@ class UnderstandingService:
             bands=turn.bands,
             age_prompt_already_asked_for=turn.age_prompt_already_asked_for,
         )
-        active_cid = (
-            child_res.active_child.child_id
-            if child_res.active_child is not None
-            else turn.selected_child_id
-        )
+        confirmed_cid = _confirmed_child_id(child_res)
         prompt_res = resolve_prompt_reply(
             open_prompt=turn.open_prompt,
             active_conversation_id=turn.conversation_id,
-            active_child_id=active_cid,
+            active_child_id=confirmed_cid,
             now=turn.received_at,
             tap=turn.tap,
             free_text_proposal=None,
             message=turn.message,
+            fact_spec=self._prompt_fact_spec(turn),
         )
-        unknown_facts: dict[str, FactState] = {
-            key: Unknown("call_failed") for key in turn.fact_registry
-        }
+        # M1: merge deterministic taps into memory and preserve everything already known!
+        tap_turn_facts: dict[str, FactState] = {}
         if (
             prompt_res.status in ("answered", "declined")
             and prompt_res.fact_key is not None
             and prompt_res.fact_state is not None
         ):
-            unknown_facts[prompt_res.fact_key] = prompt_res.fact_state
+            tap_turn_facts[prompt_res.fact_key] = prompt_res.fact_state
+
+        merged_effective, updated_memory = _merge_with_memory(
+            turn,
+            confirmed_cid,
+            tap_turn_facts,
+        )
+        effective_on_fail: dict[str, FactState] = {}
+        for key in turn.fact_registry:
+            remembered = merged_effective.get(key, Unknown("not_stated"))
+            if isinstance(remembered, Unknown) and remembered.reason == "not_stated":
+                effective_on_fail[key] = Unknown("call_failed")
+            else:
+                effective_on_fail[key] = remembered
 
         route = route_intents(
             proposed_intents=(PilotIntent.UNCLEAR.value,),
@@ -378,8 +425,8 @@ class UnderstandingService:
             intent_route=route,
             moments=(),
             incident_tags=(),
-            effective_facts=MappingProxyType(unknown_facts),
-            updated_incident_memory=turn.prior_incident_memory,
+            effective_facts=MappingProxyType(effective_on_fail),
+            updated_incident_memory=updated_memory,
         )
 
     def _post_process_success(
@@ -415,8 +462,10 @@ class UnderstandingService:
             StatedAgeCheck(
                 unit=first_inc.stated_age.unit,
                 count=first_inc.stated_age.count,
-                span_verified=(
-                    locate_span(first_inc.stated_age.span, turn.message).span is not None
+                span_verified=verify_stated_age_span(
+                    first_inc.stated_age.count,
+                    first_inc.stated_age.span,
+                    turn.message,
                 ),
             )
             if first_inc is not None and first_inc.stated_age is not None
@@ -436,11 +485,7 @@ class UnderstandingService:
             bands=turn.bands,
             age_prompt_already_asked_for=turn.age_prompt_already_asked_for,
         )
-        active_cid = (
-            child_res.active_child.child_id
-            if child_res.active_child is not None
-            else turn.selected_child_id
-        )
+        confirmed_cid = _confirmed_child_id(child_res)
 
         free_proposal = (
             FreeTextPromptProposal(
@@ -454,11 +499,12 @@ class UnderstandingService:
         prompt_res = resolve_prompt_reply(
             open_prompt=turn.open_prompt,
             active_conversation_id=turn.conversation_id,
-            active_child_id=active_cid,
+            active_child_id=confirmed_cid,
             now=turn.received_at,
             tap=turn.tap,
             free_text_proposal=free_proposal,
             message=turn.message,
+            fact_spec=self._prompt_fact_spec(turn),
         )
 
         corr = intent_out.correction
@@ -490,6 +536,11 @@ class UnderstandingService:
                     if p.child_ref in ref_to_id
                 ),
                 event_time_span=inc.event_time_span,
+                primary_child_id=(
+                    ref_to_id.get(inc.primary_child_ref)
+                    if inc.primary_child_ref is not None
+                    else None
+                ),
             )
             for inc in moment_out.incidents
         )
@@ -500,6 +551,8 @@ class UnderstandingService:
             reporter_id=turn.reporter_id,
             reported_at=turn.received_at,
             prompted=(prompt_res.status == "answered"),
+            active_child_id=confirmed_cid,
+            active_age_band=child_res.active_age_band,
         )
 
         turn_facts = dict(extracted.card_facts)
@@ -508,9 +561,37 @@ class UnderstandingService:
             and prompt_res.fact_key is not None
             and prompt_res.fact_state is not None
         ):
-            turn_facts[prompt_res.fact_key] = prompt_res.fact_state
+            fkey = prompt_res.fact_key
+            pstate = prompt_res.fact_state
+            fspec = turn.fact_registry.get(fkey)
+            extracted_state = turn_facts.get(fkey)
+            if fspec is not None and fspec.is_safety_critical:
+                # B2: combine same-turn extraction and prompt reply through the
+                # unified transition function so a lowering reply never overwrites
+                # a same-turn concern ("no. but he got hurt").
+                combined_same_turn = merge_fact_states(
+                    extracted_state,
+                    pstate,
+                    fspec,
+                    same_turn=True,
+                )
+                turn_facts[fkey] = combined_same_turn
+                if (
+                    isinstance(combined_same_turn, Known)
+                    and combined_same_turn.requires_confirmation
+                ) or (
+                    isinstance(combined_same_turn, Unclear) and combined_same_turn.concern_signal
+                ):
+                    prompt_res = PromptResolution(
+                        status="needs_confirmation",
+                        prompt_id=prompt_res.prompt_id,
+                        fact_key=fkey,
+                        fact_state=combined_same_turn,
+                    )
+            else:
+                turn_facts[fkey] = pstate
 
-        effective, memory = _merge_with_memory(turn, active_cid, turn_facts)
+        effective, memory = _merge_with_memory(turn, confirmed_cid, turn_facts)
 
         tag_by_index: dict[int, str | None] = {}
         tag_prov = _provenance_for(result.provenance, Task.PROPOSE_TAGS)
@@ -520,12 +601,14 @@ class UnderstandingService:
             for item in tag_out.tags:
                 tag_by_index[item.incident_index] = item.event_type
 
+        explicit_spiritual = _has_verified_spiritual_meaning(turn.fact_registry, effective)
         derived_tags = tuple(
             derive_tags(
                 codebook=turn.codebook,
                 proposed_event_code=None if tagging_deferred else tag_by_index.get(idx),
                 verified_facts=effective,
                 spiritual_opt_in=turn.spiritual_opt_in,
+                explicit_spiritual_meaning=explicit_spiritual,
                 provenance=tag_prov,
             )
             for idx in range(len(extracted.moments))
@@ -560,6 +643,9 @@ class UnderstandingService:
         safety: SafetyClearance | None = None,
         explicit_spiritual_meaning: bool = False,
     ) -> DerivedTagSet:
+        if not isinstance(safety, SafetyClearance) or safety.cleared is not True:
+            raise ValueError("standalone tagging requires a valid SafetyClearance")
+
         if source_text_expired or message is None:
             if existing_tags is not None:
                 return recompute_tags_for_codebook(
@@ -574,6 +660,7 @@ class UnderstandingService:
                 proposed_event_code=None,
                 verified_facts=verified_facts,
                 spiritual_opt_in=spiritual_opt_in,
+                explicit_spiritual_meaning=explicit_spiritual_meaning,
             )
 
         lists = ClosedLists(event_types=frozenset(codebook.events.keys()))
@@ -591,6 +678,7 @@ class UnderstandingService:
                 proposed_event_code=None,
                 verified_facts=verified_facts,
                 spiritual_opt_in=spiritual_opt_in,
+                explicit_spiritual_meaning=explicit_spiritual_meaning,
                 provenance=_provenance_for(llm_result.provenance, Task.PROPOSE_TAGS),
             )
             if existing_tags is not None and existing_tags.parent_override:
@@ -616,6 +704,7 @@ class UnderstandingService:
             proposed_event_code=proposed,
             verified_facts=verified_facts,
             spiritual_opt_in=spiritual_opt_in,
+            explicit_spiritual_meaning=explicit_spiritual_meaning,
             provenance=_provenance_for(llm_result.provenance, Task.PROPOSE_TAGS),
         )
         if existing_tags is not None and existing_tags.parent_override:

@@ -7,6 +7,7 @@ understanding output is released without an explicit SafetyClearance token.
 
 from app.understanding.types import (
     CardConditionSpec,
+    ConcernSpecProtocol,
     ConditionOutcome,
     Contradicted,
     Declined,
@@ -21,10 +22,12 @@ from app.understanding.types import (
     Unknown,
     evaluate_condition_fact,
     may_ask_clarification,
+    merge_fact_states,
 )
 
 __all__ = [
     "CardConditionSpec",
+    "ConcernSpecProtocol",
     "ConditionOutcome",
     "Contradicted",
     "Declined",
@@ -39,4 +42,5 @@ __all__ = [
     "Unknown",
     "evaluate_condition_fact",
     "may_ask_clarification",
+    "merge_fact_states",
 ]

@@ -62,6 +62,7 @@ from app.understanding.types import (
     Unknown,
     evaluate_condition_fact,
     may_ask_clarification,
+    merge_fact_states,
 )
 from testhooks.fake_llm import Delay, FakeLLM, Raw
 from tests.t5_support import client_for
@@ -1443,6 +1444,29 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
         evaluate_condition_fact(Known("home", FactOrigin.PROMPTED_TAP), exists_cond).predicate
         is TriBool.TRUE
     )
+
+    # Same-turn merge_fact_states when an answered safe reply meets an extracted concern,
+    # and Unclear/Contradicted preserved across a silent/junk turn:
+    harm_spec = synthetic_fact_registry["harm_reported"]
+    same_turn_merged = merge_fact_states(
+        Known(True, FactOrigin.VOLUNTEERED, SpanRange(0, 4)),
+        Known(
+            False,
+            FactOrigin.PROMPTED_TEXT,
+            SpanRange(5, 7),
+            question_version_id=QUESTION_VER_HARM,
+            prompt_id=PROMPT_ID,
+        ),
+        harm_spec,
+        same_turn=True,
+    )
+    assert evaluate_condition_fact(same_turn_merged, SAFETY_HARM_COND).card_effect == "exclude"
+    assert may_ask_clarification(same_turn_merged, SAFETY_HARM_COND) is True
+    assert merge_fact_states(
+        Unclear("model_uncertain", SpanRange(0, 4)),
+        Unknown("not_stated"),
+        harm_spec,
+    ) == Unclear("model_uncertain", SpanRange(0, 4))
 
     # 2. Ordinary fact memory preservation on not_stated turn & answered-vs-volunteered conflict:
     mem = IncidentFactMemory(CONVERSATION_ID, INCIDENT_ID, CHILD_KIT_ID)

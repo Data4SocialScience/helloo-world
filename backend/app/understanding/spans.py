@@ -1,4 +1,5 @@
-"""Script-aware verbatim span location and negation-clipping checks."""
+"""Script-aware verbatim span location, clause-bounded negation-clipping checks,
+and hedge/question/wish/reported-speech detectors."""
 
 from __future__ import annotations
 
@@ -20,12 +21,11 @@ MatchKind = Literal[
 _ZWNJ = "\u200c"
 _ZWJ = "\u200d"
 
-_CLAUSE_SPLIT = frozenset(".!?,;:\u06d4\u060c\u061b\n")
-_WORD_RE = re.compile(r"[^\s.!?,;:\u06d4\u060c\u061b\"'()\[\]]+")
+_CLAUSE_SPLIT = frozenset(".!?,;:\u061f\u06d4\u060c\u061b\n")
+_WORD_RE = re.compile(r"[^\s.!?,;:\u061f\u06d4\u060c\u061b\"'()\[\]]+")
 
-_PRE_NEGATION_TOKENS = frozenset(
+_ENGLISH_PRE_NEGATIONS = frozenset(
     {
-        "no",
         "not",
         "never",
         "nobody",
@@ -52,6 +52,11 @@ _PRE_NEGATION_TOKENS = frozenset(
         "cant",
         "can't",
         "can\u2019t",
+    }
+)
+
+_URDU_PRE_NEGATIONS = frozenset(
+    {
         "nahi",
         "nahin",
         "nai",
@@ -61,13 +66,15 @@ _PRE_NEGATION_TOKENS = frozenset(
         "mat",
         "bina",
         "baghair",
-        "نہیں",
-        "نہ",
-        "مت",
-        "بغیر",
+        "\u0646\u06c1\u06cc\u06ba",
+        "\u0646\u06c1",
+        "\u0645\u062a",
+        "\u0628\u063a\u06cc\u0631",
     }
 )
 
+# Conversational tag "na" / idiom "نہ جانے" are excluded from post-negation;
+# post-verbal Urdu/Roman-Urdu negation uses nahi/nahin/نہیں/مت/بغیر.
 _POST_NEGATION_TOKENS = frozenset(
     {
         "nahi",
@@ -75,15 +82,49 @@ _POST_NEGATION_TOKENS = frozenset(
         "nai",
         "nhi",
         "nhn",
-        "na",
         "mat",
         "baghair",
-        "نہیں",
-        "نہ",
-        "مت",
-        "بغیر",
+        "\u0646\u06c1\u06cc\u06ba",
+        "\u0645\u062a",
+        "\u0628\u063a\u06cc\u0631",
     }
 )
+
+_ALL_NEGATION_WORDS = _ENGLISH_PRE_NEGATIONS | _URDU_PRE_NEGATIONS | frozenset({"no"})
+
+_CLAUSE_CONJUNCTIONS = frozenset(
+    {
+        "and",
+        "but",
+        "yet",
+        "so",
+        "aur",
+        "magar",
+        "lekin",
+        "phir",
+        "\u0627\u0648\u0631",
+        "\u0645\u06af\u0631",
+        "\u0644\u06cc\u06a9\u0646",
+        "\u067e\u06be\u0631",
+    }
+)
+
+_SUBJECT_PRONOUNS = frozenset({"i", "he", "she", "they", "we"})
+
+_LOCATIVE_POSTPOSITIONS = frozenset(
+    {
+        "par",
+        "mein",
+        "pe",
+        "baad",
+        "\u067e\u0631",
+        "\u0645\u06cc\u06ba",
+        "\u067e\u06c1",
+        "\u0628\u0639\u062f",
+    }
+)
+
+_COMPLEMENTIZERS = frozenset({"that", "ke", "keh", "ki", "\u06a9\u06c1"})
 
 _BARE_POLARITY_TOKENS = frozenset(
     {
@@ -98,10 +139,92 @@ _BARE_POLARITY_TOKENS = frozenset(
         "haan",
         "han",
         "ji",
-        "نہیں",
-        "نہ",
-        "ہاں",
-        "جی",
+        "\u0646\u06c1\u06cc\u06ba",
+        "\u0646\u06c1",
+        "\u06c1\u0627\u06ba",
+        "\u062c\u06cc",
+    }
+)
+
+_HEDGE_WORDS = frozenset(
+    {
+        "maybe",
+        "perhaps",
+        "possibly",
+        "unsure",
+        "uncertain",
+        "might",
+        "probably",
+        "whether",
+        "shayad",
+        "shayed",
+        "\u0634\u0627\u06cc\u062f",
+    }
+)
+
+_HEDGE_PHRASES = (
+    "not sure",
+    "no idea",
+    "don't know",
+    "don\u2019t know",
+    "dont know",
+    "do not know",
+    "if anyone",
+    "nahi pata",
+    "nahin pata",
+    "pata nahi",
+    "pata nahin",
+    "maloom nahi",
+    "nahi maloom",
+    "\u067e\u062a\u0627 \u0646\u06c1\u06cc\u06ba",
+    "\u067e\u062a\u06c1 \u0646\u06c1\u06cc\u06ba",
+    "\u0645\u0639\u0644\u0648\u0645 \u0646\u06c1\u06cc\u06ba",
+    "ho sakta",
+    "\u06c1\u0648 \u0633\u06a9\u062a\u0627",
+)
+
+_QUESTION_LEAD_WORDS = frozenset(
+    {
+        "was",
+        "were",
+        "did",
+        "is",
+        "are",
+        "do",
+        "does",
+        "kya",
+        "\u06a9\u06cc\u0627",
+    }
+)
+
+_WISH_WORDS = frozenset(
+    {
+        "wish",
+        "wished",
+        "kash",
+        "kaash",
+        "\u06a9\u0627\u0634",
+    }
+)
+
+_HEARSAY_WORDS = frozenset(
+    {
+        "said",
+        "says",
+        "told",
+        "claims",
+        "claimed",
+        "kaha",
+        "kehta",
+        "kehti",
+        "bola",
+        "boli",
+        "bataya",
+        "\u06a9\u06c1\u0627",
+        "\u06a9\u06c1\u062a\u0627",
+        "\u06a9\u06c1\u062a\u06cc",
+        "\u0628\u062a\u0627\u06cc\u0627",
+        "\u0628\u0648\u0644\u0627",
     }
 )
 
@@ -185,8 +308,6 @@ def _cuts_boundary(text: str, at: int) -> bool:
 
 
 def _nfc_with_offsets(message: str) -> tuple[str, dict[int, int]]:
-    """Normalize starter+mark clusters to NFC while mapping cluster boundaries
-    back to original message indices."""
     nfc_parts: list[str] = []
     nfc_to_orig: dict[int, int] = {0: 0}
     nfc_len = 0
@@ -251,29 +372,133 @@ def _tokens(text: str) -> list[str]:
     return [tok.casefold() for tok in _WORD_RE.findall(unicodedata.normalize("NFC", text))]
 
 
-def _is_negation_word(token: str) -> bool:
-    return token in _PRE_NEGATION_TOKENS or token.endswith(("n't", "n\u2019t"))
+def _is_any_negation(token: str) -> bool:
+    return token in _ALL_NEGATION_WORDS or token.endswith(("n't", "n\u2019t"))
 
 
-def has_clipped_negation(message: str, span: SpanRange) -> bool:
-    quoted = message[span.start : span.end]
-    quoted_tokens = _tokens(quoted)
-    if any(_is_negation_word(tok) for tok in quoted_tokens):
-        return False
+def _is_english_pre_negation(token: str) -> bool:
+    return token in _ENGLISH_PRE_NEGATIONS or token.endswith(("n't", "n\u2019t"))
 
+
+def has_negation_in_span(text: str) -> bool:
+    return any(_is_any_negation(tok) for tok in _tokens(text))
+
+
+def has_double_negation_in_span(text: str) -> bool:
+    return sum(1 for tok in _tokens(text) if _is_any_negation(tok)) >= 2
+
+
+def _clause_bounds(message: str, span: SpanRange) -> tuple[int, int]:
     clause_start = span.start
     while clause_start > 0 and message[clause_start - 1] not in _CLAUSE_SPLIT:
         clause_start -= 1
     clause_end = span.end
     while clause_end < len(message) and message[clause_end] not in _CLAUSE_SPLIT:
         clause_end += 1
+    return clause_start, clause_end
 
-    before_tokens = _tokens(message[clause_start : span.start])[-4:]
-    if any(_is_negation_word(tok) for tok in before_tokens):
+
+def _trim_before_at_subclause(raw_before: list[str]) -> list[str]:
+    trimmed = list(raw_before)
+    for idx in range(len(trimmed) - 1, -1, -1):
+        if trimmed[idx] in _CLAUSE_CONJUNCTIONS:
+            trimmed = trimmed[idx + 1 :]
+            break
+    # Unmarked second English clause after a negated predicate ("He is not ok he got hurt"):
+    for idx in range(1, len(trimmed)):
+        if trimmed[idx] in _SUBJECT_PRONOUNS and any(
+            _is_any_negation(t) for t in trimmed[: idx - 1]
+        ):
+            trimmed = trimmed[idx:]
+            break
+    return trimmed
+
+
+def _trim_after_at_subclause(raw_after: list[str]) -> list[str]:
+    for idx, tok in enumerate(raw_after):
+        if tok in _CLAUSE_CONJUNCTIONS:
+            return raw_after[:idx]
+    return raw_after
+
+
+def has_clipped_negation(message: str, span: SpanRange) -> bool:
+    quoted = message[span.start : span.end]
+    quoted_tokens = _tokens(quoted)
+    clause_start, clause_end = _clause_bounds(message, span)
+
+    before_all = _trim_before_at_subclause(_tokens(message[clause_start : span.start]))
+    before_window = before_all[-4:]
+
+    # 1. English pre-verbal negations within 4 preceding tokens of the sub-clause:
+    if any(_is_english_pre_negation(tok) for tok in before_window):
         return True
 
-    after_tokens = _tokens(message[span.end : clause_end])[:3]
-    return any(tok in _POST_NEGATION_TOKENS for tok in after_tokens)
+    # 2. English determiner "no" within 2 preceding tokens ("no harm", "no visible hurt"),
+    #    never across an earlier separate noun ("no nap today tantrum at home"):
+    if "no" in before_window[-2:]:
+        return True
+
+    # 3. Urdu / Roman Urdu pre-negation: governs either an embedded complementizer
+    #    ("یہ سچ نہیں کہ [کسی کو چوٹ نہیں لگی]") or the immediately following verb/noun,
+    #    excluding postpositional locatives after an already-negated verb ("sunta nahi [ghar par]"):
+    if (
+        len(before_window) >= 2
+        and before_window[-2] in _URDU_PRE_NEGATIONS
+        and before_window[-1] in _COMPLEMENTIZERS
+    ):
+        return True
+    if before_window and before_window[-1] in _URDU_PRE_NEGATIONS:
+        is_locative_adjunct_after_verb = len(before_all) >= 2 and any(
+            tok in _LOCATIVE_POSTPOSITIONS for tok in quoted_tokens
+        )
+        if not is_locative_adjunct_after_verb:
+            return True
+
+    # 4. Post-verbal Urdu / Roman Urdu negation: if the span already closes with a
+    #    locative postposition ("گھر پر", "ghar par"), negation only governs the
+    #    locative when immediately following it ("گھر پر نہیں"), not across a
+    #    separate direct object ("گھر پر کھانا نہیں کھایا").
+    after_all = _trim_after_at_subclause(_tokens(message[span.end : clause_end]))
+    if quoted_tokens and quoted_tokens[-1] in _LOCATIVE_POSTPOSITIONS:
+        after_window = after_all[:1]
+    else:
+        after_window = after_all[:3]
+    return any(tok in _POST_NEGATION_TOKENS for tok in after_window)
+
+
+def has_question_or_hedge(message: str, span: SpanRange) -> bool:
+    clause_start, clause_end = _clause_bounds(message, span)
+    if clause_end < len(message) and message[clause_end] in ("?", "\u061f"):
+        return True
+
+    sub_before = _trim_before_at_subclause(_tokens(message[clause_start : span.start]))
+    sub_span = _tokens(message[span.start : span.end])
+    sub_after = _trim_after_at_subclause(_tokens(message[span.end : clause_end]))
+    sub_tokens = sub_before + sub_span + sub_after
+    if not sub_tokens:
+        return False
+
+    if sub_tokens[0] in _QUESTION_LEAD_WORDS:
+        return True
+    if any(tok in _HEDGE_WORDS for tok in sub_tokens):
+        return True
+    joined = " ".join(sub_tokens)
+    return any(phrase in joined for phrase in _HEDGE_PHRASES)
+
+
+def has_wish_or_hearsay(message: str, span: SpanRange) -> bool:
+    clause_start, clause_end = _clause_bounds(message, span)
+    sub_before = _trim_before_at_subclause(_tokens(message[clause_start : span.start]))
+    sub_span = _tokens(message[span.start : span.end])
+    sub_after = _trim_after_at_subclause(_tokens(message[span.end : clause_end]))
+    sub_tokens = sub_before + sub_span + sub_after
+
+    if any(tok in _WISH_WORDS for tok in sub_tokens):
+        return True
+    joined = " ".join(sub_tokens)
+    if "if only" in joined:
+        return True
+    return any(tok in _HEARSAY_WORDS for tok in sub_before)
 
 
 def is_unanchored_single_token(message: str, span: SpanRange) -> bool:
