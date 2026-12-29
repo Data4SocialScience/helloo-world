@@ -1521,7 +1521,7 @@ components:
       description: >-
         A nickname: 1 to P_ALIAS_MAX_CHARS characters of letters from any
         language with their marks, digits, spaces, hyphens, and the
-        apostrophes ' and â€™. No line breaks or markup. Stored normalised
+        apostrophes ' and ’. No line breaks or markup. Stored normalised
         (NFC, trimmed, single spaces). Unique in the family, ignoring case
         and extra spaces (F01-A07). Never logged.
     Coverage:

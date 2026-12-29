@@ -643,7 +643,7 @@ export interface components {
             /** @enum {string} */
             step: "preferences" | "child";
         };
-        /** @description A nickname: 1 to P_ALIAS_MAX_CHARS characters of letters from any language with their marks, digits, spaces, hyphens, and the apostrophes ' and â€™. No line breaks or markup. Stored normalised (NFC, trimmed, single spaces). Unique in the family, ignoring case and extra spaces (F01-A07). Never logged. */
+        /** @description A nickname: 1 to P_ALIAS_MAX_CHARS characters of letters from any language with their marks, digits, spaces, hyphens, and the apostrophes ' and ’. No line breaks or markup. Stored normalised (NFC, trimmed, single spaces). Unique in the family, ignoring case and extra spaces (F01-A07). Never logged. */
         Alias: string;
         /**
          * @description `covered`: aged 5 to 15 in a band that is switched on. `not_covered_yet`: aged 5 to 15 in a band that is off (F01-A03). `out_of_cohort`: 16 or over after an edit or by time passing (D42). Worked out by the server in months, in the family's time zone.
