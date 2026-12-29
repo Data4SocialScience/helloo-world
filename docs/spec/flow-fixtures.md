@@ -225,7 +225,7 @@ Each is `[PLACEHOLDER_UNREVIEWED {KEY}: structure only]` with the §0 metadata.
 | FX74 | No 409; the slot is taken over; one reply in the end |
 | FX75 | (a) M2 assessed with the raised tier; (b) M2 gets 503 with the storage-unavailable body; no routine reply row |
 | FX76 | (a) Event replayed and tier raised before M2 is processed; (b) `unclean_restart` alerted; the event is absent (D47) |
-| FX77 | (a) No message or reply text; snapshot `off`. (b) Message and reply stored in the original conversation; next message starts a session conversation. (c, d) Event and codes only; snapshot `unknown` |
+| FX77 | (a) No message or reply text; snapshot `off`. (b) Message and reply stored in the original conversation; the next routine message is paused and no session conversation starts. (c, d) Event and codes only; snapshot `unknown` |
 | FX78 | (a) Alert, then replayed; (b) destroyed, `safety_event_expired_unreplayed` + 1, alert; (c) the process does not start |
 | FX79 | No queue entries for FAM-A when the request completes; nothing replayed after a restart |
 | FX80 | (a, b) `history_only` with reason, tier unchanged; (c) tier not lowered |

@@ -28,7 +28,7 @@ Status: **Revision 6, 19 November 2026.** A proposal for the next assignment. No
 | Slice | Tasks | Depends on | Delivers | Decisions needed before the slice can finish |
 |---|---|---|---|---|
 | **S0 Foundations** | T1, T2 | Hosting and sign-in chosen (TD open items) | Repository, CI, contract stub, three schemas, roles, row-level security, every table in §1, migrations with tests. T1 confirms: a durable encrypted local volume for the safety queue; `EXECUTE` on advisory-lock functions for the runtime roles; deployment keeping the previous release until the new one is healthy; the Postgres version (SR-09 was checked against the version 18 documentation) | D32 (deletion-record placement) for DR-06 |
-| **S1 Internal synthetic slice** | T3, T4, T5, T6, T9, plus the T8 gate checks (SR-11 and code verification) | S0 | Sign-up and consent; one child; content tables with SR-18 metadata, build and startup checks; `LLMClient` and `FakeLLM`; admission A1 to A9, lease, fencing, safety lane, degraded path, local queue; output routing by basis; Talk endpoint and screen; one fixture card (FX01) end to end with storage on and off | None. Runs on placeholder criteria and synthetic data (§3) |
+| **S1 Internal synthetic slice** | T3, T4, T5, T6, T9, plus the T8 gate checks (SR-11 and code verification) | S0 | Sign-up and consent; one child; content tables with SR-18 metadata, build and startup checks; `LLMClient` and `FakeLLM`; admission A1 to A9, lease, fencing, safety lane, degraded path, local queue; output routing by basis; Talk endpoint and screen; one fixture card (FX01) end to end with storage on; saving switched off pauses Talk (§3) | None. Runs on placeholder criteria and synthetic data (§3) |
 | **S2 Internal full flow** | T7, T8, T10, T11 | S1 | Understanding with unknown handling; full guidance with context builder, ranking, composition, replacement path and budgets; plans, occurrences, goals, observations; Journey, correction and the cascade | D08 and D13 to remove the conditional branches; D12, D14, D20, D21, D24, D35, D37, D41 for the conditional steps' final form |
 | **S3 Privacy and lifecycle** | T13, T14 | S2 | Account and child deletion, provider deletion, retention expiry, storage transitions both ways, backup restore rehearsal; settings, band switches, country list, aging out | D06, D10, D31, D32, D36, D39, D40, D42 |
 | **S4 Evaluation** | T12 | S2, plus reviewer-supplied criteria | Evaluation gates and model comparison (BP §11) with the real model; safety sets on incoming messages and replies; grounding audit; extraction; language items if D44 recruits in Pakistan | Clinical reviewer appointed; D44 |
@@ -39,6 +39,7 @@ The order follows TD §7 (T1 to T5, then T6, then T7 to T11, then T13 and T14, w
 ## 3. Internal first slice (S1): synthetic only
 
 - **Environment:** local and staging only. `ALLOW_PLACEHOLDERS` is true. Synthetic families FAM-A to FAM-F. No real family, no real message and no real contact data.
+- **Saving off (29 Dec 2026):** Exercise FX01 end to end with storage on. Switch saving off and verify routine Talk pauses, urgent help remains available and no off session starts. Test in-flight snapshots in both directions and resume only with current consent. No ordinary storage-off conversation is required.
 - **Content:** fixtures FX01–FX19 with `placeholder: true` and `synthetic: true`. The production build must refuse them (F07-AC17), and that refusal is itself one of S1's checks.
 - **In scope:** admission and slot behaviour; safety route mechanics on placeholder rules (`RULE-PH-01`); bundles; the degraded path and the queue; **R4:** the family safety epoch and delivery gate, **R5:** the pending safety record, the background intent write, the consent snapshot and cache, detection order keys, queue retention; fast-path safeguards, queue replay by trigger, the K1–K13 output-check table; a single card end to end; storage on and off; logging canaries.
 - **Out of scope:** clinical correctness; model quality; plans, goals and Journey (S2); deletion and restore (S3).
@@ -171,7 +172,7 @@ The register is generated from the flow files and flow-traceability.md, so it ca
 | F03-AC01 | R2 | T6 | S1 | — | Deterministic orchestration test (FakeLLM, test database) | specified |
 | F03-AC02 | R3 | T6 | S1 | D01 | Fault-injection integration test | specified |
 | F03-AC03 | R12 | T6 | S1 | D01 | Deterministic orchestration test (FakeLLM, test database) | specified |
-| F03-AC04 | Boundary: Safety route on messages and replies | T6 | S1 | D01 | Deterministic orchestration test (FakeLLM, test database) | specified |
+| F03-AC04 | Boundary: Safety route on messages and replies | T6 | S1 | D01 | Concurrency integration test (two database sessions, controlled interleaving) | specified |
 | F03-AC05 | Boundary: Safety route on messages and replies | T6 | S1 | D01 | Deterministic orchestration test (FakeLLM, test database) | specified |
 | F03-AC06 | R3 | T6 | S1 | D14, D46, D47 | Fault-injection integration test | specified |
 | F03-AC07 | Rule: Safety context and resolution | T6 | S1 | D30 | Deterministic orchestration test (FakeLLM, test database) | specified |
