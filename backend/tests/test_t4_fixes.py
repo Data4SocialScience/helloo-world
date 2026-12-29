@@ -381,3 +381,21 @@ def test_F07_operator_prerequisites():
     for role in ("staff_lookup", "staff_provisioner", "content_writer"):
         assert role in checklist
     assert checklist.index("Sign-up hook:") < checklist.index("Google: on")
+
+
+def test_F07_AC05_publication_rechecks_due_date():
+    with connect() as db:
+        v, a, _, _ = ready(db, False)
+        overdue(db, v)
+        with db.transaction():
+            db.execute("SET LOCAL session_replication_role=replica")
+            db.execute(
+                "UPDATE content.review_approval SET review_date='2001-01-01' WHERE card_version=%s",
+                (v,),
+            )
+            db.execute("UPDATE content.asset SET review_date=DATE '2001-01-01' WHERE id=%s", (v,))
+        with transaction(db, STAFF):
+            bind(db, a)
+            with rejected(db, CHECK):
+                move(db, v, "publish", SEARCH)
+            assert guard(db, v)["state"] == "approved"

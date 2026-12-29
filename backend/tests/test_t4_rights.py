@@ -130,6 +130,11 @@ def test_F07_AC21_M2_clear_publish_restrict(route):
             ).fetchone() == (source,)
 
         assert db.execute(
+            """SELECT actor_kind FROM content.content_transition
+            WHERE card_version=%s AND reason='rights' ORDER BY revision""",
+            (version,),
+        ).fetchall() == [("system",), ("staff",), ("system",), ("staff",)]
+        assert db.execute(
             """SELECT actor,decision_date::text,proof_ref,reason
                 FROM content.rights_revision WHERE id=%s""",
             (clearance,),
@@ -202,6 +207,11 @@ def test_F07_AC04_AC16_B1_imported_contributor_cannot_approve_copy(writer):
             copy = db.execute(
                 "SELECT content.create_card(%s,%s)", (Jsonb(start), DIGEST)
             ).fetchone()[0]
+            assert db.execute(
+                """SELECT verified_editor FROM content.contributor
+                WHERE card_version=%s AND staff_id=%s""",
+                (copy, staff),
+            ).fetchone() == (staff,)
             move(db, copy, "submit")
             bind(db, importer if writer == "importer" else editor)
             with rejected(db, DENIED):
