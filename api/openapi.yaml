@@ -10,6 +10,12 @@ info:
     25 Dec 2026). The T3 part was signed off by the founder on 25 Dec 2026
     (docs/spec/decisions.md). T4 defines staff operations and a staff identity
     exclusion on all signed-in family operations, approved by the founder on 28 Dec 2026.
+    On 29 Dec the founder confirmed independent hold resolution, current clinician
+    authority at publication and immediate author rights stops with a reason.
+    Only the database operator records founder clearance against written proof.
+    Copies inherit contributors and unresolved restrictions. Clinical findings
+    cannot be downgraded at publication. Import transfers a card key once across
+    versions. Exact receipt replay remains available.
     Staff calls verify the same bearer token but never resolve a family.
     Every staff response is private, no-store. UUID path IDs identify versions,
     never a moving latest alias. See backend/migrations/schema.md T4 for
@@ -1680,11 +1686,11 @@ components:
       required: [hold_id, origin, scope, versions, reason, placed_by, placed_at]
       properties:
         hold_id: { type: string, format: uuid }
-        origin: { type: string, enum: [import, clinician] }
+        origin: { type: string, enum: [import, clinician, migration] }
         scope: { type: string, enum: [all, versions] }
         versions: { type: array, items: { type: string, format: uuid } }
         reason: { type: string, minLength: 1 }
-        placed_by: { type: string, format: uuid }
+        placed_by: { type: [string, 'null'], format: uuid, description: Null only for a migration hold. }
         placed_at: { type: string, format: date-time }
         lifted_by: { type: string, format: uuid }
         lifted_at: { type: string, format: date-time }
