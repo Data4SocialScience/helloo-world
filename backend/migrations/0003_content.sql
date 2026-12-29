@@ -1207,7 +1207,7 @@ CREATE FUNCTION content.review_asset(vid uuid, action_name text, expected_revisi
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE old_record content.asset_decision; who uuid:=content.actor(); required_role text;
     reg content.asset_registry; current_asset content.asset; target text; opt jsonb; pos integer:=0;
-    fr content.fact_revision; stable uuid; next_version bigint; key_name text; f jsonb;
+    previewed boolean; fr content.fact_revision; stable uuid; next_version bigint; key_name text; f jsonb;
 BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended(vid::text,0));
     SELECT * INTO old_record FROM content.asset_decision WHERE asset=vid ORDER BY revision DESC LIMIT 1;
@@ -1227,6 +1227,18 @@ BEGIN
         SELECT FROM content.current_staff() WHERE 'publisher'=ANY(permissions)) THEN NULL;
     ELSE PERFORM content.actor(required_role); END IF;
 
+    IF reg.kind='question' AND action_name IN ('edit','return_to_draft') THEN
+        -- A global preview period that ended before creation could never
+        -- have exposed this question. Preserve every potentially cited one.
+        SELECT EXISTS (SELECT FROM content.preview_exception WHERE question_version=vid)
+            OR EXISTS (SELECT FROM content.setting_change s
+                WHERE s.setting='draft_citation' AND s.enabled AND NOT EXISTS (
+                    SELECT FROM content.setting_change off_switch JOIN content.asset_decision first_edit
+                        ON first_edit.asset=vid AND first_edit.revision=1
+                    WHERE off_switch.setting=s.setting AND off_switch.sequence>s.sequence
+                      AND NOT off_switch.enabled AND off_switch.changed_at<first_edit.occurred_at))
+        INTO previewed;
+    END IF;
     IF action_name='create' AND old_record.asset IS NULL THEN
         IF body->>'kind' IS DISTINCT FROM reg.kind OR body - ARRAY['kind','placeholder','synthetic','fields','predecessor']<>'{}'
         THEN RAISE check_violation; END IF;
@@ -1257,8 +1269,7 @@ BEGIN
         IF EXISTS(SELECT FROM content.manifest_entry WHERE asset=vid)
             OR EXISTS(SELECT FROM content.card_condition WHERE question_version=vid)
             OR EXISTS(SELECT FROM content.draft_revision WHERE fields->>'goal_template_version_id'=vid::text)
-            OR (reg.kind='question' AND (EXISTS(SELECT FROM content.preview_exception WHERE question_version=vid)
-               OR EXISTS(SELECT FROM content.setting_change WHERE setting='draft_citation' AND enabled))) THEN RAISE check_violation USING CONSTRAINT='asset_in_use'; END IF;
+            OR (reg.kind='question' AND previewed) THEN RAISE check_violation USING CONSTRAINT='asset_in_use'; END IF;
         target:='draft';
     ELSIF action_name='approve' AND old_record.state='in_review' THEN
         SELECT * INTO STRICT current_asset FROM content.asset WHERE id=vid;
@@ -1288,8 +1299,7 @@ BEGIN
         THEN RAISE check_violation; END IF;
         IF action_name='edit' THEN
             IF EXISTS(SELECT FROM content.card_condition WHERE question_version=vid)
-               OR EXISTS(SELECT FROM content.preview_exception WHERE question_version=vid)
-               OR EXISTS(SELECT FROM content.setting_change WHERE setting='draft_citation' AND enabled)
+               OR previewed
             THEN RAISE check_violation USING CONSTRAINT='question_pinned'; END IF;
             DELETE FROM content.question_option WHERE question_version=vid;
             DELETE FROM content.question_version WHERE id=vid;

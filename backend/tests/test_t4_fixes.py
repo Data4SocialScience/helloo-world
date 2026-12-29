@@ -130,12 +130,19 @@ def test_F07_AC08_clinical_downgrade(finding):
             move(db, copy, "publish", SEARCH, replaces=guard(db, v), classification=finding)
 
 
-def test_F07_AC05_lost_role_requires_new_review():
+@pytest.mark.parametrize("loss", ["revoked", "class", "permission"])
+def test_F07_AC05_lost_role_requires_new_review(loss):
     with connect() as db:
         v, a, _, rid = ready(db, False)
         other, _ = provision(db, "clinical_reviewer")
         with transaction(db, "migrator"):
-            db.execute("SELECT content.revoke_staff(%s)", (rid,))
+            if loss == "revoked":
+                db.execute("SELECT content.revoke_staff(%s)", (rid,))
+            else:
+                db.execute(
+                    "SELECT content.set_staff_permissions(%s,%s,%s)",
+                    (rid, ["clinical_reviewer" if loss == "class" else "author"], [4]),
+                )
         with transaction(db, STAFF):
             bind(db, a)
             with rejected(db, DENIED):
@@ -215,7 +222,9 @@ def overdue(db, v):
 def test_F07_AC11_worker_discovers_overdue():
     with connect() as db:
         v, _, _, _ = ready(db)
+        other, _, _, _ = ready(db)
         overdue(db, v)
+        overdue(db, other)
         with transaction(db, STAFF):
             with rejected(db, DENIED):
                 db.execute("SELECT content.expire_overdue(1)")
@@ -223,6 +232,8 @@ def test_F07_AC11_worker_discovers_overdue():
             with rejected(db, CHECK):
                 db.execute("SELECT content.expire_overdue(101)")
             assert db.execute("SELECT content.expire_overdue(1)").fetchone() == (1,)
+            assert db.execute("SELECT content.expire_overdue(100)").fetchone() == (1,)
+            assert db.execute("SELECT content.expire_overdue(100)").fetchone() == (0,)
             assert db.execute("SELECT content.expire_card(%s)", (v,)).fetchone() == (False,)
         assert db.execute(
             "SELECT classification FROM content.withdrawal_decision WHERE card_version=%s", (v,)

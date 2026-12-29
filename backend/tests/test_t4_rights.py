@@ -116,6 +116,8 @@ def test_F07_AC21_M2_clear_publish_restrict(route):
             move(db, version, "publish", SEARCH)
             assert guard(db, version)["state"] == "published"
             with rejected(db, DENIED):
+                db.execute("SELECT proof_ref FROM content.rights_revision")
+            with rejected(db, DENIED):
                 clear(db, source)
             stop = restriction(source)
             dependency(db, "rights", stop)
@@ -126,6 +128,17 @@ def test_F07_AC21_M2_clear_publish_restrict(route):
             assert db.execute(
                 "SELECT source_id::text FROM content.rights_revision WHERE id=%s", (clearance,)
             ).fetchone() == (source,)
+
+        assert db.execute(
+            """SELECT actor,decision_date::text,proof_ref,reason
+                FROM content.rights_revision WHERE id=%s""",
+            (clearance,),
+        ).fetchone() == (None, "2026-01-01", "fixture-proof", "fixture")
+        assert db.execute(
+            """SELECT count(*) FROM content.reconciliation_request
+                WHERE version=%s AND cause='rights'""",
+            (version,),
+        ).fetchone() == (4,)
 
 
 def test_F07_AC21_minor6_reason_required():
