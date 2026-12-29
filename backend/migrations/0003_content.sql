@@ -238,8 +238,9 @@ CREATE TABLE content.receipt_line (
 );
 CREATE TABLE content.serving_restriction (
     id uuid PRIMARY KEY, card uuid NOT NULL REFERENCES content.card, origin text NOT NULL
-        CHECK (origin IN ('import','clinician')), issue text, source_hash bytea,
-    reason text NOT NULL CHECK (btrim(reason)<>''), actor uuid NOT NULL REFERENCES content.staff,
+        CHECK (origin IN ('import','clinician','migration')), issue text, source_hash bytea,
+    reason text NOT NULL CHECK (btrim(reason)<>''), actor uuid REFERENCES content.staff,
+    CHECK ((origin='migration')=(actor IS NULL) AND (origin<>'migration' OR all_versions)),
     placed_at timestamptz NOT NULL DEFAULT clock_timestamp(), all_versions boolean NOT NULL,
     UNIQUE (card,issue,source_hash), UNIQUE(id,card),
     CHECK (origin<>'import' OR (all_versions AND issue IS NOT NULL AND source_hash IS NOT NULL AND length(source_hash)=32))
@@ -884,6 +885,27 @@ ALTER FUNCTION content.save_card(jsonb,jsonb,bytea) OWNER TO content_writer;
 ALTER FUNCTION content.move_card(jsonb,jsonb) OWNER TO content_writer;
 ALTER FUNCTION content.expire_card(uuid) OWNER TO content_writer;
 
+CREATE INDEX expiry_candidates ON content.card_version(review_date,card)
+    WHERE lifecycle='published' AND revision IS NOT NULL;
+CREATE FUNCTION content.expire_overdue(batch_size integer) RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE vid uuid; expired integer:=0;
+BEGIN
+    IF batch_size IS NULL OR batch_size NOT BETWEEN 1 AND 100 THEN RAISE check_violation; END IF;
+    -- Pick the oldest first, then acquire parent locks in canonical order.
+    FOR vid IN SELECT id FROM (
+        SELECT id,card FROM content.card_version WHERE lifecycle='published' AND revision IS NOT NULL
+          AND review_date<=(clock_timestamp() AT TIME ZONE 'UTC')::date
+        ORDER BY review_date,card LIMIT batch_size
+    ) due ORDER BY card LOOP
+        IF content.expire_card(vid) THEN expired:=expired+1; END IF;
+    END LOOP;
+    RETURN expired;
+END;
+$$;
+GRANT EXECUTE ON FUNCTION content.expire_overdue(integer) TO worker_runtime;
+ALTER FUNCTION content.expire_overdue(integer) OWNER TO content_writer;
+
 ALTER TABLE content.card_claim ADD FOREIGN KEY(card_version,revision) REFERENCES content.draft_revision;
 ALTER TABLE content.card_condition ADD FOREIGN KEY(card_version,revision) REFERENCES content.draft_revision;
 ALTER TABLE content.card_example ADD FOREIGN KEY(card_version,revision) REFERENCES content.draft_revision;
@@ -1075,7 +1097,14 @@ BEGIN
     VALUES(hid,parent,CASE WHEN issue_key IS NULL THEN 'clinician' ELSE 'import' END,
            issue_key,fingerprint,why,who,covered IS NULL);
     IF covered IS NULL THEN
-        UPDATE content.card SET serving_hold=true,reason='review',lifting_reviewer_id=NULL WHERE id=parent;
+        -- Preserve an independent, flag-only stop before projecting our own.
+        INSERT INTO content.serving_restriction(id,card,origin,reason,all_versions)
+        SELECT gen_random_uuid(),parent,'migration',c.reason,true FROM content.card c
+        WHERE c.id=parent AND c.serving_hold AND NOT EXISTS (
+            SELECT FROM content.serving_restriction h WHERE h.card=parent AND h.id<>hid AND h.all_versions
+              AND NOT EXISTS (SELECT FROM content.resolution r WHERE r.restriction=h.id));
+        UPDATE content.card SET serving_hold=true,reason=coalesce(reason,'review'),lifting_reviewer_id=NULL
+            WHERE id=parent;
     ELSE
         INSERT INTO content.restriction_version SELECT hid,parent,unnest(covered);
     END IF;
@@ -1472,6 +1501,17 @@ GRANT EXECUTE ON FUNCTION content.lock_card(uuid),content.audit_card(uuid,text,t
     content.validate_snapshot(uuid,bigint,jsonb,boolean) TO content_writer;
 REVOKE CREATE ON SCHEMA content FROM content_writer;
 
+-- The legacy records have no trustworthy contributor set or review snapshot.
+-- Keep their evidence and any earlier stop intact. Never invent an approval.
+SET LOCAL ROLE content_writer;
+INSERT INTO content.serving_restriction(id,card,origin,reason,all_versions)
+SELECT gen_random_uuid(),c.id,'migration',coalesce(c.reason,'legacy_unreviewed'),true
+FROM content.card c WHERE c.serving_hold OR EXISTS (
+    SELECT FROM content.card_version v WHERE v.card=c.id AND v.revision IS NULL);
+UPDATE content.card c SET serving_hold=true,reason='review',lifting_reviewer_id=NULL
+WHERE NOT c.serving_hold AND EXISTS (SELECT FROM content.serving_restriction h WHERE h.card=c.id);
+SET LOCAL ROLE migrator;
+
 -- The reader sees only current detail or the exact revision previously cited
 -- by this scope. Family RLS applies independently to all historical subqueries.
 DO $policies$
@@ -1500,10 +1540,21 @@ ALTER TABLE content.draft_revision ADD COLUMN runtime_fields jsonb GENERATED ALW
     fields - ARRAY['notes','claims','conditions','licence','situation_version_id']
 ) STORED;
 GRANT SELECT(card_version,revision,hash,runtime_fields) ON content.draft_revision TO app_runtime;
+CREATE POLICY timely_version ON content.card_version AS RESTRICTIVE FOR SELECT TO app_runtime USING (
+    (revision IS NULL AND NOT content.blocked(id))
+    OR (revision IS NOT NULL AND (lifecycle NOT IN ('approved','published')
+        OR review_date>(clock_timestamp() AT TIME ZONE 'UTC')::date))
+    OR EXISTS (SELECT FROM family.reply_card r WHERE r.card_version=card_version.id)
+    OR EXISTS (SELECT FROM family.plan_card p WHERE p.card_version=card_version.id)
+);
 CREATE POLICY current_snapshot ON content.draft_revision FOR SELECT TO app_runtime USING (
     EXISTS(SELECT FROM content.card_version v JOIN content.asset a ON a.id=v.asset
         WHERE (v.id,v.snapshot_revision)=(draft_revision.card_version,draft_revision.revision)
         AND v.lifecycle<>'withdrawn' AND a.hash=draft_revision.hash AND NOT content.blocked(v.id))
+    OR EXISTS (SELECT FROM family.reply_card r WHERE
+        (r.card_version,r.cited_revision)=(draft_revision.card_version,draft_revision.revision))
+    OR EXISTS (SELECT FROM family.plan_card p WHERE
+        (p.card_version,p.cited_revision)=(draft_revision.card_version,draft_revision.revision))
 );
 GRANT SELECT ON content.fact_revision TO app_runtime;
 CREATE POLICY visible_fact ON content.fact_revision FOR SELECT TO app_runtime USING (
@@ -1554,7 +1605,11 @@ CREATE POLICY available_detail ON content.card_claim AS RESTRICTIVE FOR SELECT T
         AND p.cited_revision IS NOT DISTINCT FROM card_claim.revision)
 );
 CREATE POLICY available_examples ON content.card_example AS RESTRICTIVE FOR SELECT TO app_runtime
-    USING (NOT content.blocked(card_version));
+    USING (NOT content.blocked(card_version)
+        OR EXISTS (SELECT FROM family.reply_card r WHERE r.card_version=card_example.card_version
+            AND r.cited_revision IS NOT DISTINCT FROM card_example.revision)
+        OR EXISTS (SELECT FROM family.plan_card p WHERE p.card_version=card_example.card_version
+            AND p.cited_revision IS NOT DISTINCT FROM card_example.revision));
 CREATE POLICY available_embeddings ON content.card_embedding AS RESTRICTIVE FOR SELECT TO app_runtime
     USING (NOT content.blocked(card_version));
 CREATE POLICY receipt_mapping ON content.import_item AS RESTRICTIVE FOR SELECT TO staff_runtime

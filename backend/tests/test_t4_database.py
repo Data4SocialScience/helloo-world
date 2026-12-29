@@ -141,6 +141,7 @@ def test_F07_AC02_every_owner_function_has_explicit_callers():
         "content.import_drafts": {STAFF},
         "content.review_asset": {STAFF},
         "content.expire_card": {WORKER},
+        "content.expire_overdue": {WORKER},
         "content.claim_reconciliation": {WORKER},
         "content.finish_reconciliation": {WORKER},
     }
