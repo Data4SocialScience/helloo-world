@@ -235,7 +235,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List latest versions and the currently serving version separately */
+        /** List the newest matching version per card with separate latest, published and serving references */
         get: operations["listCards"];
         put?: never;
         /** Author creates a Draft or copies a published version into a new Draft */
@@ -403,6 +403,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Author selects a registered key or an existing immutable dependency */
+        get: operations["listAuthorCatalog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/sources/{source_version_id}/uses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Author inspects current rights and affected card versions, including situation evidence */
+        get: operations["getSourceUses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/sources/{source_version_id}/restrictions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Author immediately restricts this exact source for all uses with a recorded reason */
+        post: operations["restrictSource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/creations/{request_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Author recovers their own card or shared material creation by request ID */
+        get: operations["getCreation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -558,7 +626,7 @@ export interface components {
             /** @enum {string} */
             step: "preferences" | "child";
         };
-        /** @description A nickname: 1 to P_ALIAS_MAX_CHARS characters of letters from any language with their marks, digits, spaces, hyphens, and the apostrophes ' and ’. No line breaks or markup. Stored normalised (NFC, trimmed, single spaces). Unique in the family, ignoring case and extra spaces (F01-A07). Never logged. */
+        /** @description A nickname: 1 to P_ALIAS_MAX_CHARS characters of letters from any language with their marks, digits, spaces, hyphens, and the apostrophes ' and â€™. No line breaks or markup. Stored normalised (NFC, trimmed, single spaces). Unique in the family, ignoring case and extra spaces (F01-A07). Never logged. */
         Alias: string;
         /**
          * @description `covered`: aged 5 to 15 in a band that is switched on. `not_covered_yet`: aged 5 to 15 in a band that is off (F01-A03). `out_of_cohort`: 16 or over after an edit or by time passing (D42). Worked out by the server in months, in the family's time zone.
@@ -596,6 +664,76 @@ export interface components {
         };
         /** @enum {string} */
         StaffRole: "author" | "reviewer" | "clinical_reviewer" | "publisher" | "product_owner";
+        RightsStatus: {
+            /** Format: uuid */
+            source_version_id: string;
+            /** Format: uuid */
+            rights_revision: string | null;
+            /** @enum {string} */
+            state: "unresolved" | "restricted" | "cleared";
+            permitted_uses: string[];
+            /** Format: date-time */
+            recorded_at?: string;
+            /** Format: date */
+            decided_on?: string;
+            /** Format: uuid */
+            restricted_by?: string;
+            reason?: string;
+        };
+        SourceRestriction: {
+            /** Format: uuid */
+            expected_rights_revision: string | null;
+            reason: string;
+        };
+        SourceUses: {
+            current: components["schemas"]["RightsStatus"];
+            items: {
+                /** Format: uuid */
+                version_id: string;
+                state: components["schemas"]["CardState"];
+                via_situation: boolean;
+                claim_numbers: number[];
+            }[];
+            next_cursor: string | null;
+        };
+        RegistryEntry: {
+            key: string;
+            kind: components["schemas"]["ReviewKind"];
+            /** @enum {string} */
+            category: "clinical" | "product_copy";
+        };
+        CatalogPage: {
+            /** @enum {string} */
+            kind: "source" | "situation" | "fact" | "registry";
+            items: (components["schemas"]["SourceView"] | components["schemas"]["SituationView"] | components["schemas"]["FactDefinition"] | components["schemas"]["RegistryEntry"])[];
+            next_cursor: string | null;
+        };
+        CreationReceipt: {
+            /** Format: uuid */
+            request_id: string;
+            /** @enum {string} */
+            resource: "card" | "asset";
+            /** Format: uuid */
+            version_id: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        /** @enum {string} */
+        StaffAction: "edit" | "copy" | "submit" | "request_changes" | "approve" | "return_to_draft" | "publish" | "withdraw" | "classify" | "confirm_class" | "hold" | "lift_hold" | "restrict_source" | "successor";
+        ActionBlock: {
+            action: components["schemas"]["StaffAction"];
+            /** @enum {string} */
+            code: "role" | "review_class" | "contributor" | "prior_contributor" | "approver_invalid" | "wrong_state" | "in_use" | "incomplete_metadata" | "missing_evidence" | "question_link" | "dependency" | "unresolved_hold" | "rights_blocked" | "overdue" | "placeholder" | "synthetic" | "predecessor" | "clinical_class" | "index_unavailable" | "unavailable";
+            /** @description JSON Pointer relative to this detail. */
+            pointer: string;
+            /** Format: uuid */
+            hold_id?: string;
+        };
+        RuleDefinition: {
+            parameters: {
+                [key: string]: boolean | number | string;
+            };
+        };
         StaffSession: {
             /** Format: uuid */
             staff_id: string;
@@ -604,7 +742,10 @@ export interface components {
         };
         StaffIssue: {
             code: string;
+            /** @description JSON Pointer relative to submitted object. */
             pointer: string;
+            /** @enum {string} */
+            severity?: "blocking" | "information";
             external_id?: string;
             row?: number;
             affected_cards?: string[];
@@ -638,6 +779,7 @@ export interface components {
             after: components["schemas"]["CardState"];
             revision: number;
             hash: string;
+            changes_step?: boolean;
             classification?: components["schemas"]["WithdrawalClass"];
             /** Format: uuid */
             replacement_id?: string;
@@ -659,6 +801,12 @@ export interface components {
             /** Format: date */
             review_date?: string;
             /** Format: uuid */
+            latest_version_id: string;
+            latest_version: number;
+            published?: components["schemas"]["VersionGuard"];
+            /** Format: date */
+            published_review_date?: string;
+            /** Format: uuid */
             serving_version_id?: string;
             serving_version?: number;
         };
@@ -667,6 +815,8 @@ export interface components {
             next_cursor: string | null;
         };
         CardStart: {
+            /** Format: uuid */
+            request_id: string;
             title: string;
             content_class: number;
             age_min_months: number;
@@ -690,8 +840,10 @@ export interface components {
             population: string;
             limitations: string;
             licence: string;
+            current: components["schemas"]["RightsStatus"];
+            evidence_pointers: string[];
             /** Format: uuid */
-            rights_revision: string;
+            rights_revision: string | null;
             flag: string;
             decision?: string;
             decision_reference?: string;
@@ -798,7 +950,13 @@ export interface components {
             questions: components["schemas"]["ReviewDetail"][];
             holds: components["schemas"]["HoldRecord"][];
             prior_review?: string[];
-            actions: string[];
+            actions: components["schemas"]["StaffAction"][];
+            blocks: components["schemas"]["ActionBlock"][];
+            proposed_class?: components["schemas"]["WithdrawalClass"];
+            changes_step?: boolean;
+            /** Format: uuid */
+            latest_decision_id?: string;
+            confirmed?: boolean;
             issues: components["schemas"]["StaffIssue"][];
             history: components["schemas"]["DecisionEvent"][];
             contributors: string[];
@@ -810,7 +968,7 @@ export interface components {
             versions: components["schemas"]["CardSummary"][];
             /** Format: date-time */
             saved_at: string;
-            approval_cycle?: number;
+            approval_cycle: number;
         };
         CardMove: {
             expected: components["schemas"]["VersionGuard"];
@@ -854,13 +1012,13 @@ export interface components {
             service?: string;
             /** Format: date */
             verified_date?: string;
-            definition?: {
-                [key: string]: unknown;
-            };
+            definition?: components["schemas"]["RuleDefinition"];
             behaviour?: string;
             criteria?: string;
         };
         ReviewStart: {
+            /** Format: uuid */
+            request_id: string;
             kind: components["schemas"]["ReviewKind"];
             placeholder: boolean;
             synthetic: boolean;
@@ -908,7 +1066,10 @@ export interface components {
             summary: components["schemas"]["ReviewSummary"];
             fields: components["schemas"]["ReviewFields"];
             dependent_versions: string[];
-            actions: string[];
+            actions: components["schemas"]["StaffAction"][];
+            blocks: components["schemas"]["ActionBlock"][];
+            /** Format: date-time */
+            saved_at: string;
             issues: components["schemas"]["StaffIssue"][];
             history: components["schemas"]["DecisionEvent"][];
             contributors: string[];
@@ -1996,6 +2157,131 @@ export interface operations {
             409: components["responses"]["Conflict"];
             413: components["responses"]["StaffTooLarge"];
             422: components["responses"]["StaffBlocked"];
+            503: components["responses"]["StaffUnavailable"];
+        };
+    };
+    listAuthorCatalog: {
+        parameters: {
+            query: {
+                kind: "source" | "situation" | "fact" | "registry";
+                limit?: components["parameters"]["Limit"];
+                /** @description Opaque; the `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorised read. See schema.md T4 staff screen supplement. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogPage"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["StaffDenied"];
+            404: components["responses"]["StaffMissing"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["StaffUnavailable"];
+        };
+    };
+    getSourceUses: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description Opaque; the `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path: {
+                source_version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorised read. See schema.md T4 staff screen supplement. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceUses"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["StaffDenied"];
+            404: components["responses"]["StaffMissing"];
+            409: components["responses"]["Conflict"];
+            503: components["responses"]["StaffUnavailable"];
+        };
+    };
+    restrictSource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourceRestriction"];
+            };
+        };
+        responses: {
+            /** @description Committed restrictive decision. No clearance operation. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RightsStatus"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["StaffDenied"];
+            404: components["responses"]["StaffMissing"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["StaffTooLarge"];
+            422: components["responses"]["StaffBlocked"];
+            503: components["responses"]["StaffUnavailable"];
+        };
+    };
+    getCreation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorised read. See schema.md T4 staff screen supplement. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreationReceipt"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["StaffDenied"];
+            404: components["responses"]["StaffMissing"];
+            409: components["responses"]["Conflict"];
             503: components["responses"]["StaffUnavailable"];
         };
     };
