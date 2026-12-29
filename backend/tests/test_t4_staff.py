@@ -14,6 +14,7 @@ from tests.test_t4_database import provision
 
 def test_F07_AC01_staff_requires_authentication():
     assert TestClient(create_app()).get("/api/admin/session").status_code == 503
+    assert TestClient(create_app()).post("/api/admin/cards/bad/rights-stops").status_code == 503
 
 
 @pytest.mark.database
@@ -38,6 +39,15 @@ def test_F07_AC01_AC02_reused_connection_resets_on_success_and_failure():
             "review_classes": [3],
         }
         assert client.get("/api/session").status_code == 403
+        from tests.test_t4_fixes import ready
+
+        version, *_ = ready(db)
+        stop = f"/api/admin/cards/{version}/rights-stops"
+        assert client.post(stop, json={"reason": " ", "author": "x"}).status_code == 400
+        response = client.post(stop, json={"reason": "fixture"})
+        assert response.status_code == 200
+        assert response.json()["versions"] == [str(version)]
+        assert response.json()["placed_by"] == str(staff)
 
         def clean():
             assert db.execute(
@@ -64,5 +74,6 @@ def test_F07_AC01_AC02_reused_connection_resets_on_success_and_failure():
             run(services, subject, fail)
         clean()
         identity.subject = uuid4()
+        assert client.post("/api/admin/cards/bad/rights-stops", content=b"{").status_code == 403
         assert client.get(path).status_code == 403
         clean()
