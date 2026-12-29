@@ -575,6 +575,21 @@
    "owner": "migrator",
    "security_definer": false
   },
+  "content.source_impact(uuid)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator",
+    "content_writer"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
   "content.staff_reserved(uuid)": {
    "acl": [
     "app_runtime EXECUTE",
@@ -591,6 +606,21 @@
    "security_definer": true
   },
   "content.stop_card_rights(uuid,text)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "staff_runtime EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "staff_runtime",
+    "content_writer"
+   ],
+   "owner": "content_writer",
+   "security_definer": true
+  },
+  "content.stop_source(uuid,uuid,text)": {
    "acl": [
     "content_writer EXECUTE",
     "staff_runtime EXECUTE"
@@ -649,6 +679,21 @@
    "security_definer": false
   },
   "content.withdraw_card(content.card_version,text,uuid,text,text,uuid,boolean)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator",
+    "content_writer"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
+  "content.word_parts(text)": {
    "acl": [
     "content_writer EXECUTE",
     "migrator EXECUTE"
@@ -3030,6 +3075,8 @@
     "draft_reader RESTRICTIVE SELECT to {staff_runtime} using ((setting <> 'draft_citation'::text) OR (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes)\n  WHERE ('publisher'::text = ANY (current_staff.permissions))))) check -",
     "editorial PERMISSIVE ALL to {staff_runtime} using true check true",
     "publisher_only RESTRICTIVE INSERT to {staff_runtime} using - check (changed_by =\nCASE\n    WHEN (setting = 'draft_citation'::text) THEN content.actor('publisher'::text)\n    ELSE content.actor()\nEND)",
+    "retention_operator PERMISSIVE INSERT to {migrator} using - check (setting = 'adverse_report_retention'::text)",
+    "retention_read PERMISSIVE SELECT to {migrator} using (setting = 'adverse_report_retention'::text) check -",
     "setting_read PERMISSIVE SELECT to {app_runtime} using true check -",
     "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "writer PERMISSIVE ALL to {content_writer} using true check true"

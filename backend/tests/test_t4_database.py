@@ -139,6 +139,7 @@ def test_F07_AC02_every_owner_function_has_explicit_callers():
         "content.blocked": {APP, STAFF},
         "content.add_dependency": {STAFF},
         "content.clear_rights": set(),
+        "content.stop_source": {STAFF},
         "content.stop_card_rights": {STAFF},
         "content.clear_card_rights": set(),
         "content.import_drafts": {STAFF},
