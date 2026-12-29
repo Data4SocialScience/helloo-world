@@ -244,9 +244,9 @@ CREATE TABLE content.receipt_line (
 );
 CREATE TABLE content.serving_restriction (
     id uuid PRIMARY KEY, card uuid NOT NULL REFERENCES content.card, origin text NOT NULL
-        CHECK (origin IN ('import','clinician','migration')), issue text, source_hash bytea,
+        CHECK (origin IN ('import','clinician','migration','external','rights')), issue text, source_hash bytea,
     reason text NOT NULL CHECK (btrim(reason)<>''), actor uuid REFERENCES content.staff,
-    CHECK ((origin='migration')=(actor IS NULL) AND (origin<>'migration' OR all_versions)),
+    CHECK ((origin IN ('migration','external'))=(actor IS NULL) AND (origin='clinician' OR all_versions)),
     placed_at timestamptz NOT NULL DEFAULT clock_timestamp(), all_versions boolean NOT NULL,
     UNIQUE (card,issue,source_hash), UNIQUE(id,card),
     CHECK (origin<>'import' OR (all_versions AND issue IS NOT NULL AND source_hash IS NOT NULL AND length(source_hash)=32))
@@ -257,9 +257,12 @@ CREATE TABLE content.restriction_version (
     FOREIGN KEY (version,card) REFERENCES content.card_version(id,card)
 );
 CREATE TABLE content.resolution (
-    restriction uuid PRIMARY KEY REFERENCES content.serving_restriction, actor uuid NOT NULL REFERENCES content.staff,
+    restriction uuid PRIMARY KEY REFERENCES content.serving_restriction, actor uuid REFERENCES content.staff,
     reason text NOT NULL CHECK(btrim(reason)<>''), reviewed_version uuid NOT NULL REFERENCES content.card_version,
-    revision bigint NOT NULL, resolved_at timestamptz NOT NULL DEFAULT clock_timestamp()
+    revision bigint NOT NULL, resolved_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    decision_date date, proof_ref text,
+    CHECK ((actor IS NOT NULL AND decision_date IS NULL AND proof_ref IS NULL)
+        OR (actor IS NULL AND decision_date IS NOT NULL AND proof_ref IS NOT NULL AND proof_ref ~ '[^[:space:]]'))
 );
 CREATE TABLE content.reconciliation_request (
     event_id uuid PRIMARY KEY REFERENCES content.content_transition, card uuid NOT NULL,
@@ -267,6 +270,18 @@ CREATE TABLE content.reconciliation_request (
     claimed_at timestamptz, token uuid, completed_at timestamptz,
     FOREIGN KEY (version,card) REFERENCES content.card_version(id,card)
 );
+CREATE FUNCTION content.lock_cards(parents uuid[]) RETURNS void
+LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
+DECLARE k bigint;
+BEGIN
+    PERFORM FROM content.card WHERE id=ANY(parents) ORDER BY id FOR UPDATE;
+    FOR k IN SELECT DISTINCT hashtextextended(id::text,0) FROM content.card_version
+        WHERE card=ANY(parents) ORDER BY 1
+    LOOP PERFORM pg_advisory_xact_lock(k); END LOOP;
+END;
+$$;
+GRANT EXECUTE ON FUNCTION content.lock_cards(uuid[]) TO content_writer;
+
 CREATE FUNCTION content.lock_card(parent uuid) RETURNS void
 LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
 DECLARE k bigint;
@@ -319,6 +334,7 @@ CREATE TABLE content.review_approval (
     role text NOT NULL CHECK (role = 'clinical_reviewer'),
     review_date date NOT NULL,
     approved_at timestamptz NOT NULL,
+    predecessor_id uuid REFERENCES content.card_version,
     proposed_class text,
     changes_step boolean,
     PRIMARY KEY (card_version,cycle),
@@ -576,6 +592,7 @@ DECLARE
     v content.card_version;
     flags jsonb := jsonb_build_object('placeholder',start->'placeholder','synthetic',start->'synthetic');
 BEGIN
+    PERFORM pg_advisory_xact_lock_shared(70408,0);
     IF start - ARRAY['title','content_class','age_min_months','age_max_months',
                      'placeholder','synthetic','copy_from'] <> '{}' OR
        NOT start ?& ARRAY['title','content_class','age_min_months','age_max_months','placeholder','synthetic']
@@ -611,8 +628,10 @@ CREATE FUNCTION content.save_card(expected jsonb, fields jsonb, digest bytea) RE
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
     author uuid := content.actor('author');
-    v content.card_version := content.guarded_card(expected);
+    v content.card_version;
 BEGIN
+    PERFORM pg_advisory_xact_lock_shared(70408,0);
+    v := content.guarded_card(expected);
     IF v.lifecycle <> 'draft' OR fields - ARRAY['title','content_class','age_min_months','age_max_months',
         'situation_version_id','events','facets','contexts','exclusions','red_flags','techniques','programme',
         'licence','disclosure','claims','conditions','variants','adaptations','examples','incompatible_cards',
@@ -804,11 +823,14 @@ BEGIN
         THEN RAISE insufficient_privilege; END IF;
         IF due IS NULL OR due <= (clock_timestamp() AT TIME ZONE 'UTC')::date THEN RAISE check_violation; END IF;
         INSERT INTO content.review_approval(card_version,cycle,reviewer,role,review_date,approved_at,
-                                             proposed_class,changes_step)
-        VALUES (v.id,v.cycle,actor_id,'clinical_reviewer',due,decision_time,class,finding);
+                                             predecessor_id,proposed_class,changes_step)
+        VALUES (v.id,v.cycle,actor_id,'clinical_reviewer',due,decision_time,predecessor.id,class,finding);
         target_state := 'approved';
     ELSIF action = 'publish' THEN
         SELECT * INTO STRICT approval FROM content.review_approval WHERE (card_version,cycle) = (v.id,v.cycle);
+        IF approval.predecessor_id IS DISTINCT FROM predecessor.id THEN
+            RAISE serialization_failure USING MESSAGE='stale_version';
+        END IF;
         IF NOT content.valid_signer(approval.reviewer,(draft.fields->>'content_class')::integer)
         THEN RAISE insufficient_privilege; END IF;
         IF approval.review_date <= (clock_timestamp() AT TIME ZONE 'UTC')::date
@@ -895,15 +917,18 @@ CREATE INDEX expiry_candidates ON content.card_version(review_date,card)
     WHERE lifecycle='published' AND revision IS NOT NULL;
 CREATE FUNCTION content.expire_overdue(batch_size integer) RETURNS integer
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-DECLARE vid uuid; expired integer:=0;
+DECLARE vid uuid; expired integer:=0; parents uuid[]; due_versions uuid[];
 BEGIN
     IF batch_size IS NULL OR batch_size NOT BETWEEN 1 AND 100 THEN RAISE check_violation; END IF;
     -- Pick the oldest first, then acquire parent locks in canonical order.
-    FOR vid IN SELECT id FROM (
+    SELECT array_agg(card),array_agg(id) INTO parents,due_versions FROM (
         SELECT id,card FROM content.card_version WHERE lifecycle='published' AND revision IS NOT NULL
           AND review_date<=(clock_timestamp() AT TIME ZONE 'UTC')::date
         ORDER BY review_date,card LIMIT batch_size
-    ) due ORDER BY card LOOP
+    ) due;
+    IF parents IS NULL THEN RETURN 0; END IF;
+    PERFORM content.lock_cards(parents);
+    FOREACH vid IN ARRAY due_versions LOOP
         IF content.expire_card(vid) THEN expired:=expired+1; END IF;
     END LOOP;
     RETURN expired;
@@ -1103,18 +1128,43 @@ BEGIN
     IF covered IS NULL THEN
         -- Preserve an independent, flag-only stop before projecting our own.
         INSERT INTO content.serving_restriction(id,card,origin,reason,all_versions)
-        SELECT gen_random_uuid(),parent,'migration',c.reason,true FROM content.card c
+        SELECT gen_random_uuid(),parent,'external',c.reason,true FROM content.card c
         WHERE c.id=parent AND c.serving_hold AND NOT EXISTS (
-            SELECT FROM content.serving_restriction h WHERE h.card=parent AND h.id<>hid AND h.all_versions
+            SELECT FROM content.serving_restriction h WHERE h.card=parent AND h.id<>hid AND h.all_versions AND h.origin<>'rights'
               AND NOT EXISTS (SELECT FROM content.resolution r WHERE r.restriction=h.id));
         UPDATE content.card SET serving_hold=true,reason=coalesce(reason,'review'),lifting_reviewer_id=NULL
-            WHERE id=parent;
+            WHERE id=parent AND NOT serving_hold;
     ELSE
-        INSERT INTO content.restriction_version SELECT hid,parent,unnest(covered);
+        IF (SELECT count(*) FROM content.card_version WHERE card=parent AND id=ANY(covered))
+            <> cardinality(covered) THEN RAISE check_violation; END IF;
+        -- Later versions only arise by copying within this identity. Keep
+        -- earlier siblings covered too when they share reviewed wording.
+        INSERT INTO content.restriction_version
+        SELECT hid,parent,dest.id FROM content.card_version dest
+        WHERE dest.card=parent AND EXISTS (
+            SELECT FROM content.card_version src WHERE src.id=ANY(covered)
+              AND (dest.version>=src.version OR EXISTS (
+                  SELECT FROM content.card_claim a JOIN content.card_claim b ON a.wording=b.wording
+                  WHERE (a.card_version,a.revision)=(src.id,src.snapshot_revision)
+                    AND (b.card_version,b.revision)=(dest.id,dest.snapshot_revision))));
     END IF;
     RETURN hid;
 END;
 $$;
+
+-- The normal projection only raises a false flag. A second positive
+-- write while it is raised is an independent cause, even for the same reason.
+CREATE FUNCTION content.preserve_external_hold() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+    INSERT INTO content.serving_restriction(id,card,origin,reason,all_versions)
+        VALUES(gen_random_uuid(),NEW.id,'external',NEW.reason,true);
+    RETURN NULL;
+END;
+$$;
+CREATE TRIGGER preserve_external_hold AFTER UPDATE OF serving_hold,reason ON content.card
+    FOR EACH ROW WHEN (OLD.serving_hold AND NEW.serving_hold)
+    EXECUTE FUNCTION content.preserve_external_hold();
 
 CREATE FUNCTION content.hold_card(expected jsonb, why text, covered uuid[], lift uuid, action text)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
@@ -1130,13 +1180,15 @@ BEGIN
         SELECT FROM content.serving_restriction h WHERE h.id=lift AND h.card=v.card AND
         (h.all_versions OR EXISTS(SELECT FROM content.restriction_version WHERE restriction=lift AND version=v.id))
     ) THEN
+        IF EXISTS (SELECT FROM content.serving_restriction WHERE id=lift AND origin='rights')
+        THEN RAISE insufficient_privilege; END IF;
         IF EXISTS(SELECT FROM content.contributor c JOIN content.card_version cv ON cv.id=c.card_version
             WHERE cv.card=v.card AND c.staff_id=who) THEN RAISE insufficient_privilege; END IF;
         hid:=lift;
         INSERT INTO content.resolution(restriction,actor,reason,reviewed_version,revision)
             VALUES(lift,who,why,v.id,v.revision);
         IF EXISTS (SELECT FROM content.serving_restriction WHERE id=lift AND all_versions)
-            AND NOT EXISTS(SELECT FROM content.serving_restriction h WHERE h.card=v.card AND h.all_versions
+            AND NOT EXISTS(SELECT FROM content.serving_restriction h WHERE h.card=v.card AND h.all_versions AND h.origin<>'rights'
               AND NOT EXISTS (SELECT FROM content.resolution r WHERE r.restriction=h.id)) THEN
             UPDATE content.card SET serving_hold=false,reason=NULL,lifting_reviewer_id=who WHERE id=v.card;
         END IF;
@@ -1152,6 +1204,62 @@ END;
 $$;
 GRANT EXECUTE ON FUNCTION content.hold_card(jsonb,text,uuid[],uuid,text) TO staff_runtime;
 ALTER FUNCTION content.hold_card(jsonb,text,uuid[],uuid,text) OWNER TO content_writer;
+
+-- Card-level rights stops are separate from clinical resolution. The ledger
+-- itself gates all versions, including future copies. Never invent a clinician
+-- or clear a clinical projection while recording the founder's decision.
+CREATE FUNCTION content.audit_rights_change(parent uuid, who uuid, why text) RETURNS void
+LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
+DECLARE item content.card_version;
+BEGIN
+    FOR item IN SELECT * FROM content.card_version WHERE card=parent AND revision IS NOT NULL ORDER BY id LOOP
+        UPDATE content.card_version SET revision=revision+1 WHERE id=item.id;
+        PERFORM content.audit_card(item.id,'rights',item.lifecycle,who,why);
+        PERFORM content.enqueue(item.id,'rights');
+    END LOOP;
+END;
+$$;
+GRANT EXECUTE ON FUNCTION content.audit_rights_change(uuid,uuid,text) TO content_writer;
+
+CREATE FUNCTION content.stop_card_rights(parent uuid, why text) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE who uuid:=content.actor('author'); stop_id uuid:=gen_random_uuid();
+BEGIN
+    IF NOT coalesce(why ~ '[^[:space:]]',false) OR length(why)>500 THEN RAISE check_violation; END IF;
+    PERFORM content.lock_card(parent);
+    INSERT INTO content.serving_restriction(id,card,origin,actor,reason,all_versions)
+        VALUES(stop_id,parent,'rights',who,why,true);
+    PERFORM content.audit_rights_change(parent,who,why);
+    RETURN stop_id;
+END;
+$$;
+GRANT EXECUTE ON FUNCTION content.stop_card_rights(uuid,text) TO staff_runtime;
+ALTER FUNCTION content.stop_card_rights(uuid,text) OWNER TO content_writer;
+
+CREATE FUNCTION content.clear_card_rights(stop_id uuid, decided date, proof text, why text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE parent uuid;
+BEGIN
+    IF decided IS NULL OR decided>(clock_timestamp() AT TIME ZONE 'UTC')::date
+       OR NOT coalesce(proof ~ '[^[:space:]]' AND why ~ '[^[:space:]]',false)
+       OR length(why)>500 THEN RAISE check_violation; END IF;
+    SELECT card INTO parent FROM content.serving_restriction
+        WHERE id=stop_id AND origin='rights' AND (placed_at AT TIME ZONE 'UTC')::date<=decided;
+    IF NOT FOUND THEN RAISE check_violation; END IF;
+    PERFORM content.lock_card(parent);
+    INSERT INTO content.resolution(restriction,reason,decision_date,proof_ref,reviewed_version,revision)
+        SELECT stop_id,why,decided,proof,id,revision FROM content.card_version
+        WHERE card=parent AND revision IS NOT NULL ORDER BY version DESC LIMIT 1;
+    IF NOT FOUND THEN RAISE check_violation; END IF;
+    PERFORM content.audit_rights_change(parent,NULL,why);
+    SET CONSTRAINTS content.require_card_audit IMMEDIATE;
+    SET CONSTRAINTS content.require_card_audit DEFERRED;
+END;
+$$;
+ALTER FUNCTION content.clear_card_rights(uuid,date,text,text) OWNER TO content_writer;
+SET LOCAL ROLE content_writer;
+GRANT EXECUTE ON FUNCTION content.clear_card_rights(uuid,date,text,text) TO migrator;
+SET LOCAL ROLE migrator;
 
 -- The prior gate still governs approval, draft exceptions and history. This
 -- additional gate runs after it, under the same locks used by publication.
@@ -1260,6 +1368,14 @@ BEGIN
         target:='draft';
     ELSIF action_name='edit' AND old_record.state='draft' THEN
         IF body - 'fields'<>'{}' THEN RAISE check_violation; END IF;
+        -- Snapshot attachment takes FOR SHARE on this row. Wait before
+        -- reading references so a just-committed binding cannot be missed.
+        IF reg.kind='goal_template' THEN
+            PERFORM FROM content.asset WHERE id=vid FOR UPDATE;
+            IF EXISTS(SELECT FROM content.draft_revision
+                      WHERE (fields->>'goal_template_version_id')::uuid=vid)
+            THEN RAISE check_violation USING CONSTRAINT='asset_in_use'; END IF;
+        END IF;
         UPDATE content.asset SET hash=digest WHERE id=vid;
         target:='draft';
     ELSIF action_name='submit' AND old_record.state='draft' THEN
@@ -1355,6 +1471,7 @@ DECLARE
     x jsonb; issue_row jsonb; previous_item content.import_item; item_hash bytea;
     parent uuid; vid uuid; held boolean; was_created boolean; ext text; num integer;
 BEGIN
+    PERFORM pg_advisory_xact_lock_shared(70408,0);
     IF jsonb_typeof(items) IS DISTINCT FROM 'array' OR jsonb_array_length(items)=0
        OR (SELECT count(DISTINCT i->>'external_key') FROM jsonb_array_elements(items) i)<>jsonb_array_length(items)
     THEN RAISE check_violation; END IF;
@@ -1420,26 +1537,24 @@ ALTER FUNCTION content.import_drafts(uuid,bytea,jsonb) OWNER TO content_writer;
 CREATE FUNCTION content.record_rights(rid uuid, src uuid, digest bytea, outcome jsonb,
     who uuid, why text, decided date, proof text) RETURNS void
 LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
-DECLARE parent uuid; v content.card_version;
+DECLARE parent uuid; parents uuid[];
 BEGIN
+    PERFORM pg_advisory_xact_lock(70408,0);
     IF NOT coalesce(why ~ '[^[:space:]]',false) OR length(why)>500 THEN RAISE check_violation; END IF;
     -- Restriction updates serialize with attachment. Prevent a concurrent
     -- save binding an old decision once the impact list has been read.
     PERFORM FROM content.source_revision WHERE id=src FOR UPDATE;
     IF NOT FOUND THEN RAISE foreign_key_violation; END IF;
-    FOR parent IN SELECT DISTINCT cv.card FROM content.card_version cv
+    SELECT array_agg(DISTINCT cv.card) INTO parents FROM content.card_version cv
         JOIN content.draft_revision d ON (cv.id,cv.snapshot_revision)=(d.card_version,d.revision)
         WHERE EXISTS (SELECT FROM content.evidence e WHERE e.source_id=src AND (
             e.situation=(d.fields->>'situation_version_id')::uuid OR EXISTS (
                 SELECT FROM content.card_claim cl WHERE cl.checked_evidence=e.id
                 AND (cl.card_version,cl.revision)=(cv.id,cv.snapshot_revision))))
-        ORDER BY cv.card LOOP
-        PERFORM content.lock_card(parent);
-        FOR v IN SELECT * FROM content.card_version WHERE card=parent AND revision IS NOT NULL ORDER BY id LOOP
-            UPDATE content.card_version SET revision=revision+1 WHERE id=v.id;
-            PERFORM content.audit_card(v.id,'rights',v.lifecycle,who,why);
-            PERFORM content.enqueue(v.id,'rights');
-        END LOOP;
+        ;
+    PERFORM content.lock_cards(parents);
+    FOREACH parent IN ARRAY coalesce(parents,'{}'::uuid[]) LOOP
+        PERFORM content.audit_rights_change(parent,who,why);
     END LOOP;
     INSERT INTO content.rights_revision(id,source_id,fingerprint,decision,actor,reason,decision_date,proof_ref)
         VALUES (rid,src,digest,outcome,who,why,decided,proof);
@@ -1447,12 +1562,20 @@ END;
 $$;
 GRANT EXECUTE ON FUNCTION content.record_rights(uuid,uuid,bytea,jsonb,uuid,text,date,text) TO content_writer;
 
-CREATE FUNCTION content.clear_rights(src uuid, decided date, proof text, why text) RETURNS uuid
+CREATE FUNCTION content.clear_rights(src uuid, decided date, proof text, why text,
+    expected_latest uuid DEFAULT NULL) RETURNS uuid
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE rid uuid:=gen_random_uuid();
 BEGIN
     IF decided IS NULL OR decided>(clock_timestamp() AT TIME ZONE 'UTC')::date
        OR NOT coalesce(proof ~ '[^[:space:]]',false) THEN RAISE check_violation; END IF;
+    PERFORM pg_advisory_xact_lock(70408,0);
+    PERFORM FROM content.source_revision WHERE id=src FOR UPDATE;
+    IF expected_latest IS NULL OR NOT EXISTS (
+        SELECT FROM (SELECT id,recorded_at FROM content.rights_revision
+            WHERE source_id=src ORDER BY sequence DESC LIMIT 1) latest
+        WHERE latest.id=expected_latest AND (latest.recorded_at AT TIME ZONE 'UTC')::date<=decided)
+    THEN RAISE serialization_failure USING MESSAGE='stale_rights'; END IF;
     PERFORM content.record_rights(rid,src,sha256(convert_to(jsonb_build_array(
         rid,src,decided,proof,why)::text,'UTF8')),
         '{"flag":"founder","decision":"cleared"}',NULL,why,decided,proof);
@@ -1461,9 +1584,9 @@ BEGIN
     RETURN rid;
 END;
 $$;
-ALTER FUNCTION content.clear_rights(uuid,date,text,text) OWNER TO content_writer;
+ALTER FUNCTION content.clear_rights(uuid,date,text,text,uuid) OWNER TO content_writer;
 SET LOCAL ROLE content_writer;
-GRANT EXECUTE ON FUNCTION content.clear_rights(uuid,date,text,text) TO migrator;
+GRANT EXECUTE ON FUNCTION content.clear_rights(uuid,date,text,text,uuid) TO migrator;
 SET LOCAL ROLE migrator;
 
 -- Immutable dependency insertion via the author path. Unresolved rights
@@ -1490,6 +1613,7 @@ BEGIN
         PERFORM content.record_rights((doc->>'id')::uuid,(doc->>'source_id')::uuid,
             decode(doc->>'fingerprint','hex'),doc->'decision',who,doc->>'reason',NULL,NULL);
     WHEN 'situation_evidence' THEN
+        PERFORM pg_advisory_xact_lock(70408,0);
         IF EXISTS(SELECT FROM content.draft_revision WHERE fields->>'situation_version_id'=doc->>'situation')
         THEN RAISE check_violation; END IF;
         INSERT INTO content.evidence(id,source_id,rights_id,passage,location,situation)
@@ -1536,6 +1660,9 @@ BEGIN
 END;
 $roles$;
 -- Proof pointers stay with the operator.
+REVOKE SELECT ON content.resolution FROM staff_runtime;
+GRANT SELECT(restriction,actor,reason,reviewed_version,revision,resolved_at,decision_date)
+    ON content.resolution TO staff_runtime;
 REVOKE SELECT ON content.rights_revision FROM staff_runtime;
 GRANT SELECT(id,source_id,fingerprint,recorded_at,decision,sequence,actor,reason,decision_date)
     ON content.rights_revision TO staff_runtime;

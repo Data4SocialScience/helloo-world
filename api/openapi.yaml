@@ -13,7 +13,8 @@ info:
     On 29 Dec the founder confirmed independent hold resolution, current clinician
     authority at publication and immediate author rights stops with a reason.
     Only the database operator records founder clearance against written proof.
-    Copies inherit contributors and unresolved restrictions. Clinical findings
+    Implementation choices for testing follow. Copies inherit contributors
+    and unresolved restrictions. Clinical findings
     cannot be downgraded at publication. Import transfers a card key once across
     versions. Exact receipt replay remains available.
     Staff calls verify the same bearer token but never resolve a family.
@@ -448,7 +449,7 @@ paths:
       x-status: planned
       x-task: T4 PR C
       security: [{ bearerAuth: [] }]
-      summary: List latest versions and the currently serving version separately
+      summary: List the newest matching version per card with separate latest, published and serving references
       parameters:
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Cursor'
@@ -802,6 +803,129 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '413': { $ref: '#/components/responses/StaffTooLarge' }
         '422': { $ref: '#/components/responses/StaffBlocked' }
+        '503': { $ref: '#/components/responses/StaffUnavailable' }
+  /api/admin/catalog:
+    get:
+      operationId: listAuthorCatalog
+      x-status: planned
+      x-task: T4 PR C
+      security: [{ bearerAuth: [] }]
+      summary: Author selects a registered key or an existing immutable dependency
+      parameters:
+        - { name: kind, in: query, required: true, schema: { type: string, enum: [source, situation, fact, registry] } }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Authorised read. See schema.md T4 staff screen supplement.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CatalogPage' }
+        '400': { $ref: '#/components/responses/InvalidInput' }
+        '401': { $ref: '#/components/responses/NotSignedIn' }
+        '403': { $ref: '#/components/responses/StaffDenied' }
+        '404': { $ref: '#/components/responses/StaffMissing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/StaffUnavailable' }
+  /api/admin/sources/{source_version_id}/uses:
+    get:
+      operationId: getSourceUses
+      x-status: planned
+      x-task: T4 PR C
+      security: [{ bearerAuth: [] }]
+      summary: Author inspects current rights and affected card versions, including situation evidence
+      parameters:
+        - { name: source_version_id, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: Authorised read. See schema.md T4 staff screen supplement.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SourceUses' }
+        '400': { $ref: '#/components/responses/InvalidInput' }
+        '401': { $ref: '#/components/responses/NotSignedIn' }
+        '403': { $ref: '#/components/responses/StaffDenied' }
+        '404': { $ref: '#/components/responses/StaffMissing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '503': { $ref: '#/components/responses/StaffUnavailable' }
+  /api/admin/cards/{version_id}/rights-stops:
+    post:
+      operationId: stopCardRights
+      x-status: planned
+      x-task: T4 PR C
+      security: [{ bearerAuth: [] }]
+      summary: Author immediately stops the entire card for a rights problem even without a source
+      parameters:
+        - { name: version_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CardRightsStop' }
+      responses:
+        '200':
+          description: Committed restrictive decision. No clearance operation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HoldRecord' }
+        '400': { $ref: '#/components/responses/InvalidInput' }
+        '401': { $ref: '#/components/responses/NotSignedIn' }
+        '403': { $ref: '#/components/responses/StaffDenied' }
+        '404': { $ref: '#/components/responses/StaffMissing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/StaffTooLarge' }
+        '422': { $ref: '#/components/responses/StaffBlocked' }
+        '503': { $ref: '#/components/responses/StaffUnavailable' }
+  /api/admin/sources/{source_version_id}/restrictions:
+    post:
+      operationId: restrictSource
+      x-status: planned
+      x-task: T4 PR C
+      security: [{ bearerAuth: [] }]
+      summary: Author immediately restricts this exact source for all uses with a recorded reason
+      parameters:
+        - { name: source_version_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SourceRestriction' }
+      responses:
+        '200':
+          description: Committed restrictive decision. No clearance operation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RightsStatus' }
+        '400': { $ref: '#/components/responses/InvalidInput' }
+        '401': { $ref: '#/components/responses/NotSignedIn' }
+        '403': { $ref: '#/components/responses/StaffDenied' }
+        '404': { $ref: '#/components/responses/StaffMissing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/StaffTooLarge' }
+        '422': { $ref: '#/components/responses/StaffBlocked' }
+        '503': { $ref: '#/components/responses/StaffUnavailable' }
+  /api/admin/creations/{request_id}:
+    get:
+      operationId: getCreation
+      x-status: planned
+      x-task: T4 PR C
+      security: [{ bearerAuth: [] }]
+      summary: Author recovers their own card or shared material creation by request ID
+      parameters:
+        - { name: request_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Authorised read. See schema.md T4 staff screen supplement.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CreationReceipt' }
+        '400': { $ref: '#/components/responses/InvalidInput' }
+        '401': { $ref: '#/components/responses/NotSignedIn' }
+        '403': { $ref: '#/components/responses/StaffDenied' }
+        '404': { $ref: '#/components/responses/StaffMissing' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '503': { $ref: '#/components/responses/StaffUnavailable' }
 components:
   securitySchemes:
@@ -1493,6 +1617,107 @@ components:
             - string
             - 'null'
     StaffRole: { type: string, enum: [author, reviewer, clinical_reviewer, publisher, product_owner] }
+    RightsStatus:
+      type: object
+      additionalProperties: false
+      required: [source_version_id, rights_revision, state, permitted_uses]
+      properties:
+        source_version_id: { type: string, format: uuid }
+        rights_revision: { type: [string, 'null'], format: uuid }
+        state: { type: string, enum: [unresolved, restricted, cleared] }
+        permitted_uses: { type: array, items: { type: string, minLength: 1 } }
+        recorded_at: { type: string, format: date-time }
+        decided_on: { type: string, format: date }
+        restricted_by: { type: string, format: uuid }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+    CardRightsStop:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500, pattern: '\S' }
+    SourceRestriction:
+      type: object
+      additionalProperties: false
+      required: [expected_rights_revision, reason]
+      properties:
+        expected_rights_revision: { type: [string, 'null'], format: uuid }
+        reason: { type: string, minLength: 1, maxLength: 500, pattern: '\S' }
+    SourceUses:
+      type: object
+      additionalProperties: false
+      required: [current, items, next_cursor]
+      properties:
+        current: { $ref: '#/components/schemas/RightsStatus' }
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [version_id, state, via_situation, claim_numbers]
+            properties:
+              version_id: { type: string, format: uuid }
+              state: { $ref: '#/components/schemas/CardState' }
+              via_situation: { type: boolean }
+              claim_numbers: { type: array, items: { type: integer, minimum: 1 } }
+        next_cursor: { type: [string, 'null'] }
+    RegistryEntry:
+      type: object
+      additionalProperties: false
+      required: [key, kind, category]
+      properties:
+        key: { type: string, minLength: 1 }
+        kind: { $ref: '#/components/schemas/ReviewKind' }
+        category: { type: string, enum: [clinical, product_copy] }
+    CatalogPage:
+      type: object
+      additionalProperties: false
+      required: [kind, items, next_cursor]
+      properties:
+        kind: { type: string, enum: [source, situation, fact, registry] }
+        items:
+          type: array
+          items:
+            oneOf:
+              - { $ref: '#/components/schemas/SourceView' }
+              - { $ref: '#/components/schemas/SituationView' }
+              - { $ref: '#/components/schemas/FactDefinition' }
+              - { $ref: '#/components/schemas/RegistryEntry' }
+        next_cursor: { type: [string, 'null'] }
+    CreationReceipt:
+      type: object
+      additionalProperties: false
+      required: [request_id, resource, version_id, created_at]
+      properties:
+        request_id: { type: string, format: uuid }
+        resource: { type: string, enum: [card, asset] }
+        version_id: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+    StaffAction:
+      type: string
+      enum: [edit, copy, submit, request_changes, approve, return_to_draft, publish, withdraw, classify, confirm_class, hold, lift_hold, stop_card_rights, restrict_source, successor]
+    ActionBlock:
+      type: object
+      additionalProperties: false
+      required: [action, code, pointer]
+      properties:
+        action: { $ref: '#/components/schemas/StaffAction' }
+        code:
+          type: string
+          enum: [role, review_class, contributor, prior_contributor, approver_invalid, wrong_state, in_use, incomplete_metadata, missing_evidence, question_link, dependency, unresolved_hold, rights_blocked, overdue, placeholder, synthetic, predecessor, clinical_class, index_unavailable, unavailable]
+        pointer: { type: string, description: JSON Pointer relative to this detail. }
+        hold_id: { type: string, format: uuid }
+    RuleDefinition:
+      type: object
+      additionalProperties: false
+      required: [parameters]
+      properties:
+        parameters:
+          type: object
+          minProperties: 1
+          maxProperties: 32
+          propertyNames: { pattern: '^[a-z][a-z0-9_]{0,63}$' }
+          additionalProperties: { type: [boolean, number, string], maxLength: 256 }
     StaffSession:
       type: object
       additionalProperties: false
@@ -1507,7 +1732,8 @@ components:
       required: [code, pointer]
       properties:
         code: { type: string, minLength: 1 }
-        pointer: { type: string }
+        pointer: { type: string, description: JSON Pointer relative to submitted object. }
+        severity: { type: string, enum: [blocking, information] }
         external_id: { type: string, minLength: 1 }
         row: { type: integer, minimum: 1 }
         affected_cards: { type: array, items: { type: string, minLength: 1 } }
@@ -1543,12 +1769,13 @@ components:
         after: { $ref: '#/components/schemas/CardState' }
         revision: { type: integer, minimum: 1 }
         hash: { type: string, pattern: '^[0-9a-f]{64}$' }
+        changes_step: { type: boolean }
         classification: { $ref: '#/components/schemas/WithdrawalClass' }
         replacement_id: { type: string, format: uuid }
     CardSummary:
       type: object
       additionalProperties: false
-      required: [version_id, revision, hash, state, card_id, version, title, content_class, placeholder, synthetic, held]
+      required: [latest_version_id, latest_version, version_id, revision, hash, state, card_id, version, title, content_class, placeholder, synthetic, held]
       properties:
         version_id: { type: string, format: uuid }
         revision: { type: integer, minimum: 1 }
@@ -1562,6 +1789,10 @@ components:
         synthetic: { type: boolean }
         held: { type: boolean }
         review_date: { type: string, format: date }
+        latest_version_id: { type: string, format: uuid }
+        latest_version: { type: integer, minimum: 1 }
+        published: { $ref: '#/components/schemas/VersionGuard' }
+        published_review_date: { type: string, format: date }
         serving_version_id: { type: string, format: uuid }
         serving_version: { type: integer, minimum: 1 }
     CardList:
@@ -1574,8 +1805,9 @@ components:
     CardStart:
       type: object
       additionalProperties: false
-      required: [title, content_class, age_min_months, age_max_months, placeholder, synthetic]
+      required: [request_id, title, content_class, age_min_months, age_max_months, placeholder, synthetic]
       properties:
+        request_id: { type: string, format: uuid }
         title: { type: string, minLength: 1 }
         content_class: { type: integer, minimum: 1, maximum: 5 }
         age_min_months: { type: integer, minimum: 60, maximum: 191 }
@@ -1594,7 +1826,7 @@ components:
     SourceView:
       type: object
       additionalProperties: false
-      required: [source_version_id, source_key, citation, url, population, limitations, licence, rights_revision, flag, permitted_uses]
+      required: [current, evidence_pointers, source_version_id, source_key, citation, url, population, limitations, licence, rights_revision, flag, permitted_uses]
       properties:
         source_version_id: { type: string, format: uuid }
         source_key: { type: string, minLength: 1 }
@@ -1603,7 +1835,9 @@ components:
         population: { type: string }
         limitations: { type: string }
         licence: { type: string, minLength: 1 }
-        rights_revision: { type: string, format: uuid }
+        current: { $ref: '#/components/schemas/RightsStatus' }
+        evidence_pointers: { type: array, uniqueItems: true, items: { type: string } }
+        rights_revision: { type: [string, 'null'], format: uuid }
         flag: { type: string, minLength: 1 }
         decision: { type: string, minLength: 1 }
         decision_reference: { type: string, minLength: 1 }
@@ -1686,11 +1920,11 @@ components:
       required: [hold_id, origin, scope, versions, reason, placed_by, placed_at]
       properties:
         hold_id: { type: string, format: uuid }
-        origin: { type: string, enum: [import, clinician, migration] }
+        origin: { type: string, enum: [import, clinician, migration, external, rights] }
         scope: { type: string, enum: [all, versions] }
         versions: { type: array, items: { type: string, format: uuid } }
         reason: { type: string, minLength: 1 }
-        placed_by: { type: [string, 'null'], format: uuid, description: Null only for a migration hold. }
+        placed_by: { type: [string, 'null'], format: uuid, description: Null only for migration or independently recorded external flags. }
         placed_at: { type: string, format: date-time }
         lifted_by: { type: string, format: uuid }
         lifted_at: { type: string, format: date-time }
@@ -1708,7 +1942,7 @@ components:
     CardDetail:
       type: object
       additionalProperties: false
-      required: [summary, fields, sources, questions, holds, actions, issues, history, contributors, versions, saved_at]
+      required: [blocks, approval_cycle, summary, fields, sources, questions, holds, actions, issues, history, contributors, versions, saved_at]
       properties:
         summary: { $ref: '#/components/schemas/CardSummary' }
         fields: { $ref: '#/components/schemas/CardFields' }
@@ -1717,7 +1951,12 @@ components:
         questions: { type: array, items: { $ref: '#/components/schemas/ReviewDetail' } }
         holds: { type: array, items: { $ref: '#/components/schemas/HoldRecord' } }
         prior_review: { type: array, items: { type: string, minLength: 1 } }
-        actions: { type: array, items: { type: string, minLength: 1 } }
+        actions: { type: array, uniqueItems: true, items: { $ref: '#/components/schemas/StaffAction' } }
+        blocks: { type: array, items: { $ref: '#/components/schemas/ActionBlock' } }
+        proposed_class: { $ref: '#/components/schemas/WithdrawalClass' }
+        changes_step: { type: boolean }
+        latest_decision_id: { type: string, format: uuid }
+        confirmed: { type: boolean }
         issues: { type: array, items: { $ref: '#/components/schemas/StaffIssue' } }
         history: { type: array, items: { $ref: '#/components/schemas/DecisionEvent' } }
         contributors: { type: array, items: { type: string, format: uuid } }
@@ -1782,14 +2021,15 @@ components:
         country: { type: string, minLength: 1 }
         service: { type: string, minLength: 1 }
         verified_date: { type: string, format: date }
-        definition: { type: object, additionalProperties: true }
+        definition: { $ref: '#/components/schemas/RuleDefinition' }
         behaviour: { type: string, minLength: 1 }
         criteria: { type: string, minLength: 1 }
     ReviewStart:
       type: object
       additionalProperties: false
-      required: [kind, placeholder, synthetic, fields]
+      required: [request_id, kind, placeholder, synthetic, fields]
       properties:
+        request_id: { type: string, format: uuid }
         kind: { $ref: '#/components/schemas/ReviewKind' }
         placeholder: { type: boolean }
         synthetic: { type: boolean }
@@ -1848,12 +2088,14 @@ components:
     ReviewDetail:
       type: object
       additionalProperties: false
-      required: [summary, fields, dependent_versions, actions, issues, history, contributors, versions]
+      required: [blocks, saved_at, summary, fields, dependent_versions, actions, issues, history, contributors, versions]
       properties:
         summary: { $ref: '#/components/schemas/ReviewSummary' }
         fields: { $ref: '#/components/schemas/ReviewFields' }
         dependent_versions: { type: array, items: { type: string, format: uuid } }
-        actions: { type: array, items: { type: string, minLength: 1 } }
+        actions: { type: array, uniqueItems: true, items: { $ref: '#/components/schemas/StaffAction' } }
+        blocks: { type: array, items: { $ref: '#/components/schemas/ActionBlock' } }
+        saved_at: { type: string, format: date-time }
         issues: { type: array, items: { $ref: '#/components/schemas/StaffIssue' } }
         history: { type: array, items: { $ref: '#/components/schemas/DecisionEvent' } }
         contributors: { type: array, items: { type: string, format: uuid } }

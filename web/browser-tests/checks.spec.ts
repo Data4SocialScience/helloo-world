@@ -115,13 +115,45 @@ test("AX-01 check reports a focus outline that cannot really be seen", async ({ 
   expect(report).not.toContain("button: One");
 });
 
+test("AX-01 check waits for a late scroll, and reports a control that stays off the screen", async ({
+  page,
+}) => {
+  // Focus brings no scroll here; the page itself scrolls later, or never.
+  const pageWith = (script: string) =>
+    testPage({
+      body: `<div style="height: 3000px"></div><button id="far">Far</button>
+        <script>far.addEventListener("focus", () => {
+          const back = () => scrollTo(0, 0); back(); requestAnimationFrame(back); ${script}
+        });</script>`,
+    });
+  await page.setContent(pageWith("setTimeout(() => far.scrollIntoView(), 300);"));
+  expect(await reportOf(expectKeyboardReachesEveryControl(page))).toBe("");
+
+  await page.setContent(pageWith("setInterval(back, 5);"));
+  expect(await reportOf(expectKeyboardReachesEveryControl(page))).toContain(
+    "button: Far is not on the screen when it has focus",
+  );
+});
+
 test("the watcher reports a request that leaves the app", async ({ page, baseURL }) => {
   const problems = watchPage(page, baseURL);
   // Answered here, so nothing really leaves the machine.
   await page.route("https://outside.invalid/**", (route) => route.fulfill({ body: "" }));
-  await page.goto("/");
+  // Not our own page: its content policy would stop the request first.
+  await page.setContent(testPage());
   await page.evaluate(() => fetch("https://outside.invalid/x", { mode: "no-cors" }));
   expect(problems).toEqual(["request left the app: https://outside.invalid"]);
+});
+
+test("the watcher allows only the sign-in paths it was given", async ({ page, baseURL }) => {
+  const problems = watchPage(page, baseURL, ["https://sign-in.invalid/token"]);
+  await page.route("https://sign-in.invalid/**", (route) => route.fulfill({ body: "" }));
+  await page.setContent(testPage());
+  await page.evaluate(async () => {
+    await fetch("https://sign-in.invalid/token?grant_type=x", { mode: "no-cors" });
+    await fetch("https://sign-in.invalid/tokens", { mode: "no-cors" });
+  });
+  expect(problems).toEqual(["request left the app: https://sign-in.invalid"]);
 });
 
 test("the watcher reports console errors and uncaught errors", async ({ page, baseURL }) => {

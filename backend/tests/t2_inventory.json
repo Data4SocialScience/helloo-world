@@ -79,6 +79,21 @@
    "owner": "migrator",
    "security_definer": false
   },
+  "content.audit_rights_change(uuid,uuid,text)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator",
+    "content_writer"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
   "content.blocked(uuid)": {
    "acl": [
     "app_runtime EXECUTE",
@@ -150,7 +165,22 @@
    "owner": "content_writer",
    "security_definer": true
   },
-  "content.clear_rights(uuid,date,text,text)": {
+  "content.clear_card_rights(uuid,date,text,text)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator",
+    "content_writer"
+   ],
+   "owner": "content_writer",
+   "security_definer": true
+  },
+  "content.clear_rights(uuid,date,text,text,uuid)": {
    "acl": [
     "content_writer EXECUTE",
     "migrator EXECUTE"
@@ -330,6 +360,21 @@
    "owner": "migrator",
    "security_definer": false
   },
+  "content.lock_cards(uuid[])": {
+   "acl": [
+    "content_writer EXECUTE",
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator",
+    "content_writer"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
   "content.move_card(jsonb,jsonb)": {
    "acl": [
     "content_writer EXECUTE",
@@ -356,6 +401,19 @@
    "execute": [
     "migrator",
     "content_writer"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
+  "content.preserve_external_hold()": {
+   "acl": [
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator"
    ],
    "owner": "migrator",
    "security_definer": false
@@ -530,6 +588,21 @@
     "staff_lookup"
    ],
    "owner": "staff_lookup",
+   "security_definer": true
+  },
+  "content.stop_card_rights(uuid,text)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "staff_runtime EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "staff_runtime",
+    "content_writer"
+   ],
+   "owner": "content_writer",
    "security_definer": true
   },
   "content.transition_evidence()": {
@@ -1479,7 +1552,8 @@
     true
    ],
    "triggers": [
-    "CREATE TRIGGER card_marker BEFORE UPDATE ON content.card FOR EACH ROW EXECUTE FUNCTION content.card_marker()"
+    "CREATE TRIGGER card_marker BEFORE UPDATE ON content.card FOR EACH ROW EXECUTE FUNCTION content.card_marker()",
+    "CREATE TRIGGER preserve_external_hold AFTER UPDATE OF serving_hold, reason ON content.card FOR EACH ROW WHEN ((old.serving_hold AND new.serving_hold)) EXECUTE FUNCTION content.preserve_external_hold()"
    ]
   },
   "content.card_claim": {
@@ -2558,17 +2632,28 @@
    "triggers": []
   },
   "content.resolution": {
-   "column_grants": [],
+   "column_grants": [
+    "actor staff_runtime SELECT",
+    "decision_date staff_runtime SELECT",
+    "reason staff_runtime SELECT",
+    "resolved_at staff_runtime SELECT",
+    "restriction staff_runtime SELECT",
+    "reviewed_version staff_runtime SELECT",
+    "revision staff_runtime SELECT"
+   ],
    "columns": [
     "restriction uuid not null",
-    "actor uuid not null",
+    "actor uuid",
     "reason text not null",
     "reviewed_version uuid not null",
     "revision bigint not null",
-    "resolved_at timestamp with time zone not null default clock_timestamp()"
+    "resolved_at timestamp with time zone not null default clock_timestamp()",
+    "decision_date date",
+    "proof_ref text"
    ],
    "constraints": [
     "resolution_actor_fkey: FOREIGN KEY (actor) REFERENCES content.staff(id)",
+    "resolution_check: CHECK ((((actor IS NOT NULL) AND (decision_date IS NULL) AND (proof_ref IS NULL)) OR ((actor IS NULL) AND (decision_date IS NOT NULL) AND (proof_ref IS NOT NULL) AND (proof_ref ~ '[^[:space:]]'::text))))",
     "resolution_pkey: PRIMARY KEY (restriction)",
     "resolution_reason_check: CHECK ((btrim(reason) <> ''::text))",
     "resolution_restriction_fkey: FOREIGN KEY (restriction) REFERENCES content.serving_restriction(id)",
@@ -2584,8 +2669,7 @@
     "migrator SELECT",
     "migrator TRIGGER",
     "migrator TRUNCATE",
-    "migrator UPDATE",
-    "staff_runtime SELECT"
+    "migrator UPDATE"
    ],
    "indexes": [
     "CREATE UNIQUE INDEX resolution_pkey ON content.resolution USING btree (restriction)"
@@ -2649,12 +2733,14 @@
     "role text not null",
     "review_date date not null",
     "approved_at timestamp with time zone not null",
+    "predecessor_id uuid",
     "proposed_class text",
     "changes_step boolean"
    ],
    "constraints": [
     "review_approval_card_version_cycle_fkey: FOREIGN KEY (card_version, cycle) REFERENCES content.review_snapshot(card_version, cycle)",
     "review_approval_pkey: PRIMARY KEY (card_version, cycle)",
+    "review_approval_predecessor_id_fkey: FOREIGN KEY (predecessor_id) REFERENCES content.card_version(id)",
     "review_approval_role_check: CHECK ((role = 'clinical_reviewer'::text))"
    ],
    "grants": [
@@ -2861,9 +2947,9 @@
     "serving_restriction_card_fkey: FOREIGN KEY (card) REFERENCES content.card(id)",
     "serving_restriction_card_issue_source_hash_key: UNIQUE (card, issue, source_hash)",
     "serving_restriction_check1: CHECK (((origin <> 'import'::text) OR (all_versions AND (issue IS NOT NULL) AND (source_hash IS NOT NULL) AND (length(source_hash) = 32))))",
-    "serving_restriction_check: CHECK ((((origin = 'migration'::text) = (actor IS NULL)) AND ((origin <> 'migration'::text) OR all_versions)))",
+    "serving_restriction_check: CHECK ((((origin = ANY (ARRAY['migration'::text, 'external'::text])) = (actor IS NULL)) AND ((origin = 'clinician'::text) OR all_versions)))",
     "serving_restriction_id_card_key: UNIQUE (id, card)",
-    "serving_restriction_origin_check: CHECK ((origin = ANY (ARRAY['import'::text, 'clinician'::text, 'migration'::text])))",
+    "serving_restriction_origin_check: CHECK ((origin = ANY (ARRAY['import'::text, 'clinician'::text, 'migration'::text, 'external'::text, 'rights'::text])))",
     "serving_restriction_pkey: PRIMARY KEY (id)",
     "serving_restriction_reason_check: CHECK ((btrim(reason) <> ''::text))"
    ],

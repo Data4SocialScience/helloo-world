@@ -60,11 +60,42 @@ export const register: Register = {
       contentHash: "sha256:9b9373bddea60866077e76786f0434ebee1cf09d6633656c2dc8e96061082714",
     },
     {
+      // Shown when a message can't be sent, so no screen has it before Talk (T6, T9).
+      ...awaitingReviewer,
+      assetId: "OFFLINE_SAFETY_LINE",
+      text: "[REVIEWER_COPY: OFFLINE_SAFETY_LINE]",
+      contentHash: "sha256:2ca6512a40fed44c394d6623da1fbb081b6241c8670a853e8a40b8a7e3c771ed",
+    },
+    {
       ...awaitingReviewer,
       assetId: "URGENT_HELP_CARD",
       text: "[REVIEWER_COPY: URGENT_HELP_CARD]",
       contentHash: "sha256:d6e0478832eb79e14863e7fb0870642a9e7dc377b00bede361ee4fdb3c830a46",
     },
   ],
-  unfinished: [{ id: "product-screens", missing: "no product screen is built yet" }],
+  unfinished: [
+    { id: "delete-account", missing: "shown as not available; T13 builds it" },
+    { id: "delete-saved", missing: "\"Delete what's already saved\" is shown as not available (T13)" },
+    {
+      id: "account-recovery",
+      missing: "[POLICY_COPY: UNREACHABLE_ACCOUNT] for a parent who has lost their email (F01-X03)",
+    },
+    { id: "household-facts", missing: "Settings doesn't show them yet (F01-A08, F06-S01); T8, once the list of constraints exists" },
+    { id: "talk", missing: "the ready page stands in for Talk, and one draft line mentions it (T9)" },
+    {
+      id: "sign-up-wording",
+      missing: "src/copy/words.ts holds draft copy and unreviewed labels; D01, D02, D06, D10, D33 and D40 are open",
+    },
+  ],
 };
+
+export type ReviewedLine = "LANDING_EMERGENCY_LINE" | "SESSION_EXPIRED_SAFETY_LINE" | "URGENT_HELP_CARD";
+
+/** A reviewer-owned line, exactly as the register holds it. */
+export function reviewedLine(assetId: ReviewedLine): string {
+  const entry = register.copy.find((one) => one.assetId === assetId);
+  if (!entry) {
+    throw new Error("reviewed wording is missing");
+  }
+  return entry.text;
+}

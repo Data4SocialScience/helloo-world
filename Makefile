@@ -25,7 +25,7 @@ LOCAL_QUEUE := $(CURDIR)/.local/queue
         check-contract check-prod-build run-api run-web register-status ci \
         setup-backend ci-backend web-setup web-lint web-typecheck web-test \
         web-build web-api-types web-api-types-check web-browsers \
-        web-browser-test ci-web
+        web-browser-test web-real-api-test ci-web
 
 help:
 	@echo "setup db-up db-down migrate test lint typecheck check-spec"
@@ -33,6 +33,7 @@ help:
 	@echo "setup-backend ci-backend"
 	@echo "web-setup web-lint web-typecheck web-test web-build ci-web"
 	@echo "web-api-types web-api-types-check web-browsers web-browser-test"
+	@echo "web-real-api-test"
 
 ## Install pinned backend and web dependencies
 setup: setup-backend web-setup
@@ -128,6 +129,18 @@ web-browsers:
 ## Builds and serves the app itself, on this machine only.
 web-browser-test:
 	cd $(WEB) && npm run test:browser
+
+## Web: the screens against the real API and the local test database, in a test
+## build (not part of `make ci`). First run setup, web-browsers, db-up and
+## migrate. Each run makes the API a new login in the throwaway database, as
+## backend/OPERATIONS.md describes: NOINHERIT, a member of app_runtime only.
+web-real-api-test:
+	@login="parvarish_api_$$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"; \
+	password="$$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"; \
+	echo "CREATE ROLE $$login LOGIN NOINHERIT PASSWORD '$$password'; GRANT app_runtime TO $$login;" \
+	  | $(COMPOSE) exec -T db psql -q -v ON_ERROR_STOP=1 -U postgres -d parvarish_test; \
+	export APP_DATABASE_URL="postgresql://$$login:$$password@127.0.0.1:55432/parvarish_test"; \
+	cd $(WEB) && npm run test:real-api
 
 ## Register status from committed run records (IR-12)
 register-status:

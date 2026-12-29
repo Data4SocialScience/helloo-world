@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { getHealth, HealthContractError } from "./health";
 
-// Contract: api/openapi.yaml, GET /health (operationId getHealth).
+// Contract: api/openapi.yaml, GET /api/health (operationId getHealth).
 // 200 with body {"status": "ok"} and no other properties.
 function stubFetch(status: number, body: unknown, contentType = "application/json") {
   const fetchMock = vi.fn<typeof fetch>(() =>
@@ -16,15 +16,15 @@ function stubFetch(status: number, body: unknown, contentType = "application/jso
   return fetchMock;
 }
 
-describe("getHealth (contract: GET /health)", () => {
-  it("requests GET /health without caching and returns the contract body", async () => {
+describe("getHealth (contract: GET /api/health)", () => {
+  it("requests GET /api/health without caching and returns the contract body", async () => {
     const fetchMock = stubFetch(200, { status: "ok" });
 
     await expect(getHealth()).resolves.toEqual({ status: "ok" });
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0] ?? [];
-    expect(url).toBe("/health");
+    expect(url).toBe("/api/health");
     expect(init?.method).toBe("GET");
     expect(init?.cache).toBe("no-store");
   });

@@ -92,12 +92,16 @@ The parent must be able to tell apart an **ordinary limitation** (fallback), a *
 ### SR-04 Save state is never overstated
 
 - "Saved" appears only after the transaction that wrote the record committed (BP §7 stage 10).
-- `save_status`: `saved`; `not_requested` (storage off); `failed`, which appears only on a safety response (TD §3 corrections).
+- **29 Dec 2026:** The status describes saving the conversation message and reply. Use `saved` only after their commit is confirmed. A queue flush or coded event alone cannot establish this. Use `not_requested` when saving was switched off. For safety replies only, use `failed` for a known failure to save, including a known outage, missing family scope or inability to establish permission to store text. Use `unconfirmed` while an authorised save has no known result, including after a lost acknowledgement. Show a known failure immediately. Reconcile an unconfirmed result by the same client message identity on the next authorised read or reconnect. Do not resubmit automatically, notify another device or turn absence of an acknowledgement into proof of loss.
 - A proposal shows "Nothing is saved until you choose."
 - With storage off every reply shows "Not saved".
 - A saved required answer stays saved when an optional follow-up fails (F04-S06, S07).
 
 ### SR-05 Storage modes, expiry and transitions
+
+**Pilot override (approved 16 Dec and 29 Dec 2026).** It replaces the storage-off and off-session behaviour below, in SR-17 §§2 and 5–8, and in F03-A06, A11, S03 and §11.
+
+> Turning saving off takes effect at commit. It pauses future routine Talk and deletes nothing. Do not create an off session, retain an off-session retry cache or replay an old draft on re-enable. Settings and urgent help remain accessible. An already admitted request keeps its immutable admission snapshot. A6 orders the consent read against a concurrent switch and verifies current agreements. A3 does not wait. Use the verified cached mode and version, or unknown if missing or changing. Off or unknown permits only the coded event under D02 for a scoped hit, subject to safeguards. No text, reply wording or derivatives may be saved. Later opt-in cannot upgrade that snapshot. Restore only still-valid unresolved codes under the applicable D40 rules. Never revive expired state or deleted text.
 
 | | Storage on | Storage off |
 |---|---|---|
@@ -299,13 +303,15 @@ From TD §4 and BP §5, R10:
 
 NEW. This implements R2 and R3 for `POST /messages`. It changes safety behaviour, so it needs human review before merge (TD §7).
 
+**Pilot override (29 Dec 2026).** Where §§2 and 5–8 describe storage off, session memory or an off-session retry, SR-05's pilot override applies instead.
+
 **§1 Admission order.** Each step is bounded and runs only if the steps before it allow.
 
 | Step | Check | Needs | On failure or rejection |
 |---|---|---|---|
 | A1 | Transport: body no larger than `P_MAX_BODY_BYTES` | Nothing | 413 with `[REVIEWER_COPY: REJECT_TOO_LARGE]` and `[REVIEWER_COPY: UNASSESSED_SAFETY_LINE]`. Nothing read or stored |
-| A2 | Authentication: session token verified with cached signing keys, without the family database | Sign-in keys | 401. The client shows sign-in and its bundled `[REVIEWER_COPY: SESSION_EXPIRED_SAFETY_LINE]` and keeps the text (F02-X15). Unauthenticated text is never processed |
-| A3 | Deterministic safety rules on the received text, in memory, within `P_RULES_BUDGET_MS` | Server bundle only | A hit goes straight to the safety route: the SR-17 §6 procedure, steps 1 to 6, in order. **R5:** the consent snapshot is taken here, from memory (§7). Steps 5 and 6 apply the consent, ownership, idempotency and deletion safeguards that A4 to A7 were skipped for. Delivery never waits for them |
+| A2 | Authentication: session token verified with cached signing keys, without the family database | Sign-in keys | 401. The client shows sign-in and its bundled `[REVIEWER_COPY: SESSION_EXPIRED_SAFETY_LINE]` and keeps the text (F02-X15). Unauthenticated text is never processed. **29 Dec 2026:** verified sign-in without a trusted family link follows §6, "Scope, before step 1" |
+| A3 | Deterministic safety rules on the received text, in memory, within `P_RULES_BUDGET_MS` | Server bundle only | A hit goes straight to the safety route: the SR-17 §6 procedure, steps 1 to 6, in order. **R5:** the consent snapshot is taken here, from memory (§7). Steps 5 and 6 apply the consent, ownership, idempotency and deletion safeguards that A4 to A7 were skipped for. Delivery never waits for them. **29 Dec 2026:** a hit without a trusted family link follows §6, "Scope, before step 1", instead of steps 1 to 6 |
 | A4 | Input validation: 1 to 4,000 characters, valid encoding | Nothing | 400 `invalid_input` with `[REVIEWER_COPY: REJECT_INVALID_INPUT]` and the unassessed line |
 | A5 | Rate limit | In-memory counters | 429 with `[REVIEWER_COPY: REJECT_RATE_LIMITED]` and the unassessed line |
 | A6 | Family database reachable, with settings and safety context readable. **R5:** first, under the family mutex, check for a pending safety record (§6); if there is one, wait for it to clear, up to `P_SAFETY_PENDING_WAIT_MS`. Then record the family safety epoch for G7 and read settings and safety context | Family database; in-process state | Degraded path (§4). **R5:** pending record not cleared in time → 503 with the storage-unavailable body and emergency line (K11); no routine processing |
@@ -352,10 +358,14 @@ Authentication, input-size and rate limits are never relaxed. A3 runs before A4 
 
 **§6 Ordering after a safety detection (R4; R5).** Applies to every detection: the rules at A3, the safety lane, call A in F02-S04, degraded admission, and a basis B output finding. This is the complete ordered procedure; other rules point here. Steps 1, 2 and 4 involve no database or network I/O apart from writing the response itself:
 
+**Scope, before step 1 (29 Dec 2026).** Verify sign-in locally before processing text. If identity cannot be verified, follow A2 and provide client-side access to help. Never accept a family identifier from the request as proof of scope. Use a still-valid, previously verified link to the signed-in subject and session whenever available. A3 does not wait for a family lookup.
+
+Steps 1–6 apply to a detection with verified family scope. If sign-in is verified but no trusted family link is available, apply the local rules. On a hit send the reviewed general response immediately without a phone number. Otherwise return the reviewed unavailable outcome. Pause routine answers until scope is verified. Make no unscoped model call. Do not assign a family mark, enqueue an event, attach identifiers or write a family record. Count the unbound hit in aggregate only. The concern may never reach history. Family-specific ordering, replay and restoration cannot be guaranteed for this hit.
+
 1. **Detect.**
 2. **Invalidate and mark pending, in memory.** Under the family mutex: raise the family safety epoch; assign a random event id and the detection order key (DR-26); add a **pending safety record** (event id, order key, tier, trigger codes, scope, consent snapshot); **R6:** if the tier is urgent or emergency, set the family's last urgent-or-emergency detection epoch to the new epoch (used by G3). Memory only; cannot fail.
 3. **Start the intent write, without waiting for it.** On a background thread, append the event to the local queue as a `concern` entry with no text (F03 §8.1) and flush it.
-4. **Deliver** the safety response (R3). Delivery never waits for step 3 or step 5.
+4. **Deliver** the safety response (R3). Delivery never waits for step 3 or step 5. **29 Dec 2026:** If the outcome is still unknown at delivery, show `unconfirmed` and reconcile under SR-04.
 5. **Persist** (§7). Storage on: one transaction — taking the family row `FOR UPDATE` first when the tier rises to urgent or emergency (SR-09 lock table) — raises the durable fence (`safety_state_version` + 1, tier raised), writes the safety event with its event id and order key and, if the snapshot allows, the message and reply, and queues plan reconciliation (G8). Storage off or snapshot unknown: the safety event (D02) and, if a session exists, its safety codes. Database down or failing: the step-3 entry stands, and persistence retries with backoff while the process runs.
 6. **Clear the pending record** once the event is durable: committed to the database, or (database unavailable) its queue entry flushed, after which F03-X16 governs the family until replay. A queue entry whose event is committed is marked confirmed in memory and removed by the replay loop; a confirmed entry never blocks routine admission (F03 §8.1, X16).
 
@@ -382,12 +392,12 @@ Database outage: steps 1 to 4 are unaffected. While the database is down, routin
 
 Background worker: a separate process that never delivers Talk replies. It cannot see the in-memory epoch, so it reads the durable state (SR-15); display of check-ins goes through the API, which applies the epoch and the pending rule (G8).
 
-**§7 Safety persistence step (R4).** Runs after delivery, for every safety response, including the A3 fast path that skipped A4 to A7. Each safeguard is applied before the write it protects:
+**§7 Safety persistence step (R4).** Runs after delivery, for every safety response, including the A3 fast path that skipped A4 to A7. **29 Dec 2026:** Apply the family safeguards and return family marks only for verified scope. A later successful sign-in or family lookup does not retrospectively attribute an unbound hit. Never represent an unknown family mark as a cleared concern. Each safeguard is applied before the write it protects:
 
 | Safeguard | Rule |
 |---|---|
 | Deletion | If the family has a deletion request or tombstone, write nothing, and remove the family's queue entries (F03 §8.1) |
-| Ownership | A `conversation_id` or `child_id` from the request is used only if it belongs to the session's family (explicit lookup, plus RLS). Otherwise the event is recorded at family level with neither id. Nothing is ever attached to another family's records |
+| Ownership | A `conversation_id` or `child_id` from the request is used only if it belongs to the session's family (explicit lookup, plus RLS). Otherwise the event is recorded at family level with neither id. Nothing is ever attached to another family's records. **29 Dec 2026:** Use only current, verified family-owned references. Invalidate cached settings during changes. If the family is verified but conversation ownership is unknown, omit both conversation and child identifiers and record at family scope only. Recheck deletion and ownership at write and replay. Do not attach a family-only concern to a later conversation. Missing prior context never authorises a lower tier or a resolution. Apply F03-X15 when required |
 | Consent | **R5: the admission snapshot, never a later reading.** At A3 the fast path takes the snapshot from the in-process consent cache (one API process, D46): the family's mode and consent version, loaded when settings are first read and updated by the storage-switch endpoint, which marks the family `changing` under the family mutex before its transaction and stores the new value after commit. Entry present and not changing → that mode. Entry missing (for example after a restart) or changing → `unknown`. **Off or unknown:** the safety event and safety codes only; no message text, reply wording or derived record. **On:** as storage on, even if storage was switched off after admission (SR-05: a message admitted before T is stored). A switch to on after admission never permits saving text admitted with storage off. The routine path reads the mode at A6 (CR-15). Queue entries carry the snapshot; replay uses it |
 | Input validity | A message row is written only for text that passes A4 (1 to 4,000 characters, valid encoding). Otherwise the event is stored without a message or reply row |
 | Idempotency | If the client id already exists for the family: same text hash → no second message or reply row; different text → event only (`id_reused`); tombstoned id → nothing. The safety event is unique on family, client-message hash and response key, so a retry never logs twice |
@@ -575,6 +585,8 @@ A setting that is not listed here keeps its existing rule in §4. Unknown `P_` s
 | Queue volume | At start, an exclusive non-blocking `flock` on `admission.lock` on the queue volume, held for the life of the process. Not obtained → exit nonzero, admit nothing | Two processes on the same host or volume | Two hosts with separate volumes |
 | Database | Before admitting any **routine** message: a session-level exclusive advisory lock `admission_singleton`, on a dedicated connection. Checked every `P_SINGLETON_CHECK_S` by a query on that connection. Not obtained, or the check fails → stop routine admission at once; another holder → stop admitting all messages and raise `admission_singleton_conflict` | Two processes on different hosts that share the database | A window of up to `P_SINGLETON_CHECK_S` plus connection-loss detection, during which a second process could obtain the lock after the first lost its connection without noticing |
 
+**29 Dec 2026:** On a volume lock conflict or positive evidence of another singleton holder, the losing process stops all message admission and raises `admission_singleton_conflict`. If the singleton check is lost without evidence of another holder, stop routine admission within `P_SINGLETON_CHECK_S`. While the exclusive volume lock is held, A3 safety responses remain available. Resume routine admission only after the required checks succeed.
+
 With the database unreachable, a process holding only the volume lock may give safety responses (A3, safety lane) but no routine reply, because none can commit; so G7 cannot be broken in that state. Postgres documents that a session-level advisory lock is held until released or the session ends.
 
 ## 4. Named parameters
@@ -671,7 +683,7 @@ Requirements for the next assignment. None is an approved endpoint or table. Rev
 | CR-27 | **R4:** a routine request stopped by G7 ends with the unavailable body and `reason: superseded_by_safety` | SR-09 G7 |
 | CR-28 | **R4; R5:** every routine reply carries the detection order key current at its delivery gate (`gated_at`). A client — in any tab and after any reconnect — shows a routine reply as current only if its `gated_at` is not below the highest `family_safety_mark` (CR-30) it has seen; otherwise it collapses it as "Written before your later message", expandable as history. Tabs of one browser share the highest mark through `BroadcastChannel` where the browser supports it. On reconnect the client reads the mark with the conversation state before rendering any reply. **Limitation:** a tab that has received no response, broadcast or reconnect since the detection — another browser or device, or a browser without `BroadcastChannel` — shows an older reply as current until its next request or reconnect. This affects ordinary clients, not only modified or outdated ones | SR-09 G7; CR-30 |
 | CR-29 | **R4:** the client bundle holds `[REVIEWER_COPY: URGENT_HELP_CARD]`, reachable from Talk at all times without the server | F02-A27; SR-17 §8 |
-| CR-30 | **R5:** `family_safety_mark`: the detection order key of the family's latest safety detection — from memory, or after a restart the highest recorded in the database. Included on every API response for the family and on the conversation and session state reads used at reconnect | SR-17 §6; CR-28 |
+| CR-30 | **R5:** `family_safety_mark`: the detection order key of the family's latest safety detection — from memory, or after a restart the highest recorded in the database. Included on every API response for the family and on the conversation and session state reads used at reconnect. **29 Dec 2026:** Apply the family safeguards and return family marks only for verified scope. A later successful sign-in or family lookup does not retrospectively attribute an unbound hit. Never represent an unknown family mark as a cleared concern. | SR-17 §6; CR-28 |
 | DR-22 | **R4; R5:** resolution and lowering events store the concern event ids they resolve; open safety questions store the event ids and trigger codes they address. Both are written only to the database, never to the local queue, because they need safety context (F03-S07, X15) | F03 §8.1; SR-20 §2 |
 | DR-23 | **R4:** plan attention state (`ok`, `needs_attention`) with reason and time, set by reconciliation | SR-09 G8 |
 | DR-24 | **R4:** per-family exclusion row links its adverse report id; the report has a severity history (who or what escalated it, when) | F04-A11, A29; D43 |

@@ -7,7 +7,7 @@ const heading = (page: Page, name: string) => page.getByRole("heading", { level:
 
 async function openHome(page: Page) {
   await page.goto("/");
-  await expect(heading(page, "Parvarish")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Create account" })).toBeVisible();
 }
 
 async function openNotFound(page: Page) {

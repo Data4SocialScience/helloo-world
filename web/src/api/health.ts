@@ -1,12 +1,12 @@
-// Client for GET /health. Its type is generated from api/openapi.yaml.
+// Client for GET /api/health. Its type is generated from api/openapi.yaml.
 import type { components } from "./contract.generated";
 
 export type Health = components["schemas"]["Health"];
 
-/** The response did not match the contract for GET /health. */
+/** The response did not match the contract for GET /api/health. */
 export class HealthContractError extends Error {
   constructor(reason: string) {
-    super(`GET /health did not match the contract: ${reason}`);
+    super(`GET /api/health did not match the contract: ${reason}`);
     this.name = "HealthContractError";
   }
 }
@@ -30,7 +30,7 @@ function isHealth(body: unknown): body is Health {
 
 /** operationId getHealth. Same-origin request; the contract sets no auth. */
 export async function getHealth(): Promise<Health> {
-  const response = await fetch("/health", { method: "GET", cache: "no-store" });
+  const response = await fetch("/api/health", { method: "GET", cache: "no-store" });
   if (response.status !== 200) {
     throw new HealthContractError(`status ${String(response.status)}`);
   }

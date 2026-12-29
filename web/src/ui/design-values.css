@@ -1,13 +1,28 @@
 /* Every colour, space and size the app uses. A brand is applied here. */
 :root {
-  /* Text on its background is at least 4.5:1; the focus ring at least 3:1. */
-  --color-text: #1d2733;
-  --color-page: #ffffff;
+  /* Text on its background is at least 4.5:1; the focus ring at least 3:1.
+     Lines around controls are at least 3:1, so their edges can be seen. */
+  --color-text: #22302e;
+  --color-text-soft: #50605d;
+  --color-page: #fbf8f2;
+  --color-surface: #ffffff;
+  --color-warm: #d98e5f;
+  --color-line: #ddd6c9;
+  --color-control-line: #7b8683;
   --color-link: #17544f;
   --color-button: #17544f;
   --color-button-text: #ffffff;
+  --color-chosen: #e7f1ee;
   --color-focus: #0b3fa8;
   --color-notice: #ffe08a;
+  --color-news: #e7f1ee;
+  --color-problem: #fdeee9;
+  --color-problem-text: #96301a;
+  --color-behind: rgb(34 48 46 / 45%);
+
+  /* Google's rules for its button: white, a grey outline, near-black text. */
+  --google-line: #747775;
+  --google-text: #1f1f1f;
 
   --space-1: 0.5rem;
   --space-2: 1rem;
@@ -16,16 +31,20 @@
 
   --font: system-ui, sans-serif;
   --text-small: 1rem;
-  --text-body: 1.125rem;
+  --text-body: 1.0625rem;
+  --text-lead: 1.25rem;
   --text-title: 1.75rem;
   --line-height: 1.5;
+  --weight-strong: 650;
 
-  --column: 36rem;
-  --corner: 0.5rem;
+  --column: 34rem;
+  --corner: 0.75rem;
+  --corner-large: 1rem;
   --focus-ring: 3px solid var(--color-focus);
   --focus-gap: 2px;
 
   /* AX-07: 24px is the least any control may be; buttons are 44px high. */
   --control-min: 1.5rem;
   --button-min: 2.75rem;
+  --button-main: 3.25rem;
 }

@@ -1,0 +1,56 @@
+name: real-api
+
+# The T3 screens against the real API and a real test database, in a test build
+# with synthetic people only. It runs only when someone starts it: add the label
+# `real-api` to a pull request (to run it again, remove the label and add it
+# back), or use "Run workflow" on the Actions page.
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  screens:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'real-api'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv (approved tooling, pinned)
+        run: pipx install uv==0.12.17
+
+      - name: Install Node 24 (approved tooling, version in web/.nvmrc)
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      # At the same time: none needs another's result.
+      - name: make setup-backend, web-setup, web-browsers and db-up
+        run: |
+          make setup-backend & backend=$!
+          (make web-setup && make web-browsers) & web=$!
+          make db-up & db=$!
+          wait $backend
+          wait $web
+          wait $db
+
+      - name: make migrate
+        run: make migrate
+
+      - name: make web-real-api-test
+        run: make web-real-api-test
+
+      # Synthetic people only, so what the page showed may be in the log.
+      - name: What the page showed in each failed test
+        if: failure()
+        run: find web/test-results -name error-context.md -exec cat {} +
+
+      - name: make db-down
+        if: always()
+        run: make db-down
