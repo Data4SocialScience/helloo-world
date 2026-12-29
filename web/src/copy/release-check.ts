@@ -6,7 +6,12 @@ import type { CopyEntry } from "./register";
 export const TEST_MODE = "staging";
 
 /** Wording the client cannot ship without, so deleting an entry never passes. */
-const REQUIRED_COPY = ["LANDING_EMERGENCY_LINE", "SESSION_EXPIRED_SAFETY_LINE", "URGENT_HELP_CARD"];
+const REQUIRED_COPY = [
+  "LANDING_EMERGENCY_LINE",
+  "SESSION_EXPIRED_SAFETY_LINE",
+  "OFFLINE_SAFETY_LINE",
+  "URGENT_HELP_CARD",
+];
 
 /** SR-18, "Approval role". */
 const APPROVER_FOR: Record<CopyEntry["type"], CopyEntry["approval"]["approverRole"]> = {

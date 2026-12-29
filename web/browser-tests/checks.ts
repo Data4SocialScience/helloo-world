@@ -53,7 +53,9 @@ function readControls(page: Page): Promise<ControlState> {
       "[role=tab]",
       "[tabindex]:not([tabindex='-1'])",
     ].join(",");
-    const elements = [...document.querySelectorAll<HTMLElement>(selector)].filter(
+    // An open modal dialog makes the page behind it out of reach, on purpose.
+    const shown = document.querySelector("dialog:modal") ?? document;
+    const elements = [...shown.querySelectorAll<HTMLElement>(selector)].filter(
       (el) =>
         el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
         el.getClientRects().length > 0,
@@ -135,12 +137,42 @@ export async function expectNoAxeViolations(page: Page): Promise<void> {
 }
 
 /**
+ * Playwright adds a style of its own to a WebKit page while it takes a
+ * screenshot, and our content policy rightly refuses it. Only then is that
+ * message not the page's fault.
+ */
+const beingPhotographed = new WeakSet<Page>();
+const REFUSED_STYLE = /^Refused to apply a stylesheet because/;
+
+/**
  * Counts the pixels around the focused element that change by at least 3:1
  * contrast when it loses focus. This sees what a person sees: an outline that
  * is declared but transparent, clipped, covered or too faint counts as nothing.
  */
-async function focusIndicator(page: Page): Promise<{ changed: number; needed: number }> {
+async function focusIndicator(
+  page: Page,
+): Promise<{ changed: number; needed: number; onScreen: boolean }> {
   const element = await page.evaluateHandle(() => document.activeElement as HTMLElement);
+  // A browser may scroll the focused control into view a moment after the key
+  // press. Wait until it is on screen and has kept still for two frames, or the
+  // pictures show another part of the page. One that never arrives is a fault.
+  const onScreen = await element.evaluate(async (el) => {
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    const until = performance.now() + 2000;
+    let last = Number.NaN;
+    let still = 0;
+    while (performance.now() < until) {
+      const { top, bottom } = el.getBoundingClientRect();
+      const isIn = bottom > 0 && top < innerHeight && (top >= 0 || bottom <= innerHeight);
+      still = isIn && top === last ? still + 1 : 0;
+      if (still === 2) {
+        return true;
+      }
+      last = top;
+      await frame();
+    }
+    return false;
+  });
   const area = await element.evaluate((el) => {
     const margin = 8;
     const box = el.getBoundingClientRect();
@@ -157,11 +189,14 @@ async function focusIndicator(page: Page): Promise<{ changed: number; needed: nu
   });
   const { perimeter, ...clip } = area;
   if (clip.width <= 0 || clip.height <= 0) {
-    return { changed: 0, needed: perimeter };
+    return { changed: 0, needed: perimeter, onScreen };
   }
   const shoot = async () => {
+    beingPhotographed.add(page);
     // Playwright returns a Node Buffer; @types/node is not an approved package.
-    const png = (await page.screenshot({ clip, animations: "disabled" })) as unknown as {
+    const png = (await page
+      .screenshot({ clip, animations: "disabled" })
+      .finally(() => beingPhotographed.delete(page))) as unknown as {
       toString(encoding: "base64"): string;
     };
     return png.toString("base64");
@@ -211,7 +246,7 @@ async function focusIndicator(page: Page): Promise<{ changed: number; needed: nu
     },
     [focused, unfocused] as const,
   );
-  return { changed, needed: perimeter };
+  return { changed, needed: perimeter, onScreen };
 }
 
 /**
@@ -262,8 +297,10 @@ export async function expectKeyboardReachesEveryControl(page: Page): Promise<str
       continue;
     }
     order.push(control.label);
-    const { changed, needed } = await focusIndicator(page);
-    if (changed < needed) {
+    const { changed, needed, onScreen } = await focusIndicator(page);
+    if (!onScreen) {
+      problems.push(`${control.label} is not on the screen when it has focus`);
+    } else if (changed < needed) {
       problems.push(
         `${control.label} has no visible focus: ${String(changed)} of ${needed.toFixed(0)}px`,
       );
@@ -277,15 +314,18 @@ export async function expectKeyboardReachesEveryControl(page: Page): Promise<str
 
 /**
  * Records every request that leaves `origin`, and every console or page error,
- * from now on. Call it before the first navigation.
+ * from now on. Call it before the first navigation. Addresses that start with
+ * one of `alsoAllowed` are the sign-in service's, and so are not a problem.
  */
-export function watchPage(page: Page, origin = ""): string[] {
+export function watchPage(page: Page, origin = "", alsoAllowed: readonly string[] = []): string[] {
   const problems: string[] = [];
   const appHost = new URL(origin).host;
+  const isSignIn = (address: string) =>
+    alsoAllowed.some((one) => address === one || address.startsWith(`${one}?`));
   const checkAddress = (address: string) => {
     const url = new URL(address);
     const isNetwork = ["http:", "https:", "ws:", "wss:"].includes(url.protocol);
-    if (isNetwork && url.host !== appHost) {
+    if (isNetwork && url.host !== appHost && !isSignIn(address)) {
       problems.push(`request left the app: ${url.origin}`);
     }
   };
@@ -296,7 +336,13 @@ export function watchPage(page: Page, origin = ""): string[] {
     checkAddress(socket.url());
   });
   page.on("console", (message) => {
-    if (message.type() === "error") {
+    const isPlaywrights = beingPhotographed.has(page) && REFUSED_STYLE.test(message.text());
+    // The browser's own line for an answer such as 401, which the app deals with.
+    const from = message.location().url;
+    const isAnswer =
+      message.text().startsWith("Failed to load resource") &&
+      (isSignIn(from) || from.startsWith(`${origin}/api/`));
+    if (message.type() === "error" && !isPlaywrights && !isAnswer) {
       problems.push(`console error: ${message.text()}`);
     }
   });

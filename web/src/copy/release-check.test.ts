@@ -3,6 +3,14 @@ import { describe, expect, it } from "vitest";
 import { register, type CopyEntry, type Register } from "./register";
 import { buildProblems } from "./release-check";
 
+/** F01-AC12's three lines, and the urgent-help card. */
+const REQUIRED = [
+  "LANDING_EMERGENCY_LINE",
+  "SESSION_EXPIRED_SAFETY_LINE",
+  "OFFLINE_SAFETY_LINE",
+  "URGENT_HELP_CARD",
+];
+
 const NOW = new Date("2026-06-15T12:00:00Z");
 
 // Synthetic: no wording here is real, and nobody approved anything.
@@ -28,8 +36,7 @@ function registerWith(changes: Record<string, unknown> = {}): Register {
   return {
     copy: [
       { ...approved, ...changes },
-      { ...approved, assetId: "SESSION_EXPIRED_SAFETY_LINE" },
-      { ...approved, assetId: "URGENT_HELP_CARD" },
+      ...REQUIRED.slice(1).map((assetId) => ({ ...approved, assetId })),
     ],
     unfinished: [],
   };
@@ -43,7 +50,7 @@ const without = (field: string) =>
   Object.fromEntries(Object.entries(approved).filter(([name]) => name !== field));
 
 describe("SR-18 the register", () => {
-  it.each(["LANDING_EMERGENCY_LINE", "SESSION_EXPIRED_SAFETY_LINE", "URGENT_HELP_CARD"])(
+  it.each(REQUIRED)(
     "holds %s as an unapproved placeholder that shows only its marker",
     (assetId) => {
       expect(register.copy.find((entry) => entry.assetId === assetId)).toMatchObject({
@@ -60,20 +67,22 @@ describe("SR-18 the register", () => {
     },
   );
 
-  it("says that the product screens are not built", () => {
-    expect(register.unfinished.map((feature) => feature.id)).toEqual(["product-screens"]);
+  it("lists what is still missing after sign-up and Settings", () => {
+    expect(register.unfinished.map((feature) => feature.id)).toEqual([
+      "delete-account",
+      "delete-saved",
+      "account-recovery",
+      "household-facts",
+      "talk",
+      "sign-up-wording",
+    ]);
   });
 });
 
 describe("SR-18 a release build", () => {
   it("is refused today, naming every entry that is not ready", async () => {
     const problems = (await buildProblems(register, "production", NOW)).join("\n");
-    for (const id of [
-      "LANDING_EMERGENCY_LINE",
-      "SESSION_EXPIRED_SAFETY_LINE",
-      "URGENT_HELP_CARD",
-      "product-screens",
-    ]) {
+    for (const id of [...REQUIRED, "delete-account", "delete-saved"]) {
       expect(problems).toContain(id);
     }
   });
@@ -171,11 +180,12 @@ describe.each(["production", "staging"])("SR-18 malformed metadata in a %s build
     );
   });
 
-  it("is refused when required wording is not in the register", async () => {
+  it.each(REQUIRED)("F01-AC12 is refused when %s is not in the register", async (assetId) => {
     const valid = registerWith();
-    await expect(
-      buildProblems({ ...valid, copy: valid.copy.slice(1) }, mode, NOW),
-    ).resolves.toEqual(["LANDING_EMERGENCY_LINE is missing from the register"]);
+    const copy = valid.copy.filter((entry) => entry.assetId !== assetId);
+    await expect(buildProblems({ ...valid, copy }, mode, NOW)).resolves.toEqual([
+      `${assetId} is missing from the register`,
+    ]);
   });
 
   it("is refused when two entries share an id", async () => {

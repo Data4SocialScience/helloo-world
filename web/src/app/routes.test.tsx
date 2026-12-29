@@ -1,30 +1,16 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { createMemoryRouter } from "react-router";
-import { RouterProvider } from "react-router/dom";
 import { beforeEach, describe, expect, it } from "vitest";
-import { routes } from "./routes";
-
-function open(address: string) {
-  render(<RouterProvider router={createMemoryRouter(routes, { initialEntries: [address] })} />);
-}
+import { openApp as open } from "../test/open-app";
 
 beforeEach(() => {
   document.title = "";
 });
 
 describe("home", () => {
-  it("shows only the product name: no product screen exists yet", () => {
+  it("titles the document with the product name, and offers the way in", async () => {
     open("/");
-
-    const main = screen.getByRole("main");
-    expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual(["Parvarish"]);
-    expect(main.textContent).toBe("Parvarish");
-    expect(document.querySelectorAll("form, input, textarea, select, button")).toHaveLength(0);
-  });
-
-  it("titles the document with the product name", () => {
-    open("/");
+    await screen.findByRole("link", { name: "Create account" });
     expect(document.title).toBe("Parvarish");
   });
 });
@@ -57,6 +43,7 @@ describe("AX-01 moving between pages", () => {
 
   it("starts Tab at a link that skips to the main content", async () => {
     open("/");
+    await screen.findByRole("link", { name: "Create account" });
     // The first page leaves focus alone, so Tab starts at the top.
     expect(document.activeElement).toBe(document.body);
     await userEvent.tab();
