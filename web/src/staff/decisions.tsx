@@ -1,5 +1,6 @@
 import { useRef, useState, useLayoutEffect } from "react";
 import { Button, TextField, SelectField, Notice } from "../ui/controls";
+import { remember, recall } from "./unsent";
 import { Failure, type Api } from "./api";
 import {
   allowed,
@@ -63,7 +64,9 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
     : action === "withdraw"
       ? ["error", "safety", "evidence"]
       : ["superseded_minor", "superseded_material", "error", "safety", "evidence"];
+  const reasonKey = (a: Action, issue = "") => JSON.stringify([staff.staff_id, guard(s), a, issue]);
   function close() {
+    if (action) remember(reasonKey(action, hold), "");
     choose(undefined);
     write("");
     setDate("");
@@ -88,6 +91,8 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
         unknown ||
         JSON.stringify(guard(current.summary)) !== JSON.stringify(guard(s)) ||
         current.summary.serving_version_id !== s.serving_version_id ||
+        current.approval_cycle !== card.approval_cycle ||
+        (action === "lift_hold" && !openHolds(current).some((h) => h.hold_id === hold)) ||
         !allowed(current, staff).includes(action)
       ) {
         update(current);
@@ -153,6 +158,7 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
             {s.title} · Version {s.version} · Revision {s.revision}
           </h3>
           <p>{effect[action]}</p>
+          {s.serving_version && <p>Current serving version · {s.serving_version}</p>}
           {action === "approve" && (
             <TextField
               label="Next review date (UTC)"
@@ -177,6 +183,7 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
               disabled={busy}
               onChange={(e) => {
                 setHold(e.target.value);
+                write(recall(reasonKey(action, e.target.value)));
               }}
             >
               <option value="">Choose one</option>
@@ -212,12 +219,14 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
           {needsReason && (
             <TextField
               label="Reason"
+              hint={action === "lift_hold" && !hold ? "Choose a concern first." : undefined}
               value={reason}
               required
-              disabled={busy}
+              disabled={busy || (action === "lift_hold" && !hold)}
               maxLength={500}
               onChange={(e) => {
                 write(e.target.value);
+                remember(reasonKey(action, hold), e.target.value);
               }}
             />
           )}
@@ -250,6 +259,11 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
                 trigger.current = e.currentTarget.id;
                 close();
                 choose(a);
+                const saved = recall(reasonKey(a));
+                if (saved) {
+                  write(saved);
+                  say("Unsent reason restored. Check it before confirming.");
+                }
               }}
             >
               {labels[a]}

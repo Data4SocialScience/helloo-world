@@ -27,13 +27,14 @@ export function examples(): Detail[] {
     "Coral",
     "Pearl",
     "Fern",
+    "Quartz",
   ];
   names.forEach((title, i) => {
-    const previous = title === "Pearl";
+    const previous = title === "Pearl" || title === "Quartz";
     const state: Summary["state"] =
       title === "Slate"
         ? "published"
-        : title === "Copper" || previous
+        : title === "Copper" || title === "Pearl"
           ? "approved"
           : title === "Fern"
             ? "draft"

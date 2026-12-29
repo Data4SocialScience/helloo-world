@@ -118,7 +118,9 @@ test("F07-AC01 same browser parent survives staff logout, Google callback and re
   page,
   context,
 }) => {
-  await page.evaluate((key) => localStorage.setItem(key, "parent sentinel"), SIGN_IN_STORAGE_KEY);
+  await page.evaluate((key) => {
+    localStorage.setItem(key, "parent sentinel");
+  }, SIGN_IN_STORAGE_KEY);
   await button(page, "Sign out").click();
   await button(page, "Continue with Google").click();
   await page.getByRole("link", { name: /Use parent-a/ }).click();
@@ -133,3 +135,55 @@ test("F07-AC01 same browser parent survives staff logout, Google callback and re
     "parent sentinel",
   );
 });
+
+test("F07-A02 a different predecessor invalidates an open approval before POST", async ({ page }) => {
+  let writes = 0;
+  page.on("request", (request) => {
+    if (request.method() === "POST") writes++;
+  });
+  await button(page, "More cards").click();
+  await button(page, "Quartz").click();
+  await button(page, "Approve").click();
+  await page.getByLabel("Next review date").fill("2099-01-01");
+  await page.getByLabel("Reason class").selectOption("superseded_material");
+  await button(page, "Approve for version 2").click();
+  await expect(page.getByText(/changed while you were reading/)).toBeVisible();
+  await expect(button(page, "Approve for version 2")).toHaveCount(0);
+  expect(writes).toBe(0);
+});
+
+test("F07-S01 tab resume rechecks revoked staff before revealing the record", async ({ page, context }) => {
+  await button(page, "Amber").click();
+  await expect(page.getByRole("heading", { name: "Amber · Version 2" })).toBeVisible();
+  await context.route("**/api/admin/session", (route) =>
+    route.fulfill({ status: 403, json: { code: "not_allowed" } }),
+  );
+  await page.evaluate(() => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(page.getByText("Access unavailable.")).toBeVisible();
+  await expect(page.getByText("Population A", { exact: false })).toHaveCount(0);
+});
+
+for (const same of [true, false]) {
+  test(
+    "AX-06 F07-S01 expiry keeps an unsent reason only for the same staff login · " + String(same),
+    async ({ page, context }) => {
+      await button(page, "Amber").click();
+      await button(page, "Request changes").click();
+      await page.getByLabel("Reason", { exact: true }).fill("Unsent practice note");
+      await context.route("**/api/admin/cards/*", (route) => route.fulfill({ status: 401 }), { times: 1 });
+      await button(page, "Request changes for version 2").click();
+      await page.getByLabel("Email address").fill(same ? "review@example.invalid" : "other@example.invalid");
+      await button(page, "Send code").click();
+      await page.getByLabel("Email code").fill("123456");
+      await button(page, "Sign in").click();
+      await button(page, "Amber").click();
+      await expect(button(page, "Request changes for version 2")).toHaveCount(0);
+      await button(page, "Request changes").click();
+      await expect(page.getByLabel("Reason", { exact: true })).toHaveValue(
+        same ? "Unsent practice note" : "",
+      );
+    },
+  );
+}

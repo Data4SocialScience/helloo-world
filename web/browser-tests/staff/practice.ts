@@ -6,6 +6,7 @@ import { examples, reviewer, uuid } from "./examples.ts";
 export async function practice(context: BrowserContext) {
   const cards = examples();
   let number = 1000;
+  let quartzReads = 0;
   await context.route("**/api/admin/**", async (route) => {
     const request = route.request();
     const { pathname, searchParams: q } = new URL(request.url());
@@ -36,7 +37,21 @@ export async function practice(context: BrowserContext) {
     }
     const card = cards.find((c) => c.summary.version_id === path.split("/")[1]);
     if (!card) return route.fulfill({ status: 404 });
-    if (request.method() === "GET") return route.fulfill({ json: card });
+    if (request.method() === "GET") {
+      // A predecessor stops serving between opening the card and confirming.
+      if (card.summary.title === "Quartz" && card.summary.version === 2 && ++quartzReads === 2) {
+        const previous = card.versions.find((v) => v.version === 1);
+        if (previous) {
+          previous.state = "withdrawn";
+          previous.revision++;
+        }
+        for (const v of card.versions) {
+          delete v.serving_version;
+          delete v.serving_version_id;
+        }
+      }
+      return route.fulfill({ json: card });
+    }
     const move = request.postDataJSON() as Move;
     const { summary: s } = card;
     if (!path.endsWith("/transition") || request.method() !== "POST") return route.fulfill({ status: 400 });

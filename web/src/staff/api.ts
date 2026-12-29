@@ -53,6 +53,8 @@ export function staffApi(
       typeof data.fields !== "object" ||
       !Array.isArray(data.actions) ||
       !Array.isArray(data.history) ||
+      !Number.isSafeInteger(data.summary.revision) ||
+      !/^[0-9a-f]{64}$/.test(data.summary.hash) ||
       (move && data.summary.revision <= move.expected.revision)
     )
       throw new Failure();

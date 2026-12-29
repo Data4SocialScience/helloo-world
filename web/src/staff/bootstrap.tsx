@@ -5,6 +5,7 @@ import { createSignIn } from "../sign-in/sign-in";
 import { Button, TextField, Notice } from "../ui/controls";
 import logo from "../features/sign-in/google-logo/google-g.png";
 import "../ui/base.css";
+import { clearUnsent, verified } from "./unsent";
 import { staffApi } from "./api";
 
 silenceRawFaults();
@@ -27,18 +28,26 @@ let lifetime = new AbortController();
 let active = "";
 function reset() {
   lifetime.abort();
+  if (node) node.hidden = false;
   lifetime = new AbortController();
   active = "";
 }
 function leave(status = 0) {
+  if (status !== 401) clearUnsent();
   reset();
   root.render(
     <Login
       key={crypto.randomUUID()}
-      notice={status === 403 ? "Access unavailable." : status === 401 ? "Sign in again." : ""}
+      notice={
+        status === 403
+          ? "Access unavailable."
+          : status === 401
+            ? "Sign in again with your email code to recover unsent text on this tab."
+            : ""
+      }
     />,
   );
-  void auth.signOutHere(true);
+  void auth.signOutHere(status !== 401);
 }
 function Login({ notice = "" }: { notice?: string }) {
   const [email, setEmail] = useState("");
@@ -158,9 +167,35 @@ async function check() {
       leave(403);
       return;
     }
+    verified(who.id, staff.staff_id);
+    // Keep the same reading place only while the same roster entry remains active.
+    let sequence = 0;
+    const resume = async () => {
+      const turn = ++sequence;
+      if (!node) return;
+      node.hidden = true;
+      if (document.hidden) return;
+      try {
+        const current = await api.session();
+        if (signal.aborted || turn !== sequence) return;
+        if (
+          current.staff_id !== staff.staff_id ||
+          JSON.stringify(current.roles) !== JSON.stringify(staff.roles) ||
+          JSON.stringify(current.review_classes) !== JSON.stringify(staff.review_classes)
+        ) {
+          void check();
+          return;
+        }
+        node.hidden = false;
+      } catch {
+        if (!signal.aborted && turn === sequence) void check();
+      }
+    };
+    document.addEventListener("visibilitychange", () => void resume(), { signal });
     root.render(
       <Suspense fallback={<main>Opening library…</main>}>
         <Workspace
+          key={who.id + staff.staff_id}
           staff={staff}
           api={api}
           signOut={() => {
@@ -189,8 +224,15 @@ async function check() {
 }
 auth.onChange((change) => {
   if (change.kind === "signed_out") {
+    if (change.onPurpose) clearUnsent();
     reset();
-    root.render(<Login notice={change.onPurpose ? "" : "Sign in again."} />);
+    root.render(
+      <Login
+        notice={
+          change.onPurpose ? "" : "Sign in again with your email code to recover unsent text on this tab."
+        }
+      />,
+    );
   } else if (change.who.id !== active) void check();
 });
 window.addEventListener("pagehide", () => {

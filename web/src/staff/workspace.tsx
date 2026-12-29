@@ -89,6 +89,11 @@ function Restrictions({ card, staff }: { card: Detail; staff: Staff }) {
             : "Publication unavailable. Check publisher access, approval and review date."}
         </p>
       )}
+      {s.state === "in_review" &&
+        !allowed(card, staff).includes("approve") &&
+        !own &&
+        !restricted(card) &&
+        !card.issues.length && <p className="warn">Approval unavailable for this account or version.</p>}
       {card.approved_by && (
         <p>
           Approved by {card.approver_role?.replaceAll("_", " ")} · {card.approved_by} · {card.approved_at}
@@ -144,12 +149,13 @@ export default function Workspace({ staff, api, signOut }: Props) {
       active = false;
     };
   }, [api, id, query, reload]);
+  const selected = card?.summary.version_id;
   useLayoutEffect(() => {
-    if (card || list) {
+    if (selected || list) {
       const target = list && focus.current ? document.getElementById(focus.current) : null;
       (target ?? document.querySelector("h1"))?.focus();
     }
-  }, [card, list]);
+  }, [selected, list]);
   function go(key: string) {
     if (locked) return;
     if (key && list) {
