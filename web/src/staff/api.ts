@@ -1,0 +1,67 @@
+import type { SignIn } from "../sign-in/sign-in";
+import { fetchInTime } from "../api/time-limit";
+import type { Detail, Move, Schema, Staff } from "./policy";
+
+export class Failure extends Error {
+  status: number;
+  issues: Schema["StaffIssue"][];
+  constructor(status = 0, issues: Schema["StaffIssue"][] = []) {
+    super("Staff request failed");
+    this.status = status;
+    this.issues = issues;
+  }
+}
+export function staffApi(
+  auth: SignIn,
+  subject: string,
+  signal: AbortSignal,
+  leave: (status: number) => void,
+) {
+  async function request<T>(path: string, move?: Move): Promise<T> {
+    const pass = await auth.passFor(subject);
+    signal.throwIfAborted();
+    if (pass.state !== "ready") {
+      if (pass.state !== "unavailable") leave(401);
+      throw new Failure();
+    }
+    const response = await fetchInTime("/api/admin/" + path, {
+      signal,
+      cache: "no-store",
+      redirect: "error",
+      credentials: "omit",
+      headers: { Authorization: "Bearer " + pass.token, ...(move && { "Content-Type": "application/json" }) },
+      method: move ? "POST" : "GET",
+      body: move ? JSON.stringify(move) : undefined,
+    });
+    signal.throwIfAborted();
+    if (response.status === 401 || response.status === 403) leave(response.status);
+    if (response.status === 422) {
+      const data = (await response.json()) as Schema["StaffIssues"];
+      throw new Failure(422, data.issues);
+    }
+    if (response.status !== 200) throw new Failure(response.status);
+    const data = (await response.json()) as T;
+    signal.throwIfAborted();
+    if (!data) throw new Failure();
+    return data;
+  }
+  async function detail(id: string, move?: Move) {
+    if (!/^[a-f0-9-]{36}$/i.test(id)) throw new Failure(404);
+    const data = await request<Detail>("cards/" + id + (move ? "/transition" : ""), move);
+    if (
+      data.summary.version_id !== id ||
+      typeof data.fields !== "object" ||
+      !Array.isArray(data.actions) ||
+      !Array.isArray(data.history) ||
+      (move && data.summary.revision <= move.expected.revision)
+    )
+      throw new Failure();
+    return data;
+  }
+  return {
+    session: () => request<Staff>("session"),
+    list: (filters: URLSearchParams) => request<Schema["CardList"]>("cards?" + filters.toString()),
+    detail,
+  };
+}
+export type Api = ReturnType<typeof staffApi>;

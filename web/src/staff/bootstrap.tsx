@@ -1,0 +1,215 @@
+import { useState, lazy, Suspense } from "react";
+import { createRoot } from "react-dom/client";
+import { noteFault, silenceRawFaults } from "../app/faults";
+import { createSignIn } from "../sign-in/sign-in";
+import { Button, TextField, Notice } from "../ui/controls";
+import logo from "../features/sign-in/google-logo/google-g.png";
+import "../ui/base.css";
+import { staffApi } from "./api";
+
+silenceRawFaults();
+const code = new URLSearchParams(location.search).get("code");
+const cancelled = location.search.includes("error=") || location.hash.includes("error=");
+history.replaceState(null, "", "/staff/");
+const auth = createSignIn(
+  { address: import.meta.env.VITE_SIGN_IN_ADDRESS, key: import.meta.env.VITE_SIGN_IN_KEY },
+  "staff",
+);
+const node = document.getElementById("root");
+if (!node) throw Error("Missing root");
+const root = createRoot(node, {
+  onCaughtError: noteFault,
+  onUncaughtError: noteFault,
+  onRecoverableError: noteFault,
+});
+const Workspace = lazy(() => import("./workspace"));
+let lifetime = new AbortController();
+let active = "";
+function reset() {
+  lifetime.abort();
+  lifetime = new AbortController();
+  active = "";
+}
+function leave(status = 0) {
+  reset();
+  root.render(
+    <Login
+      key={crypto.randomUUID()}
+      notice={status === 403 ? "Access unavailable." : status === 401 ? "Sign in again." : ""}
+    />,
+  );
+  void auth.signOutHere(true);
+}
+function Login({ notice = "" }: { notice?: string }) {
+  const [email, setEmail] = useState("");
+  const [sent, setSent] = useState(false);
+  const [value, setValue] = useState("");
+  const [message, setMessage] = useState(notice);
+  const [busy, setBusy] = useState(false);
+  async function submit(google = false) {
+    if (busy) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      if (google) {
+        const url = await auth.googleAddress();
+        if (url) {
+          location.assign(url);
+          return;
+        }
+      } else if (!sent) {
+        const result = await auth.sendCode(email.trim());
+        if (result === "sent") {
+          setSent(true);
+          return;
+        }
+      } else if ((await auth.checkCode(email.trim(), value.trim())) === "signed_in") return;
+      setMessage("Sign-in failed. Check your details and try again.");
+    } catch {
+      setMessage("Sign-in unavailable. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <main>
+      <p className="wordmark">Parvarish · Staff</p>
+      <h1>Staff sign-in</h1>
+      <p>Use your separate staff account.</p>
+      {message && <Notice kind="problem">{message}</Notice>}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        {sent ? (
+          <TextField
+            label="Email code"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            required
+            value={value}
+            onChange={(e) => {
+              setValue(e.target.value);
+            }}
+          />
+        ) : (
+          <TextField
+            label="Email address"
+            type="email"
+            required
+            value={email}
+            onChange={(e) => {
+              setEmail(e.target.value);
+            }}
+          />
+        )}
+        <Button type="submit" busy={busy && "Checking…"}>
+          {sent ? "Sign in" : "Send code"}
+        </Button>
+        {sent && (
+          <Button
+            kind="quiet"
+            onClick={() => {
+              auth.giveUpCode();
+              setSent(false);
+              setValue("");
+            }}
+          >
+            Different email
+          </Button>
+        )}
+      </form>
+      {!sent && (
+        <>
+          <p className="or">or</p>
+          <button className="button google" disabled={busy} onClick={() => void submit(true)}>
+            <img src={logo} alt="" width="40" height="40" />
+            Continue with Google
+          </button>
+        </>
+      )}
+    </main>
+  );
+}
+async function check() {
+  reset();
+  const { signal } = lifetime;
+  root.render(<main role="status">Checking access…</main>);
+  try {
+    const who = await auth.current();
+    signal.throwIfAborted();
+    if (who === "unavailable") throw Error();
+    if (typeof who === "string") {
+      root.render(<Login />);
+      return;
+    }
+    active = who.id;
+    const api = staffApi(auth, who.id, signal, leave);
+    const staff = await api.session();
+    signal.throwIfAborted();
+    if (
+      !staff.staff_id ||
+      !staff.roles.some((r) =>
+        ["author", "clinical_reviewer", "reviewer", "publisher", "product_owner"].includes(r),
+      )
+    ) {
+      leave(403);
+      return;
+    }
+    root.render(
+      <Suspense fallback={<main>Opening library…</main>}>
+        <Workspace
+          staff={staff}
+          api={api}
+          signOut={() => {
+            leave();
+          }}
+        />
+      </Suspense>,
+    );
+  } catch {
+    if (!signal.aborted)
+      root.render(
+        <main>
+          <h1>Access could not be checked</h1>
+          <Button onClick={() => void check()}>Retry</Button>{" "}
+          <Button
+            kind="quiet"
+            onClick={() => {
+              leave();
+            }}
+          >
+            Sign out
+          </Button>
+        </main>,
+      );
+  }
+}
+auth.onChange((change) => {
+  if (change.kind === "signed_out") {
+    reset();
+    root.render(<Login notice={change.onPurpose ? "" : "Sign in again."} />);
+  } else if (change.who.id !== active) void check();
+});
+window.addEventListener("pagehide", () => {
+  reset();
+  node.hidden = true;
+});
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) {
+    location.reload();
+  }
+});
+if (code) {
+  void auth
+    .finishGoogle({ code, result: "code", returnTo: "/staff/", inWindow: false })
+    .then((result) => {
+      if (result !== "signed_in") root.render(<Login notice="Sign-in failed." />);
+    })
+    .catch(() => {
+      leave(401);
+    });
+} else if (cancelled) root.render(<Login notice="Sign-in cancelled." />);
+else void check();
