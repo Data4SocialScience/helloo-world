@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 
 import psycopg
 
+from app.errors import ApiError
 from app.records import FamilyScope, Role
 
 
@@ -19,6 +20,10 @@ def signed_in_family(conn: psycopg.Connection[Any], subject: UUID) -> UUID | Non
     """The family ID of this verified subject, or None."""
     with conn.transaction():
         conn.execute(f"SET LOCAL ROLE {Role.APP.value}")
+        conn.execute("SELECT pg_advisory_xact_lock(70403, hashtext(%s::uuid::text))", (subject,))
+        reserved = conn.execute("SELECT content.staff_reserved(%s)", (subject,)).fetchone()
+        if not reserved or reserved[0] is not False:
+            raise ApiError("not_allowed")
         row = conn.execute("SELECT family.signed_in_family(%s)", (subject,)).fetchone()
     family_id: UUID | None = row[0] if row else None
     return family_id

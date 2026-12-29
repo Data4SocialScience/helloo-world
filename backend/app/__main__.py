@@ -159,10 +159,17 @@ def _run(settings: Settings, accept_reset: bool, progress: _Progress) -> int:
 
     try:
         from app.api import InFlight, create_app
+        from app.db import Database
         from app.server import build_server, drain_completed
         from app.services import Services
 
-        app = InFlight(create_app(Services.from_settings(settings)))
+        staff_url = os.environ.get("STAFF_DATABASE_URL")
+        staff_database = (
+            Database(staff_url)
+            if staff_url and staff_url.strip() and staff_url != settings.app_database_url
+            else None
+        )
+        app = InFlight(create_app(Services.from_settings(settings, staff_database=staff_database)))
         server = build_server(
             app,
             host=settings.bind_host,
