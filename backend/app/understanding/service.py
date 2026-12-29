@@ -687,11 +687,15 @@ class UnderstandingService:
 
         turn_facts = dict(extracted.card_facts)
         prompt_spec = self._prompt_fact_spec(turn)
-        reply_concern = isinstance(prompt_res.fact_state, Unclear) and (
-            prompt_res.fact_state.concern_signal
+        # A typed reply to a safety question that is not a clean answer puts an
+        # earlier answer in doubt, whatever the reader noticed.
+        reply_in_doubt = (
+            prompt_res.status == "needs_confirmation"
+            and prompt_spec is not None
+            and prompt_spec.is_safety_critical
         )
         harm_possible = (
-            intent_out.harm_mention == "possible" or extracted.safety_proposed or reply_concern
+            intent_out.harm_mention == "possible" or extracted.safety_proposed or reply_in_doubt
         )
         has_words = bool(turn.message.strip())
         end_standing = (
