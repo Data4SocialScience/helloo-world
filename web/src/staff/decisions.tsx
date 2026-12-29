@@ -1,5 +1,6 @@
 import { useRef, useState, useLayoutEffect } from "react";
 import { Button, TextField, SelectField, Notice } from "../ui/controls";
+import { ApprovalBlock, coverage, Flags, time } from "./presentation";
 import { remember, recall } from "./unsent";
 import { Failure, type Api } from "./api";
 import {
@@ -22,8 +23,9 @@ const effect: Record<Action, string> = {
   request_changes: "Reopens this draft for the author.",
   return_to_draft: "Voids approval. The card needs a fresh review.",
   publish: "Starts serving this version. No earlier publication is listed.",
-  withdraw: "Stops use immediately and permanently. Earlier replies remain in history.",
-  hold: "Stops every version of this card, including future versions.",
+  // DECISION_PENDING: D17 · placeholder operational copy for the rehearsal.
+  withdraw: "Stops use immediately and permanently. Earlier replies remain in history. Families who were shown this card will see a notice.",
+  hold: "A hold can stop every version, including future versions. Holding a draft can also stop a live version with the same wording. Check the versions covered after confirmation.",
   lift_hold: "Resolves only this concern. Use may resume if no other restriction applies.",
   classify: "Changes how withdrawal is recorded. Material expiry can trigger family notices.",
   confirm_class: "Confirms the proposed classification.",
@@ -37,7 +39,8 @@ interface Props {
   lock: (busy: boolean) => void;
 }
 export function Decisions({ card, staff, api, update, lock }: Props) {
-  const [action, choose] = useState<Action>();
+  const [selection, select] = useState<{ action: Action; staff: Staff }>();
+  const choose = (action?: Action) => select(action ? { action, staff } : undefined);
   const [reason, write] = useState("");
   const [date, setDate] = useState("");
   const [classification, setClass] = useState("");
@@ -45,7 +48,12 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
   const [message, say] = useState("");
   const [unknown, uncertain] = useState(false);
   const [busy, wait] = useState(false);
+  const action = selection?.staff === staff || busy || unknown ? selection?.action : undefined;
   const pending = useRef(false);
+  const checkAgain = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (unknown && !busy) checkAgain.current?.focus();
+  }, [unknown, busy]);
   const heading = useRef<HTMLHeadingElement>(null);
   const trigger = useRef<string>("");
   useLayoutEffect(() => {
@@ -64,7 +72,7 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
     : action === "withdraw"
       ? ["error", "safety", "evidence"]
       : ["superseded_minor", "superseded_material", "error", "safety", "evidence"];
-  const reasonKey = (a: Action, issue = "") => JSON.stringify([staff.staff_id, guard(s), a, issue]);
+  const reasonKey = (a: Action, issue = "") => JSON.stringify([staff.staff_id, s.version_id, a, issue]);
   function close() {
     if (action) remember(reasonKey(action, hold), "");
     choose(undefined);
@@ -97,9 +105,13 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
       ) {
         update(current);
         choose(undefined);
+        write("");
+        setDate("");
+        setClass("");
+        setHold("");
         say(
           unknown
-            ? "Current record loaded. Check history before deciding again."
+            ? "Current record loaded. Check history before deciding again. If the record changed, review it before reusing your reason."
             : "This changed while you were reading. Review the new record.",
         );
         uncertain(false);
@@ -114,13 +126,16 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
       const result = await api.detail(s.version_id, move);
       update(result);
       close();
-      say("Decision recorded · " + states[result.summary.state] + " · " + result.saved_at);
+      const covered = action === "hold"
+        ? openHolds(result).map((h) => coverage(result, h)).join(" · ") || "Coverage unavailable. Check the record."
+        : "";
+      say(["Decision recorded", states[result.summary.state], time(result.saved_at), covered].filter(Boolean).join(" · "));
     } catch (error) {
       if (error instanceof Failure && error.status === 409) {
         uncertain(true);
         say("This changed while you were reading. Reload before deciding again.");
       } else if (error instanceof Failure && error.status === 422) {
-        say(error.issues.map(issueText).join(" ") || "The decision was refused.");
+        say(error.issues.map((issue) => issueText(issue, card)).join(" ") || "The decision was refused.");
       } else if (error instanceof Failure && [400, 404, 413].includes(error.status)) {
         say("Decision unavailable. Check the record and your entries.");
       } else if (posted || unknown) {
@@ -140,11 +155,12 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
       <h2 ref={heading} tabIndex={-1}>
         {action ? labels[action] : "Decision"}
       </h2>
+      {selection && !action && <Notice kind="problem">Access changed. Check your available decisions again.</Notice>}
       {message && (
         <Notice kind={message.startsWith("Decision recorded") ? "news" : "problem"}>{message}</Notice>
       )}
       {unknown ? (
-        <Button busy={busy && "Checking…"} onClick={() => void send()}>
+        <Button ref={checkAgain} busy={busy && "Checking…"} onClick={() => void send()}>
           Check again
         </Button>
       ) : action ? (
@@ -157,7 +173,10 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
           <h3>
             {s.title} · Version {s.version} · Revision {s.revision}
           </h3>
+          <Flags row={s} />
           <p>{effect[action]}</p>
+          {action === "withdraw" && <small>Placeholder wording pending review</small>}
+          {action === "approve" && needsClass && <p>The reason class describes why the previous version would be replaced.</p>}
           {s.serving_version && <p>Current serving version · {s.serving_version}</p>}
           {action === "approve" && (
             <TextField
@@ -189,7 +208,7 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
               <option value="">Choose one</option>
               {openHolds(card).map((h) => (
                 <option key={h.hold_id} value={h.hold_id}>
-                  {h.reason} · {h.placed_at}
+                  {h.reason} · {time(h.placed_at)}
                 </option>
               ))}
             </SelectField>
@@ -272,6 +291,8 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
           {!choices.length && <p>No available decisions for this account.</p>}
         </div>
       )}
+      {!action && <ApprovalBlock card={card} clinical={staff.roles.includes("clinical_reviewer")}
+        assigned={staff.review_classes.includes(s.content_class)} />}
       {staff.roles.includes("author") && (
         <p className="hint">
           Rights stop unavailable here. Escalate a rights concern to the operator immediately. Only the

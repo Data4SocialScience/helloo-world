@@ -16,25 +16,18 @@ import {
 } from "./policy";
 import { Reading } from "./detail";
 import { Decisions } from "./decisions";
+import { ApprovalBlock, coverage, Flags, time } from "./presentation";
 import "./workspace.css";
 
 type Props = { staff: Staff; api: Api; signOut: () => void };
 function Use({ row }: { row: Summary }) {
   // DECISION_PENDING: D26 no grace period or reaffirmation.
-  if (row.held) return <>Held · Check scope</>;
+  if (row.held) return <>Held · {row.serving_version ? `In use · Version ${String(row.serving_version)}` : "No serving version shown"}</>;
   if (row.state === "published" && row.review_date && row.review_date <= today())
     return <>Expired · Not serving</>;
   return (
     <>
       {row.serving_version ? "In use · Version " + String(row.serving_version) : "No serving version shown"}
-    </>
-  );
-}
-function Flags({ row }: { row: Summary }) {
-  return (
-    <>
-      {row.placeholder && <strong className="warn">Placeholder — unreviewed </strong>}
-      {row.synthetic && <strong className="warn">Synthetic </strong>}
     </>
   );
 }
@@ -51,15 +44,12 @@ function Restrictions({ card, staff }: { card: Detail; staff: Staff }) {
             {holds.length} open {holds.length === 1 ? "concern" : "concerns"}
           </h2>
           {holds.map((h) => (
-            <p key={h.hold_id}>
-              {h.reason} · {h.origin} ·{" "}
-              {h.scope === "all"
-                ? "All versions, including future versions"
-                : h.versions
-                    .map((id) => card.versions.find((v) => v.version_id === id)?.version ?? "Unknown")
-                    .join(", ")}{" "}
-              · {h.placed_at} · {h.placed_by}
-            </p>
+            <div key={h.hold_id}><p>
+              {h.reason} · {h.origin === "import" ? "Imported concern" : "Clinician"} ·{" "}
+              {coverage(card, h)} · {time(h.placed_at)}
+            </p><details><summary>Concern details</summary>
+              Staff reference {h.placed_by} · {h.placed_at} · {h.versions.join(", ")}
+            </details></div>
           ))}
           <p>Only an independent clinical reviewer can clear a concern.</p>
         </aside>
@@ -75,29 +65,23 @@ function Restrictions({ card, staff }: { card: Detail; staff: Staff }) {
       )}
       {card.issues.map((issue, i) => (
         <p className="warn" key={i}>
-          {issueText(issue)}
+          {issueText(issue, card)}
         </p>
       ))}
-      {s.state === "in_review" &&
-        (!staff.roles.includes("clinical_reviewer") || !staff.review_classes.includes(s.content_class)) && (
-          <p>A clinical reviewer assigned to this class is needed.</p>
-        )}
-      {s.state === "approved" && !allowed(card, staff).includes("publish") && (
+      <ApprovalBlock card={card} clinical={staff.roles.includes("clinical_reviewer")}
+        assigned={staff.review_classes.includes(s.content_class)} />
+      {staff.roles.includes("publisher") && s.state === "approved" && !allowed(card, staff).includes("publish") && (
         <p className="warn">
           {s.serving_version_id || card.versions.some((v) => v.state === "published")
             ? "Replacement publication unavailable. The previous version and proposed class must be verified."
             : "Publication unavailable. Check publisher access, approval and review date."}
         </p>
       )}
-      {s.state === "in_review" &&
-        !allowed(card, staff).includes("approve") &&
-        !own &&
-        !restricted(card) &&
-        !card.issues.length && <p className="warn">Approval unavailable for this account or version.</p>}
       {card.approved_by && (
-        <p>
-          Approved by {card.approver_role?.replaceAll("_", " ")} · {card.approved_by} · {card.approved_at}
-        </p>
+        <>
+          <p>Approved by {card.approver_role?.replaceAll("_", " ") ?? "staff"} · {time(card.approved_at)}</p>
+          <details><summary>Approval details</summary>{card.approved_by} · {card.approved_at}</details>
+        </>
       )}
     </>
   );

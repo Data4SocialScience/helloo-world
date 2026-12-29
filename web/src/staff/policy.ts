@@ -120,7 +120,7 @@ export function allowed(card: Detail, staff: Staff): Action[] {
   return choices.filter((a) => card.actions.includes(a));
 }
 
-export function issueText(issue: Schema["StaffIssue"]) {
+export function issueText(issue: Schema["StaffIssue"], card?: Detail) {
   const messages: Record<string, string> = {
     rights_blocked: "Permission for this use hasn’t been confirmed.",
     missing_evidence: "A statement needs supporting evidence.",
@@ -129,6 +129,13 @@ export function issueText(issue: Schema["StaffIssue"]) {
     incomplete_metadata: "Review information is incomplete.",
     index_unavailable: "Search preparation failed. Publication could not finish.",
   };
+  const situation = /\/situation\/evidence\/(\d+)/.exec(issue.pointer)?.[1];
+  if (situation !== undefined) {
+    const link = card?.situation?.evidence[Number(situation)];
+    const citation = card?.sources.find((s) => s.source_version_id === link?.source_version_id)?.citation;
+    return "Situation · " + (citation ?? "Source " + String(Number(situation) + 1)) +
+      " · " + (messages[issue.code] ?? "An unresolved check needs attention.");
+  }
   const number = /\/claims\/(\d+)/.exec(issue.pointer)?.[1];
   return (
     (number ? "Statement at position " + String(Number(number) + 1) + " · " : "") +

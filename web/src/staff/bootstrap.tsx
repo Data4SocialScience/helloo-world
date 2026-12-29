@@ -1,4 +1,5 @@
 import { useState, lazy, Suspense } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { noteFault, silenceRawFaults } from "../app/faults";
 import { createSignIn } from "../sign-in/sign-in";
@@ -26,7 +27,9 @@ const root = createRoot(node, {
 const Workspace = lazy(() => import("./workspace"));
 let lifetime = new AbortController();
 let active = "";
+let refresh: (() => void) | undefined;
 function reset() {
+  refresh = undefined;
   lifetime.abort();
   if (node) node.hidden = false;
   lifetime = new AbortController();
@@ -156,7 +159,7 @@ async function check() {
     }
     active = who.id;
     const api = staffApi(auth, who.id, signal, leave);
-    const staff = await api.session();
+    let staff = await api.session();
     signal.throwIfAborted();
     if (
       !staff.staff_id ||
@@ -168,42 +171,67 @@ async function check() {
       return;
     }
     verified(who.id, staff.staff_id);
-    // Keep the same reading place only while the same roster entry remains active.
+    // A temporary access failure must never dispose of an outstanding decision.
     let sequence = 0;
-    const resume = async () => {
+    let away = false;
+    function render(failed = false) {
+      root.render(
+        <>
+          {failed && (
+            <main>
+              <h1>Access could not be checked</h1>
+              <p>Any pending decision is unconfirmed. Use may continue.</p>
+              <Button onClick={() => void resume()}>Retry</Button>{" "}
+              <Button kind="quiet" onClick={() => leave()}>Sign out</Button>
+            </main>
+          )}
+          <div hidden={failed}>
+            <Suspense fallback={<main>Opening library…</main>}>
+              <Workspace staff={staff} api={api} signOut={() => leave()} />
+            </Suspense>
+          </div>
+        </>,
+      );
+    }
+    async function resume() {
+      if (!node || signal.aborted) return;
       const turn = ++sequence;
-      if (!node) return;
       node.hidden = true;
-      if (document.hidden) return;
+      if (away || document.hidden) return;
       try {
         const current = await api.session();
         if (signal.aborted || turn !== sequence) return;
-        if (
-          current.staff_id !== staff.staff_id ||
-          JSON.stringify(current.roles) !== JSON.stringify(staff.roles) ||
-          JSON.stringify(current.review_classes) !== JSON.stringify(staff.review_classes)
-        ) {
-          void check();
+        if (!current.staff_id || !Array.isArray(current.roles) || !Array.isArray(current.review_classes))
+          throw Error();
+        if (current.staff_id !== staff.staff_id || !current.roles.some((r) =>
+          ["author", "clinical_reviewer", "reviewer", "publisher", "product_owner"].includes(r))) {
+          leave(403);
           return;
         }
-        node.hidden = false;
+        if (JSON.stringify(current.roles) !== JSON.stringify(staff.roles) ||
+            JSON.stringify(current.review_classes) !== JSON.stringify(staff.review_classes))
+          staff = current;
+        flushSync(() => render());
       } catch {
-        if (!signal.aborted && turn === sequence) void check();
+        if (signal.aborted || turn !== sequence) return;
+        flushSync(() => render(true));
       }
-    };
-    document.addEventListener("visibilitychange", () => void resume(), { signal });
-    root.render(
-      <Suspense fallback={<main>Opening library…</main>}>
-        <Workspace
-          key={who.id + staff.staff_id}
-          staff={staff}
-          api={api}
-          signOut={() => {
-            leave();
-          }}
-        />
-      </Suspense>,
-    );
+      node.hidden = false;
+    }
+    refresh = () => void resume();
+    document.addEventListener("visibilitychange", refresh, { signal });
+    window.addEventListener("pagehide", () => {
+      away = true;
+      void resume();
+    }, { signal });
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) {
+        away = false;
+        void resume();
+      }
+    }, { signal });
+    render();
+    if (document.hidden) void resume();
   } catch {
     if (!signal.aborted)
       root.render(
@@ -234,15 +262,7 @@ auth.onChange((change) => {
       />,
     );
   } else if (change.who.id !== active) void check();
-});
-window.addEventListener("pagehide", () => {
-  reset();
-  node.hidden = true;
-});
-window.addEventListener("pageshow", (event) => {
-  if (event.persisted) {
-    location.reload();
-  }
+  else refresh?.();
 });
 if (code) {
   void auth
