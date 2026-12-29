@@ -91,6 +91,9 @@ def test_F07_AC21_populated_upgrade_quarantines_legacy_cards_and_preserves_hold(
             ) as db:
                 # Recreate database-local bootstrap. Roles already exist.
                 db.execute("""
+                    ALTER DEFAULT PRIVILEGES FOR ROLE migrator
+                        REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+                    ALTER DEFAULT PRIVILEGES FOR ROLE migrator REVOKE USAGE ON TYPES FROM PUBLIC;
                     CREATE SCHEMA extensions;
                     CREATE EXTENSION vector WITH SCHEMA extensions;
                     GRANT USAGE ON SCHEMA extensions TO

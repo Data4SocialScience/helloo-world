@@ -131,7 +131,15 @@ $$;
 GRANT EXECUTE ON FUNCTION content.current_staff(), content.actor(text,integer)
     TO staff_runtime, content_writer;
 
+-- Recheck the original signer without exposing the roster to content_writer.
+CREATE FUNCTION content.valid_signer(signer uuid, required_class integer) RETURNS boolean
+LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+    SELECT EXISTS(SELECT FROM content.staff WHERE id=signer AND active
+        AND 'clinical_reviewer'=ANY(permissions) AND required_class=ANY(review_classes) FOR SHARE)
+$$;
+GRANT EXECUTE ON FUNCTION content.valid_signer(uuid,integer) TO content_writer;
 GRANT CREATE ON SCHEMA content TO staff_lookup, staff_provisioner;
+ALTER FUNCTION content.valid_signer(uuid,integer) OWNER TO staff_lookup;
 ALTER FUNCTION content.staff_reserved(uuid) OWNER TO staff_lookup;
 ALTER FUNCTION content.current_staff() OWNER TO staff_lookup;
 ALTER FUNCTION content.actor(text,integer) OWNER TO staff_lookup;
@@ -531,7 +539,20 @@ BEGIN
     INSERT INTO content.card_version(id,card,version,asset,lifecycle,general_variant,
         permitted_adaptations,revision,snapshot_revision,cycle)
         VALUES (vid,parent,number,vid,'draft','general','{}',1,1,1);
-    INSERT INTO content.contributor VALUES (vid,author,clock_timestamp());
+    -- A copy starts from the sole published version under the parent lock.
+    -- Insert inherited rows first so even the copier retains verified attribution.
+    IF action='create' AND number>1 THEN
+        INSERT INTO content.contributor(card_version,staff_id,first_contributed_at,verified_editor)
+        SELECT vid,c.staff_id,c.first_contributed_at,c.verified_editor
+        FROM content.contributor c JOIN content.card_version v ON v.id=c.card_version
+        WHERE v.card=parent AND v.lifecycle='published';
+        INSERT INTO content.restriction_version(restriction,card,version)
+        SELECT x.restriction,parent,vid FROM content.restriction_version x
+        JOIN content.card_version v ON v.id=x.version
+        WHERE v.card=parent AND v.lifecycle='published'
+          AND NOT EXISTS (SELECT FROM content.resolution r WHERE r.restriction=x.restriction);
+    END IF;
+    INSERT INTO content.contributor VALUES (vid,author,clock_timestamp()) ON CONFLICT DO NOTHING;
     INSERT INTO content.draft_revision(card_version,revision,fields,hash) VALUES (vid,1,fields,digest);
     PERFORM content.audit_card(vid,action,'draft',author,NULL);
     RETURN vid;
@@ -781,6 +802,8 @@ BEGIN
         target_state := 'approved';
     ELSIF action = 'publish' THEN
         SELECT * INTO STRICT approval FROM content.review_approval WHERE (card_version,cycle) = (v.id,v.cycle);
+        IF NOT content.valid_signer(approval.reviewer,(draft.fields->>'content_class')::integer)
+        THEN RAISE insufficient_privilege; END IF;
         IF approval.review_date <= (clock_timestamp() AT TIME ZONE 'UTC')::date
            OR (approval.reviewer,approval.review_date) <> (v.reviewer_id,v.review_date)
         THEN RAISE check_violation; END IF;
@@ -789,7 +812,9 @@ BEGIN
                 THEN RAISE serialization_failure USING MESSAGE = 'stale_version'; END IF;
             PERFORM content.guarded_card(request->'replaces');
             -- Safety and evidence remain proposals pending clinical confirmation.
-            IF class IN ('safety','evidence') AND class IS DISTINCT FROM approval.proposed_class
+            IF class IS DISTINCT FROM approval.proposed_class AND
+               (class IN ('safety','evidence') OR approval.proposed_class IN ('safety','evidence')
+                OR class='superseded_minor')
                 THEN RAISE insufficient_privilege; END IF;
             PERFORM content.withdraw_card(predecessor,'replace',actor_id,NULL,class,v.id,approval.changes_step);
         ELSIF request ? 'replaces' THEN RAISE serialization_failure USING MESSAGE = 'stale_version';
@@ -875,7 +900,9 @@ BEGIN
             AND kind='goal_template' FOR SHARE;
         IF NOT FOUND THEN RAISE foreign_key_violation; END IF;
         INSERT INTO content.contributor SELECT NEW.card_version,actor,clock_timestamp()
-            FROM content.asset_decision WHERE asset=(f->>'goal_template_version_id')::uuid
+            FROM content.asset_decision WHERE asset IN (
+                SELECT prior.id FROM content.asset prior JOIN content.asset chosen USING(asset_id)
+                WHERE chosen.id=(f->>'goal_template_version_id')::uuid AND prior.version<=chosen.version)
             AND action IN ('create','edit') ON CONFLICT DO NOTHING;
     END IF;
     FOR x IN SELECT value FROM jsonb_array_elements(f->'claims') LOOP
@@ -918,7 +945,8 @@ BEGIN
               NEW.revision,(x->>'number')::int,x->>'operator',x->'value',x->>'plain_words');
         INSERT INTO content.contributor
             SELECT NEW.card_version,actor,clock_timestamp() FROM content.asset_decision
-            WHERE asset=qid AND action IN ('create','edit') ON CONFLICT DO NOTHING;
+            WHERE asset IN (SELECT prior.id FROM content.asset prior JOIN content.asset chosen USING(asset_id)
+                WHERE chosen.id=qid AND prior.version<=chosen.version) AND action IN ('create','edit') ON CONFLICT DO NOTHING;
     END LOOP;
     RETURN NEW;
 END;
@@ -1069,6 +1097,8 @@ BEGIN
         SELECT FROM content.serving_restriction h WHERE h.id=lift AND h.card=v.card AND
         (h.all_versions OR EXISTS(SELECT FROM content.restriction_version WHERE restriction=lift AND version=v.id))
     ) THEN
+        IF EXISTS(SELECT FROM content.contributor c JOIN content.card_version cv ON cv.id=c.card_version
+            WHERE cv.card=v.card AND c.staff_id=who) THEN RAISE insufficient_privilege; END IF;
         hid:=lift;
         INSERT INTO content.resolution(restriction,actor,reason,reviewed_version,revision)
             VALUES(lift,who,why,v.id,v.revision);
@@ -1201,7 +1231,8 @@ BEGIN
         SELECT * INTO STRICT current_asset FROM content.asset WHERE id=vid;
         IF current_asset.placeholder OR current_asset.synthetic OR current_asset.hash<>digest
             OR due IS NULL OR due<=(clock_timestamp() AT TIME ZONE 'UTC')::date
-            OR EXISTS(SELECT FROM content.asset_decision WHERE asset=vid AND actor=who AND action IN ('create','edit'))
+            OR EXISTS(SELECT FROM content.asset_decision d JOIN content.asset a ON a.id=d.asset
+                WHERE a.asset_id=current_asset.asset_id AND d.actor=who AND d.action IN ('create','edit'))
         THEN RAISE check_violation USING CONSTRAINT='asset_approval'; END IF;
         target:='approved';
     ELSE RAISE check_violation; END IF;
@@ -1405,7 +1436,8 @@ GRANT INSERT ON content.setting_change, content.preview_exception TO staff_runti
 CREATE POLICY publisher_only ON content.preview_exception AS RESTRICTIVE FOR INSERT TO staff_runtime
     WITH CHECK (changed_by=content.actor('publisher'));
 CREATE POLICY publisher_only ON content.setting_change AS RESTRICTIVE FOR INSERT TO staff_runtime
-    WITH CHECK (setting<>'draft_citation' OR changed_by=content.actor('publisher'));
+    WITH CHECK (changed_by=CASE WHEN setting='draft_citation' THEN content.actor('publisher')
+                                ELSE content.actor() END);
 
 DO $roles$
 DECLARE t regclass;

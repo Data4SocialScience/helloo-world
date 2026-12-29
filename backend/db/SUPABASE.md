@@ -38,9 +38,29 @@ its members to a minimum.
    - `CREATE SCHEMA signup AUTHORIZATION migrator;` (holds only the sign-up hook);
    - `CREATE ROLE sign_in_lookup NOLOGIN NOINHERIT;` with no other attribute,
      membership or grant;
-   - `GRANT sign_in_lookup TO migrator WITH INHERIT FALSE, ADMIN FALSE;`, the one
-     membership any of these identities holds, used only to set the lookup
-     function's owner.
+   - `GRANT sign_in_lookup TO migrator WITH INHERIT FALSE, ADMIN FALSE;`, used
+     only to assign the lookup function's owner.
+   Before 0003, the operator creates three more confined owners in the
+   authorised environment. Run once and verify all four SET-only grants.
+
+       CREATE ROLE staff_lookup NOLOGIN NOINHERIT NOBYPASSRLS;
+       CREATE ROLE staff_provisioner NOLOGIN NOINHERIT NOBYPASSRLS;
+       CREATE ROLE content_writer NOLOGIN NOINHERIT NOBYPASSRLS;
+       GRANT staff_lookup, staff_provisioner, content_writer TO migrator
+           WITH SET TRUE, INHERIT FALSE, ADMIN FALSE;
+       GRANT USAGE ON SCHEMA extensions TO content_writer;
+
+   Record the admin-only memberships for `postgres` as above. Verify vector
+   type USAGE for `content_writer` as in step 3. No runtime gains membership.
+   Inventory old versions and holds first. Stop for review if any exist.
+   0003 quarantines legacy cards for history without creating editable
+   snapshots. Stop services and set a bounded lock_timeout for the transaction.
+   Expect exclusive locks on family citation tables, plans, prompts and content,
+   a rewrite of card_claim and a trigger lock on family.account. Roll back on
+   failure. After inventory verification, populate the approved asset_registry
+   (empty rejects all), provision one verified subject per human and test
+   revocation. Only on written founder clearance use content.clear_rights as
+   migrator with source revision, date, private proof pointer and reason.
 3. **Extensions and runtime capabilities.**
    - Enable vector in extensions and grant USAGE on that schema to migrator,
      staff_runtime and app_runtime. The vector type belongs to `supabase_admin`
@@ -65,7 +85,7 @@ its members to a minimum.
          COMMIT;
 
      `postgres`, `supabase_admin` and `dashboard_user` keep TEMP without a new
-     grant. Our five roles (migrator, the three runtimes and sign_in_lookup),
+     grant. Our eight roles (migrator, three runtimes and four owners),
      `anon`, `authenticated`, `service_role`, `supabase_etl_admin`,
      `supabase_read_only_user`, `supabase_replication_admin` and
      `supabase_privileged_role` deliberately lose it. TEMP is checked against
@@ -133,7 +153,7 @@ its members to a minimum.
        grant on our schemas; a single grant would open every family to the
        secret key. Never grant it anything in our schemas.
    - PUBLIC can read `extensions.pg_stat_statements` (a Supabase default). Roles
-     with USAGE on `extensions` (migrator, app_runtime, staff_runtime) see query
+     with USAGE on `extensions` (migrator, app_runtime, staff_runtime, content_writer) see query
      statistics, but not other roles' query text.
 5a. **Migrations.** Our ledger is `app.schema_migrations`, written by
     `backend/scripts/migrate.py` as migrator. Never use a connector's
@@ -152,8 +172,8 @@ its members to a minimum.
       transaction control inside a file, because the session is `postgres`.
       Statements that cannot run in a transaction (such as
       `CREATE INDEX CONCURRENTLY`) need another route. Afterwards, compare the
-      live inventory with the merge commit and confirm that no SET membership
-      is left.
+      live inventory with the merge commit and confirm that no temporary SET membership
+      is left for `postgres`.
 5b. **Go-live checks.** Before any family uses the project: the Data API is off
     (or provably exposes none of our schemas); the "no TEMP" check passes
     (step 3); there is no replication slot, subscription, read replica or ETL
@@ -189,6 +209,11 @@ authorized project, and record what you set and what you saw.
     - Email: on, with "confirm email". Set the code template to show only
       `{{ .Token }}`, with no link, in both the sign-up and sign-in templates.
       Keep the code expiry short (10 minutes).
+    - Sign-up hook: a "before user created" hook refuses a new Google user
+      whose address is not Gmail, so Supabase keeps no record of them
+      (decision C). The function is `signup.before_user_created` (migration
+      0002), which only `supabase_auth_admin` may call. Switching it on
+      (Postgres hook, schema `signup`) is a hosted step for the operator.
     - Google: on, with our web OAuth client. Scopes stay at Supabase's
       defaults; Supabase stores a name and photo link (decision D).
     - Everything else off: anonymous sign-ins, phone, other OAuth and SSO
@@ -199,11 +224,6 @@ authorized project, and record what you set and what you saw.
       emailed code is entered.
     - Turn on secure email change, so both the old and the new address must
       confirm.
-    - Sign-up hook: a "before user created" hook refuses a new Google user
-      whose address is not Gmail, so Supabase keeps no record of them
-      (decision C). The function is `signup.before_user_created` (migration
-      0002), which only `supabase_auth_admin` may call. Switching it on
-      (Postgres hook, schema `signup`) is a hosted step for the operator.
     - The API refuses any token whose `amr` list holds a method other than
       `otp` or `email/signup` (email code) or `oauth` (Google), wherever it
       stands, ignoring `token_refresh` entries; and any `oauth` sign-in for

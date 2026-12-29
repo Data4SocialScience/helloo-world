@@ -128,6 +128,7 @@ def test_F07_AC02_every_owner_function_has_explicit_callers():
         "content.staff_reserved": {APP},
         "content.current_staff": {STAFF},
         "content.actor": {STAFF},
+        "content.valid_signer": set(),
         "content.provision_staff": set(),
         "content.revoke_staff": set(),
         "content.set_staff_permissions": set(),

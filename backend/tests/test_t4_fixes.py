@@ -197,6 +197,7 @@ def test_F07_AC02_forged_retention_actor():
                     sequence=next_sequence(db, table, "setting", name),
                     enabled=True,
                     retention_days=90,
+                    changed_at="2026-01-01",
                     changed_by=uuid4(),
                     reason="fixture",
                 )
@@ -265,14 +266,19 @@ def test_F07_AC19_history_is_scoped(mode):
 def test_F07_AC04_AC05_refusals(case):
     with connect() as db:
         a, _ = provision(db, "author", "publisher")
-        r, _ = provision(db, "clinical_reviewer")
+        r, reviewer = provision(db, "clinical_reviewer")
+        if case == "class":
+            with transaction(db, "migrator"):
+                db.execute(
+                    "SELECT content.set_staff_permissions(%s,ARRAY['clinical_reviewer'],ARRAY[4])",
+                    (reviewer,),
+                )
         with transaction(db, STAFF):
             v = make_card(
                 db,
                 a,
                 synthetic=case == "synthetic",
                 placeholder=case == "placeholder",
-                content_class=4 if case == "class" else 3,
             )
             move(db, v, "submit")
             bind(db, r)
