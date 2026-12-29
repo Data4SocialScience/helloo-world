@@ -7,12 +7,14 @@ import { Button, TextField, Notice } from "../ui/controls";
 import logo from "../features/sign-in/google-logo/google-g.png";
 import "../ui/base.css";
 import { clearUnsent, verified } from "./unsent";
+import type { Staff } from "./policy";
 import { staffApi } from "./api";
 
 silenceRawFaults();
 const code = new URLSearchParams(location.search).get("code");
 const cancelled = location.search.includes("error=") || location.hash.includes("error=");
 history.replaceState(null, "", "/staff/");
+const expired = "Sign in again with your email code to recover unsent text on this tab. If a decision was pending, use may continue. Check history before deciding again.";
 const auth = createSignIn(
   { address: import.meta.env.VITE_SIGN_IN_ADDRESS, key: import.meta.env.VITE_SIGN_IN_KEY },
   "staff",
@@ -45,7 +47,7 @@ function leave(status = 0) {
         status === 403
           ? "Access unavailable."
           : status === 401
-            ? "Sign in again with your email code to recover unsent text on this tab."
+            ? expired
             : ""
       }
     />,
@@ -158,7 +160,8 @@ async function check() {
       return;
     }
     active = who.id;
-    const api = staffApi(auth, who.id, signal, leave);
+    let permitted: Staff | undefined;
+    const api = staffApi(auth, who.id, signal, leave, () => permitted);
     let staff = await api.session();
     signal.throwIfAborted();
     if (
@@ -171,6 +174,8 @@ async function check() {
       return;
     }
     verified(who.id, staff.staff_id);
+    permitted = staff;
+    let place: { top: number; focus: Element | null } | undefined;
     // A temporary access failure must never dispose of an outstanding decision.
     let sequence = 0;
     let away = false;
@@ -182,12 +187,12 @@ async function check() {
               <h1>Access could not be checked</h1>
               <p>Any pending decision is unconfirmed. Use may continue.</p>
               <Button onClick={() => void resume()}>Retry</Button>{" "}
-              <Button kind="quiet" onClick={() => leave()}>Sign out</Button>
+              <Button kind="quiet" onClick={() => { leave(); }}>Sign out</Button>
             </main>
           )}
           <div hidden={failed}>
             <Suspense fallback={<main>Opening library…</main>}>
-              <Workspace staff={staff} api={api} signOut={() => leave()} />
+              <Workspace staff={staff} api={api} signOut={() => { leave(); }} />
             </Suspense>
           </div>
         </>,
@@ -196,11 +201,14 @@ async function check() {
     async function resume() {
       if (!node || signal.aborted) return;
       const turn = ++sequence;
+      const obsolete = () => signal.aborted || turn !== sequence;
+      place ??= { top: window.scrollY, focus: document.activeElement };
+      permitted = undefined;
       node.hidden = true;
       if (away || document.hidden) return;
       try {
         const current = await api.session();
-        if (signal.aborted || turn !== sequence) return;
+        if (obsolete()) return;
         if (!current.staff_id || !Array.isArray(current.roles) || !Array.isArray(current.review_classes))
           throw Error();
         if (current.staff_id !== staff.staff_id || !current.roles.some((r) =>
@@ -211,12 +219,23 @@ async function check() {
         if (JSON.stringify(current.roles) !== JSON.stringify(staff.roles) ||
             JSON.stringify(current.review_classes) !== JSON.stringify(staff.review_classes))
           staff = current;
-        flushSync(() => render());
+        flushSync(() => { render(); });
+        permitted = staff;
       } catch {
-        if (signal.aborted || turn !== sequence) return;
-        flushSync(() => render(true));
+        if (obsolete()) return;
+        flushSync(() => { render(true); });
       }
       node.hidden = false;
+      if (permitted) {
+        window.scrollTo(0, place.top);
+        if (place.focus instanceof HTMLElement && place.focus.isConnected)
+          place.focus.focus({ preventScroll: true });
+        else if (place.focus && place.focus !== document.body)
+          document.querySelector<HTMLElement>("#Decision h2")?.focus();
+        place = undefined;
+      } else {
+        node.querySelector<HTMLElement>("main button")?.focus();
+      }
     }
     refresh = () => void resume();
     document.addEventListener("visibilitychange", refresh, { signal });
@@ -257,7 +276,7 @@ auth.onChange((change) => {
     root.render(
       <Login
         notice={
-          change.onPurpose ? "" : "Sign in again with your email code to recover unsent text on this tab."
+          change.onPurpose ? "" : expired
         }
       />,
     );

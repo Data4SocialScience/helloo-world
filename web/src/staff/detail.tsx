@@ -1,9 +1,25 @@
 import { useState } from "react";
 import { Button, SelectField } from "../ui/controls";
+import { Changes } from "./compare";
+import { Flags, time } from "./presentation";
 import type { Api } from "./api";
 import { classes, labels, states, type Detail, type Schema, type Action } from "./policy";
 
 const words = (value: string) => value.replaceAll("_", " ");
+function conditions(card: Detail, numbers: number[] = []) {
+  if (!numbers.length) return "No extra conditions";
+  return numbers.map((n) => "Condition " + String(n) + " · " +
+    (card.fields.conditions.find((c) => c.number === n)?.plain_words ?? "Unavailable")).join(" · ");
+}
+
+function historyLabel(action: string) {
+  if (Object.hasOwn(labels, action)) return labels[action as Action];
+  if (action === "submit") return "Submitted for review";
+  if (action === "create") return "Created";
+  if (action === "save") return "Saved draft";
+  if (action === "expire") return "Expired";
+  return "Other recorded change";
+}
 function Evidence({ card, link }: { card: Detail; link?: Schema["EvidenceLink"] }) {
   const source = card.sources.find((s) => s.source_version_id === link?.source_version_id);
   if (!link || !source) return <p className="warn">Source unavailable</p>;
@@ -63,20 +79,6 @@ function Comparison({ card, api }: { card: Detail; api: Api }) {
       setStatus("Comparison unavailable. Try again.");
     }
   }
-  const group = (d: Detail): Record<string, unknown> => ({
-    ...d.fields,
-    situation: d.situation,
-    sources: d.sources,
-    questions: d.questions.map((q) => ({
-      version: q.summary.version,
-      fields: q.fields,
-      hash: q.summary.hash,
-    })),
-  });
-  const before = older && group(older);
-  const after = group(card);
-  const keys = [...new Set([...Object.keys(before ?? {}), ...Object.keys(after)])];
-  const changed = keys.filter((k) => JSON.stringify(before?.[k]) !== JSON.stringify(after[k]));
   return (
     <section>
       <h2>What changed</h2>
@@ -101,35 +103,7 @@ function Comparison({ card, api }: { card: Detail; api: Api }) {
         </Button>
       </div>
       <p role="status">{status}</p>
-      {older && before && (
-        <>
-          <p>
-            Version {older.summary.version} → {card.summary.version} · {changed.length} changed groups ·{" "}
-            {keys.length - changed.length} unchanged
-          </p>
-          <p className="hint">
-            Earlier submissions within one version aren’t available. Check the whole card.
-          </p>
-          {changed.map((k) => (
-            <section key={k}>
-              <h3>
-                {words(k)} ·{" "}
-                {before[k] === undefined ? "Added" : after[k] === undefined ? "Removed" : "Changed"}
-              </h3>
-              <div className="pair">
-                <div>
-                  <b>Before</b>
-                  <Values value={before[k]} />
-                </div>
-                <div>
-                  <b>Now</b>
-                  <Values value={after[k]} />
-                </div>
-              </div>
-            </section>
-          ))}
-        </>
-      )}
+      {older && <Changes older={older} card={card} />}
     </section>
   );
 }
@@ -197,8 +171,9 @@ export function Reading({ card, api }: { card: Detail; api: Api }) {
             ))}
           </SelectField>
         )}
-        <p>Conditions {rule?.conditions.join(", ") || "—"}</p>
+        <p>{conditions(card, rule?.conditions)}</p>
         <div className="paper">
+          <Flags row={card.summary} />
           {f.claims
             .filter((c) => c.variant === variant)
             .map((c) => (
@@ -233,15 +208,19 @@ export function Reading({ card, api }: { card: Detail; api: Api }) {
                   <h3>
                     {c.number} · {words(kind)}
                   </h3>
-                  <p>{c.plain_words}</p>
-                  <p>
-                    {c.exclusion ? "Exclusion" : "Condition"} · {fact?.key} {c.operator}{" "}
-                    {JSON.stringify(c.value)} {c.caution_claim && " · Caution " + String(c.caution_claim)}
-                  </p>
+                  <p>{c.exclusion ? "Does not apply when" : "Applies when"} · {c.plain_words}</p>
+                  {c.caution_claim && <p>See caution in statement {c.caution_claim}</p>}
+                  {q && q.summary.state !== "approved" && (
+                    <p className="warn">This linked question is not approved. It needs separate review.</p>
+                  )}
+                  <details>
+                    <summary>Condition and answer codes</summary>
+                    <Values value={{ condition: c, fact, options: q?.fields.options }} />
+                  </details>
                   {q && fact && fact.fact_version_id === c.fact_version_id ? (
                     <>
                       <p>
-                        {fact.definition} · {fact.value_type}
+                        {fact.definition}
                       </p>
                       <p>
                         Question {q.summary.key} · Version {q.summary.version} · {states[q.summary.state]}
@@ -250,7 +229,7 @@ export function Reading({ card, api }: { card: Detail; api: Api }) {
                       <ul>
                         {q.fields.options?.map((o) => (
                           <li key={o.code}>
-                            {o.label} · {o.code} · {JSON.stringify(o.value)}
+                            {o.label}
                           </li>
                         ))}
                       </ul>
@@ -267,7 +246,7 @@ export function Reading({ card, api }: { card: Detail; api: Api }) {
         <h3>Variants</h3>
         {f.variants.map((v) => (
           <p key={v.variant}>
-            {words(v.variant)} · Conditions {v.conditions.join(", ") || "—"}
+            {words(v.variant)} · {conditions(card, v.conditions)}
           </p>
         ))}
         <details>
@@ -330,19 +309,19 @@ export function Reading({ card, api }: { card: Detail; api: Api }) {
         {!card.history.length && <p>No decisions listed.</p>}
         {card.history.map((h) => (
           <article key={h.event_id}>
-            <b>{Object.hasOwn(labels, h.action) ? labels[h.action as Action] : words(h.action)}</b>
+            <b>{historyLabel(h.action)}</b>
             <p>
-              {states[h.before]} → {states[h.after]} · {h.at} · {h.actor} {h.staff_id}
+              {states[h.before]} → {states[h.after]} · {time(h.at)} · {h.actor === "staff" ? "Staff member" : "System"}
             </p>
             <p>{h.reason}</p>
             {h.classification && (
               <p>
-                {classes[h.classification]} {h.replacement_id}
+                {classes[h.classification]} {h.replacement_id && "· Replacement linked"}
               </p>
             )}
             <details>
               <summary>Revision {h.revision}</summary>
-              {h.hash}
+              {h.action} · {h.at} · {h.staff_id} · {h.hash} {h.replacement_id}
             </details>
           </article>
         ))}

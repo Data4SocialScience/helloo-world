@@ -2,7 +2,7 @@ import { useRef, useState, useLayoutEffect } from "react";
 import { Button, TextField, SelectField, Notice } from "../ui/controls";
 import { ApprovalBlock, coverage, Flags, time } from "./presentation";
 import { remember, recall } from "./unsent";
-import { Failure, type Api } from "./api";
+import { AccessInterrupted, Failure, type Api } from "./api";
 import {
   allowed,
   classes,
@@ -40,7 +40,7 @@ interface Props {
 }
 export function Decisions({ card, staff, api, update, lock }: Props) {
   const [selection, select] = useState<{ action: Action; staff: Staff }>();
-  const choose = (action?: Action) => select(action ? { action, staff } : undefined);
+  const choose = (action?: Action) => { select(action ? { action, staff } : undefined); };
   const [reason, write] = useState("");
   const [date, setDate] = useState("");
   const [classification, setClass] = useState("");
@@ -111,7 +111,9 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
         setHold("");
         say(
           unknown
-            ? "Current record loaded. Check history before deciding again. If the record changed, review it before reusing your reason."
+            ? "Current record loaded. " +
+              (current.summary.revision !== s.revision ? "The record changed. " : "") +
+              "Check history before deciding again."
             : "This changed while you were reading. Review the new record.",
         );
         uncertain(false);
@@ -123,7 +125,7 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
       if (action === "approve") move.review_date = date;
       if (action === "lift_hold") move.hold_id = hold;
       posted = true;
-      const result = await api.detail(s.version_id, move);
+      const result = await api.detail(s.version_id, move, staff);
       update(result);
       close();
       const covered = action === "hold"
@@ -131,7 +133,10 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
         : "";
       say(["Decision recorded", states[result.summary.state], time(result.saved_at), covered].filter(Boolean).join(" · "));
     } catch (error) {
-      if (error instanceof Failure && error.status === 409) {
+      if (error instanceof AccessInterrupted) {
+        choose(undefined);
+        say("Access changed during the check. No decision sent. Review the record again.");
+      } else if (error instanceof Failure && error.status === 409) {
         uncertain(true);
         say("This changed while you were reading. Reload before deciding again.");
       } else if (error instanceof Failure && error.status === 422) {

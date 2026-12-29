@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { connect } from "../fake-services";
+import { examples, reviewer } from "./examples";
 import { practice } from "./practice";
 import { SIGN_IN_STORAGE_KEY } from "../../src/sign-in/settings";
 
@@ -111,7 +112,10 @@ test("F07-S02 S06 A04 restrictions, reused questions, longer variants and older 
   await expect(button(page, "Publish")).toHaveCount(0);
   await button(page, "Back to list").click();
   await button(page, "Fern").click();
-  await expect(page.getByText("Placeholder — unreviewed")).toBeVisible();
+  const flags = page.getByText("Placeholder — unreviewed");
+  await expect(flags).toHaveCount(2);
+  await expect(flags.first()).toBeVisible();
+  await expect(flags.last()).toBeVisible();
 });
 
 test("F07-AC01 same browser parent survives staff logout, Google callback and revoked access", async ({
@@ -188,181 +192,244 @@ for (const same of [true, false]) {
   );
 }
 
-import { examples, reviewer } from "./examples";
 function barrier() {
   let release!: () => void;
   const promise = new Promise<void>((resolve) => { release = resolve; });
-  return {promise,resolve:release};
+  return { promise, resolve: release };
 }
 const resume = (page: Page) => page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); });
-for (const pending of [true,false]) {
- test("F07-X01 repeated access failures preserve decision " + String(pending),async({page})=>{
- const gate=barrier();
- let posts=0;
- await page.route("**/transition",async route=>{
- posts++;
- if(pending) await gate.promise;
- await route.fallback();
- });
- await button(page,pending?"Amber":"Coral").click();
- await button(page,"Request changes").click();
- await page.getByLabel("Reason",{exact:true}).fill("Practice");
- const sent=page.waitForRequest("**/transition");
- await button(page,"Request changes for version 2").click();
- await sent;
- if(!pending) await expect(button(page,"Check again")).toBeVisible();
- await page.route("**/admin/session",route=>route.fulfill({status:503}),{times:2});
- await resume(page);
- await expect(button(page,"Retry")).toBeVisible();
- await expect(page.locator(".staff")).toBeHidden();
- gate.resolve();
- await button(page,"Retry").click();
- await expect(button(page,"Retry")).toBeVisible();
- await expect(page.locator(".staff")).toBeHidden();
- await button(page,"Retry").click();
- await expect(page.getByText(pending?/Decision recorded · Draft/:/confirm the result/)).toBeVisible();
- expect(posts).toBe(1);
- });
+for (const pending of [true, false]) {
+  test("F07-X01 repeated access failures preserve decision " + String(pending), async ({ page }) => {
+    const gate = barrier();
+    let posts = 0;
+    await page.route("**/transition", async (route) => {
+      posts++;
+      if (pending)
+        await gate.promise;
+      await route.fallback();
+    });
+    await button(page, pending ? "Amber" : "Coral").click();
+    await button(page, "Request changes").click();
+    await page.getByLabel("Reason", { exact: true }).fill("Practice");
+    const sent = page.waitForRequest("**/transition");
+    await button(page, "Request changes for version 2").click();
+    await sent;
+    if (!pending)
+      await expect(button(page, "Check again")).toBeVisible();
+    await page.route("**/admin/session", route => route.fulfill({ status: 503 }), { times: 2 });
+    await resume(page);
+    await expect(button(page, "Retry")).toBeVisible();
+    await expect(page.locator(".staff")).toBeHidden();
+    gate.resolve();
+    await button(page, "Retry").click();
+    await expect(button(page, "Retry")).toBeVisible();
+    await expect(page.locator(".staff")).toBeHidden();
+    await button(page, "Retry").click();
+    await expect(page.getByText(pending ? /Decision recorded · Draft/ : /confirm the result/)).toBeVisible();
+    expect(posts).toBe(1);
+  });
 }
-test("F07-S01 page hide and cached Back recheck before showing a changed role",async({page})=>{
- await button(page,"Amber").click();
- await expect(button(page,"Approve")).toBeVisible();
- await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent("pagehide",{persisted:true})));
- await expect(page.locator(".staff")).toBeHidden();
- await page.route("**/admin/session",route=>route.fulfill({json:{...reviewer,roles:["author"]}}));
- await page.evaluate(()=>window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true})));
- await expect(page.locator("h1")).toHaveText("Amber · Version 2");
- await expect(page.locator(".staff")).toBeVisible();
- await expect(button(page,"Approve")).toHaveCount(0);
- await expect(page.getByText(/clinical reviewer.*class 3/i).first()).toBeVisible();
-});
-test("F07-S01 suspended access check conceals card until success",async({page})=>{
- await button(page,"Amber").click();
- await expect(button(page,"Approve")).toBeVisible();
- const gate=barrier();
- await page.route("**/admin/session",async route=>{await gate.promise;await route.fallback()});
- await resume(page);
- expect(await page.locator(".staff").isVisible()).toBe(false);
- gate.resolve();
- await expect(button(page,"Approve")).toBeVisible();
-});
-for(const change of ["revision","cycle","concern","permission"]){
- test("F07-A02 no post after a second reader changes "+change,async({page})=>{
- const lift=change==="concern";
- const card=examples().find(c=>c.summary.title===(lift?"Cedar":"Amber"));
- if(!card) throw Error();
- await button(page,card.summary.title).click();
- const action=lift?"Clear concern":"Request changes";
- await button(page,action).click();
- if(lift)await page.getByLabel("Concern to clear").selectOption({index:1});
- await page.getByLabel("Reason",{exact:true}).fill("Practice");
- if(change==="revision")card.summary.revision++;
- if(change==="cycle")card.approval_cycle=2;
- if(lift)card.holds.shift();
- if(change==="permission")card.actions=[];
- let posts=0;
- page.on("request",r=>{if(r.method()==="POST")posts++});
- await page.route("**/admin/cards/*",route=>route.fulfill({json:card}));
- await button(page,action+" for version 2").click();
- await expect(page.getByText(/changed while/)).toBeVisible();
- expect(posts).toBe(0);
- });
-}
-for(const issue of ["id","revision","lost"]){
- test("F07-X01 uncertain "+issue+" never replays even when unchanged",async({page})=>{
- const card=examples()[0];
- if(!card)throw Error();
- if(issue==="id"){card.summary.version_id=reviewer.staff_id;card.summary.revision++}
- let posts=0;
- await page.route("**/transition",route=>{posts++;return issue==="lost"?route.abort():route.fulfill({json:card})});
- await button(page,"Amber").click();
- await button(page,"Request changes").click();
- await page.getByLabel("Reason",{exact:true}).fill("Practice");
- await button(page,"Request changes for version 2").click();
- await expect(button(page,"Check again")).toBeFocused();
- await button(page,"Check again").click();
- await expect(page.getByText(/Current record loaded/)).toBeVisible();
- expect(posts).toBe(1);
- });
-}
-test("F07-A02 stale text survives only on its version until cancelled",async({page})=>{
- const click=async(name:string)=>button(page,name).click();
- const reason=page.getByLabel("Reason",{exact:true});
- await click("Cloud");await click("Request changes");await reason.fill("Practice");
- await click("Request changes for version 2");
- await expect.soft(button(page,"Check again")).toBeFocused();
- await click("Check again");
- await expect.soft(page.getByText(/record changed/i)).toBeVisible();
- await click("Back to list");await click("Amber");await click("Request changes");await expect(reason).toHaveValue("");
- await click("Back to list");await click("Cloud");await click("Request changes");await expect(reason).toHaveValue("Practice");
- await click("Cancel");await click("Request changes");await expect(reason).toHaveValue("");
- await reason.fill("Private");await click("Sign out");
- await page.getByLabel("Email address").fill("review@example.invalid");await click("Send code");
- await page.getByLabel("Email code").fill("123456");await click("Sign in");
- await click("Cloud");await click("Request changes");await expect(reason).toHaveValue("");
+
+test("F07-S01 page hide and cached Back recheck before showing a changed role", async ({ page }) => {
+  await button(page, "Amber").click();
+  await expect(button(page, "Approve")).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
+  await expect(page.locator(".staff")).toBeHidden();
+  await page.route("**/admin/session", route => route.fulfill({ json: { ...reviewer, roles: ["author"] } }));
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+  await expect(page.locator("h1")).toHaveText("Amber · Version 2");
+  await expect(page.locator(".staff")).toBeVisible();
+  await expect(button(page, "Approve")).toHaveCount(0);
+  await expect(page.getByText(/clinical reviewer.*class 3/i).first()).toBeVisible();
 });
 
+test("F07-S01 suspended access check conceals card until success", async ({ page }) => {
+  await button(page, "Amber").click();
+  await expect(button(page, "Approve")).toBeVisible();
+  const gate = barrier();
+  await page.route("**/admin/session", async (route) => { await gate.promise; await route.fallback(); });
+  await resume(page);
+  expect(await page.locator(".staff").isVisible()).toBe(false);
+  gate.resolve();
+  await expect(button(page, "Approve")).toBeVisible();
+});
+for (const change of ["revision", "cycle", "concern", "permission"]) {
+  test("F07-A02 no post after a second reader changes " + change, async ({ page }) => {
+    const lift = change === "concern";
+    const card = examples().find(c => c.summary.title === (lift ? "Cedar" : "Amber"));
+    if (!card)
+      throw Error();
+    await button(page, card.summary.title).click();
+    const action = lift ? "Clear concern" : "Request changes";
+    await button(page, action).click();
+    if (lift)
+      await page.getByLabel("Concern to clear").selectOption({ index: 1 });
+    await page.getByLabel("Reason", { exact: true }).fill("Practice");
+    if (change === "revision")
+      card.summary.revision++;
+    if (change === "cycle")
+      card.approval_cycle = 2;
+    if (lift)
+      card.holds.shift();
+    if (change === "permission")
+      card.actions = [];
+    let posts = 0;
+    page.on("request", r => { if (r.method() === "POST")
+      posts++; });
+    await page.route("**/admin/cards/*", route => route.fulfill({ json: card }));
+    await button(page, action + " for version 2").click();
+    await expect(page.getByText(/changed while/)).toBeVisible();
+    expect(posts).toBe(0);
+  });
+}
+for (const issue of ["id", "revision", "lost"]) {
+  test("F07-X01 uncertain " + issue + " never replays even when unchanged", async ({ page }) => {
+    const card = examples()[0];
+    if (!card)
+      throw Error();
+    if (issue === "id") {
+      card.summary.version_id = reviewer.staff_id;
+      card.summary.revision++;
+    }
+    let posts = 0;
+    await page.route("**/transition", route => { posts++; return issue === "lost" ? route.abort() : route.fulfill({ json: card }); });
+    await button(page, "Amber").click();
+    await button(page, "Request changes").click();
+    await page.getByLabel("Reason", { exact: true }).fill("Practice");
+    await button(page, "Request changes for version 2").click();
+    await expect(button(page, "Check again")).toBeFocused();
+    await button(page, "Check again").click();
+    await expect(page.getByText(/Current record loaded/)).toBeVisible();
+    expect(posts).toBe(1);
+  });
+}
 
-test("F07-S06 readable changes, question labels and unapproved warning",async({page})=>{
- const [card,old]=examples();
- if(!card||!old||!card.questions[0]||!old.fields.claims[0]||!old.fields.claims[1]||!card.fields.claims[1])throw Error();
- card.questions[0].summary.state="draft";
- old.fields.claims[0].wording="Earlier wording\nsecond line";
- old.fields.claims[1].wording=card.fields.claims[1].wording;
- await page.route("**/admin/cards/*",route=>route.fulfill({json:route.request().url().endsWith(card.summary.version_id)?card:old}));
- await button(page,"Amber").click();
- await button(page,"Compare versions").click();
- const diff=page.locator("section").filter({has:page.getByText("What changed",{exact:true})}).last();
- await expect.soft(diff.getByText("Statement 1 · Changed")).toBeVisible();
- await expect.soft(diff.getByText(/Earlier wording/).first()).toHaveCSS("white-space","pre-wrap");
- await expect.soft(diff.getByText(/PENDING\] 2/)).toHaveCount(0);
- await expect.soft(page.getByText(/question is not approved/i).first()).toBeVisible();
- await expect.soft(page.getByText(/Example eq|Conditions 1|one ·/).first()).not.toBeVisible();
- await expect(page.getByText("[Option A]",{exact:true}).first()).toBeVisible();
+test("F07-A02 stale text survives only on its version until cancelled", async ({ page }) => {
+  const click = async (name: string) => button(page, name).click();
+  const reason = page.getByLabel("Reason", { exact: true });
+  await click("Cloud");
+  await click("Request changes");
+  await reason.fill("Practice");
+  await click("Request changes for version 2");
+  await expect.soft(button(page, "Check again")).toBeFocused();
+  await click("Check again");
+  await expect.soft(page.getByText(/record changed/i)).toBeVisible();
+  await click("Back to list");
+  await click("Amber");
+  await click("Request changes");
+  await expect(reason).toHaveValue("");
+  await click("Back to list");
+  await click("Cloud");
+  await click("Request changes");
+  await expect(reason).toHaveValue("Practice");
+  await click("Cancel");
+  await click("Request changes");
+  await expect(reason).toHaveValue("");
+  await reason.fill("Private");
+  await click("Sign out");
+  await page.getByLabel("Email address").fill("review@example.invalid");
+  await click("Send code");
+  await page.getByLabel("Email code").fill("123456");
+  await click("Sign in");
+  await click("Cloud");
+  await click("Request changes");
+  await expect(reason).toHaveValue("");
 });
-test("F07-X05 S02 flagged records and specific restrictions",async({page})=>{
- const card=examples()[0];
- if(!card)throw Error();
- card.summary.placeholder=true;card.summary.synthetic=true;
- await page.route("**/admin/cards/*",r=>r.fulfill({json:card}));
- await button(page,"Amber").click();
- await expect.soft(page.getByText(/Test or placeholder cards cannot be approved/i).first()).toBeVisible();
- await expect.soft(page.locator(".paper").first()).toContainText("Synthetic");
- await button(page,"Request changes").click();
- await expect(page.locator("#Decision .paper")).toContainText("Placeholder");
+
+test("F07-S06 readable changes, question labels and unapproved warning", async ({ page }) => {
+  const [card, old] = examples();
+  if (!card || !old || !card.questions[0] || !old.fields.claims[0] || !old.fields.claims[1] || !card.fields.claims[1])
+    throw Error();
+  card.questions[0].summary.state = "draft";
+  old.fields.claims[0].wording = "Earlier wording\nsecond line";
+  old.fields.claims[1].wording = card.fields.claims[1].wording;
+  await page.route("**/admin/cards/*", route => route.fulfill({ json: route.request().url().endsWith(card.summary.version_id) ? card : old }));
+  await button(page, "Amber").click();
+  await button(page, "Compare versions").click();
+  const diff = page.locator("section").filter({ has: page.getByText("What changed", { exact: true }) }).last();
+  await expect.soft(diff.getByText("Statement 1 · Changed")).toBeVisible();
+  await expect.soft(diff.getByText(/Earlier wording/).first()).toHaveCSS("white-space", "pre-wrap");
+  await expect.soft(diff.getByText(/PENDING\] 2/)).toHaveCount(0);
+  await expect.soft(page.getByText(/question is not approved/i).first()).toBeVisible();
+  await expect.soft(page.getByText(/Example eq|Conditions 1|one ·/).first()).not.toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: "[Option A]" })).toBeVisible();
 });
-test("F07-S06 rights identify situation and source",async({page})=>{
- await button(page,"Moss").click();
- await expect(page.locator(".warn").filter({hasText:/Permission for this use/})).toContainText("Situation reference B");
+
+test("F07-X05 S02 flagged records and specific restrictions", async ({ page }) => {
+  const card = examples()[0];
+  if (!card)
+    throw Error();
+  card.summary.placeholder = true;
+  card.summary.synthetic = true;
+  await page.route("**/admin/cards/*", r => r.fulfill({ json: card }));
+  await button(page, "Amber").click();
+  await expect.soft(page.getByText(/Test or placeholder cards cannot be approved/i).first()).toBeVisible();
+  await expect.soft(page.locator(".paper").first()).toContainText("Synthetic");
+  await button(page, "Request changes").click();
+  await expect(page.locator("#Decision .paper")).toContainText("Placeholder");
 });
-test("F07-S09 S15 hold coverage, serving version and family notice",async({page})=>{
- await button(page,"Slate").click();
- await button(page,"Place hold").click();
- await expect.soft(page.locator("#Decision")).toContainText(/shared wording|same wording/);
- await page.getByLabel("Reason",{exact:true}).fill("Practice");
- await button(page,"Place hold for version 2").click();
- await expect.soft(page.locator("#Decision")).toContainText(/Versions covered.*1, 2/);
- await button(page,"Withdraw").click();
- await expect(page.locator("#Decision")).toContainText(/will see a notice/);
+
+test("F07-S06 rights identify situation and source", async ({ page }) => {
+  await button(page, "Moss").click();
+  await expect(page.locator(".warn").filter({ hasText: /Permission for this use/ })).toContainText("Situation reference B");
 });
-test("F07-S02 S06 held with live predecessor, readable history and no publisher prompt",async({page})=>{
- const card=examples().find(c=>c.summary.title==="Pearl");
- if(!card)throw Error();
- card.summary.held=true;
- const event=examples().find(c=>c.summary.title==="Violet")?.history[0];
- if(!event)throw Error();
- card.history=[{...event,action:"submit"}];
- await page.route("**/admin/session",r=>r.fulfill({json:{...reviewer,roles:["clinical_reviewer"]}}));
- await page.route("**/admin/cards/*",r=>r.fulfill({json:card}));
- await page.reload();
- await button(page,"More cards").click();await button(page,"Pearl").click();
- await expect.soft(page.getByText(/Held.*Version 1/).first()).toBeVisible();
- await expect.soft(page.getByText(/Publication unavailable/)).toHaveCount(0);
- await expect.soft(page.getByText("Submitted for review")).toBeVisible();
- await expect(page.getByText(/00000000-0000|T09:00/).filter({visible:true})).toHaveCount(0);
+
+test("F07-S09 S15 hold coverage, serving version and family notice", async ({ page }) => {
+  await button(page, "Slate").click();
+  await button(page, "Place hold").click();
+  await expect.soft(page.locator("#Decision")).toContainText(/shared wording|same wording/);
+  await page.getByLabel("Reason", { exact: true }).fill("Practice");
+  await button(page, "Place hold for version 2").click();
+  await expect.soft(page.locator("#Decision")).toContainText(/Versions covered.*1, 2/);
+  await button(page, "Withdraw").click();
+  await expect(page.locator("#Decision")).toContainText(/will see a notice/);
 });
-test("F07-AC06 past date cannot be submitted",async({page})=>{
- await button(page,"Amber").click();await button(page,"Approve");
- await page.getByLabel("Next review date").fill("2000-01-01");
- await expect(button(page,"Approve for version 2")).toBeDisabled();
+
+test("F07-S02 S06 held with live predecessor, readable history and no publisher prompt", async ({ page }) => {
+  const card = examples().find(c => c.summary.title === "Pearl");
+  if (!card)
+    throw Error();
+  card.summary.held = true;
+  const event = examples().find(c => c.summary.title === "Violet")?.history[0];
+  if (!event)
+    throw Error();
+  card.history = [{ ...event, action: "submit" }];
+  await page.route("**/admin/session", r => r.fulfill({ json: { ...reviewer, roles: ["clinical_reviewer"] } }));
+  await page.route("**/admin/cards/*", r => r.fulfill({ json: card }));
+  await page.reload();
+  await button(page, "More cards").click();
+  await button(page, "Pearl").click();
+  await expect.soft(page.getByText(/Held.*Version 1/).first()).toBeVisible();
+  await expect.soft(page.getByText(/Publication unavailable/)).toHaveCount(0);
+  await expect.soft(page.getByText("Submitted for review")).toBeVisible();
+  expect(await page.locator("main").innerText()).not.toMatch(/00000000-0000|T09:00/);
+  await page.getByText("Approval details").click();
+  await expect(page.getByText(/00000000-0000/).filter({ hasText: /T09:00/ }).first()).toBeVisible();
+});
+
+test("F07-AC06 past date cannot be submitted", async ({ page }) => {
+  await button(page, "Amber").click();
+  await button(page, "Approve").click();
+  await page.getByLabel("Next review date").fill("2000-01-01");
+  await expect(button(page, "Approve for version 2")).toBeDisabled();
+});
+
+test("F07-S01 a role change during the final read stops an unsent decision", async ({ page }) => {
+  await button(page, "Amber").click();
+  await button(page, "Request changes").click();
+  await page.getByLabel("Reason", { exact: true }).fill("Practice");
+  const gate = barrier();
+  const read = page.waitForRequest("**/admin/cards/*");
+  await page.route("**/admin/cards/*", async (r) => { await gate.promise; await r.fallback(); });
+  let posts = 0;
+  page.on("request", r => { if (r.method() === "POST")
+    posts++; });
+  await button(page, "Request changes for version 2").click();
+  await read;
+  await page.route("**/admin/session", r => r.fulfill({ json: { ...reviewer, roles: ["author"] } }));
+  await resume(page);
+  await expect(page.getByText(/clinical reviewer assigned to class/i).first()).toBeVisible();
+  gate.resolve();
+  await expect(button(page, "Back to list")).toBeEnabled();
+  expect(posts).toBe(0);
 });

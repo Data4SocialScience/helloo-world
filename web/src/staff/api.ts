@@ -11,19 +11,24 @@ export class Failure extends Error {
     this.issues = issues;
   }
 }
+export class AccessInterrupted extends Error {}
+
 export function staffApi(
   auth: SignIn,
   subject: string,
   signal: AbortSignal,
   leave: (status: number) => void,
+  permitted: () => Staff | undefined,
 ) {
-  async function request<T>(path: string, move?: Move): Promise<T> {
+  async function request<T>(path: string, move?: Move, reviewedAs?: Staff): Promise<T> {
     const pass = await auth.passFor(subject);
     signal.throwIfAborted();
     if (pass.state !== "ready") {
       if (pass.state !== "unavailable") leave(401);
       throw new Failure();
     }
+    // Recheck after token acquisition. A suspended tab may have lost this role.
+    if (move && (!reviewedAs || reviewedAs !== permitted())) throw new AccessInterrupted();
     const response = await fetchInTime("/api/admin/" + path, {
       signal,
       cache: "no-store",
@@ -45,9 +50,10 @@ export function staffApi(
     if (!data) throw new Failure();
     return data;
   }
-  async function detail(id: string, move?: Move) {
+  async function detail(id: string, ...decision: [] | [Move, Staff]) {
+    const [move, reviewedAs] = decision;
     if (!/^[a-f0-9-]{36}$/i.test(id)) throw new Failure(404);
-    const data = await request<Detail>("cards/" + id + (move ? "/transition" : ""), move);
+    const data = await request<Detail>("cards/" + id + (move ? "/transition" : ""), move, reviewedAs);
     if (
       data.summary.version_id !== id ||
       typeof data.fields !== "object" ||

@@ -139,3 +139,14 @@
     flex-basis: 10rem;
   }
 }
+
+.staff .change {
+  white-space: pre-wrap;
+  padding: 0.6rem 0;
+}
+.staff .change details {
+  white-space: normal;
+}
+.staff .change summary {
+  padding-top: 0;
+}
