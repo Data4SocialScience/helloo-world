@@ -258,3 +258,64 @@ def test_F07_AC16_separate_authority_and_design():
     root = Path(__file__).resolve().parents[2]
     for name in ("backend/migrations/schema.md", "api/openapi.yaml"):
         assert "Implementation choices" in (root / name).read_text(encoding="utf8")
+
+
+def test_F07_AC21_no_unscoped_backdated_clearance():
+    with connect() as db:
+        a, _ = provision(db, "author")
+        source = str(uuid4())
+        with transaction(db, STAFF):
+            bind(db, a)
+            dependency(
+                db,
+                "source",
+                dict(
+                    id=source,
+                    external_key=source,
+                    fingerprint="11" * 32,
+                    capture_hash="22" * 32,
+                    metadata=dict(
+                        citation=LABEL, population=LABEL, limitations=LABEL, licence=LABEL
+                    ),
+                ),
+            )
+            dependency(db, "rights", restriction(source))
+        with transaction(db, "migrator"), rejected(db, STALE):
+            db.execute(
+                "SELECT content.clear_rights(%s,DATE '2001-01-01','proof','fixture')", (source,)
+            )
+
+
+def test_F07_AC19_expiry_locks_all_parents_before_any_version():
+    from concurrent.futures import ThreadPoolExecutor
+    from time import monotonic
+
+    from tests.t2_support import WORKER
+    from tests.test_t4_fixes import overdue
+
+    with connect() as db, connect() as worker, ThreadPoolExecutor(1) as pool:
+        versions = [ready(db)[0], ready(db)[0]]
+        for v in versions:
+            overdue(db, v)
+        first, last = db.execute(
+            "SELECT id,card FROM content.card_version WHERE id=ANY(%s) ORDER BY card", (versions,)
+        ).fetchall()
+
+        def batch():
+            with transaction(worker, WORKER):
+                worker.execute("SET LOCAL lock_timeout='8s'")
+                return worker.execute("SELECT content.expire_overdue(100)").fetchone()
+
+        with db.transaction():
+            db.execute("SELECT FROM content.card WHERE id=%s FOR UPDATE", (last[1],))
+            task = pool.submit(batch)
+            deadline = monotonic() + 5
+            while not db.execute(
+                "SELECT pg_backend_pid()=ANY(pg_blocking_pids(%s))", (worker.info.backend_pid,)
+            ).fetchone()[0]:
+                assert monotonic() < deadline and not task.done()
+            free = db.execute(
+                "SELECT pg_try_advisory_xact_lock_shared(hashtextextended(%s::text,0))", (first[0],)
+            ).fetchone()
+        assert task.result(timeout=5) == (2,)
+        assert free == (True,)
