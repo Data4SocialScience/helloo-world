@@ -73,7 +73,16 @@ def synthetic_fact_registry() -> dict[str, FactDefinitionSpec]:
             "code",
             allowed_codes=frozenset({"home", "school", "outside"}),
         ),
-        "harm_reported": FactDefinitionSpec("harm_reported", "boolean"),
+        "harm_reported": FactDefinitionSpec(
+            "harm_reported",
+            "boolean",
+            concerning_values=frozenset({True}),
+        ),
+        "spiritual_meaning_stated": FactDefinitionSpec(
+            "spiritual_meaning_stated",
+            "boolean",
+            marks_spiritual_meaning=True,
+        ),
         "task_manageable": FactDefinitionSpec(
             "task_manageable",
             "boolean",

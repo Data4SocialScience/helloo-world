@@ -290,6 +290,7 @@ def test_SR05_F05_AC13_standalone_tags_runs_propose_tags_alone_and_refuses_expir
             existing_tags=None,
             budget=ReplyBudget(5.0),
             time_limit_s=2.0,
+            safety=SafetyClearance(cleared=True),
         )
     )
     assert len(fake.requests) == 1
@@ -308,6 +309,7 @@ def test_SR05_F05_AC13_standalone_tags_runs_propose_tags_alone_and_refuses_expir
             existing_tags=live_tags,
             budget=ReplyBudget(5.0),
             time_limit_s=2.0,
+            safety=SafetyClearance(cleared=True),
         )
     )
     assert len(fake.requests) == 1  # unchanged!

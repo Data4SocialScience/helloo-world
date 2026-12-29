@@ -118,6 +118,7 @@ OUT_OF_LIST: list[tuple[str, Task, dict[str, Any]]] = [
     ("option", Task.SAFETY_ASSESS, {"resolution": {"option_code": "zzz", "span": "box"}}),
     ("intent", Task.CLASSIFY_INTENT, {"intents": ["intent_zzz"]}),
     ("no_intent", Task.CLASSIFY_INTENT, {"intents": []}),
+    ("intent_twice", Task.CLASSIFY_INTENT, {"intents": ["intent_1", "intent_1"]}),
     (
         "prompt_option",
         Task.CLASSIFY_INTENT,

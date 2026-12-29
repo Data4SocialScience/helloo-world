@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
 from types import MappingProxyType
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 ConditionKind = Literal["safety_critical", "applicability", "personalisation"]
@@ -184,7 +184,9 @@ class IncidentFactMemory:
         active_conversation_id: UUID,
         active_incident_id: UUID,
         active_child_id: UUID,
+        fact_registry: Mapping[str, Any] | None = None,
     ) -> IncidentFactMemory:
+        _ = fact_registry
         same_scope = (
             active_conversation_id,
             active_incident_id,

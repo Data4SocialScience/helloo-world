@@ -16,6 +16,7 @@ from app.understanding.spans import (
     locate_span,
 )
 from app.understanding.types import (
+    CardConditionSpec,
     Contradicted,
     FactOrigin,
     FactState,
@@ -73,6 +74,9 @@ class FactDefinitionSpec:
     value_type: Literal["boolean", "number", "code", "list", "span_only"]
     allowed_codes: frozenset[str] = frozenset()
     age_bands: frozenset[str] = frozenset({"5-8", "9-11", "12-15"})
+    safety_conditions: tuple[CardConditionSpec, ...] = ()
+    concerning_values: frozenset[FactValue] = frozenset()
+    marks_spiritual_meaning: bool = False
 
 
 @dataclass(frozen=True)

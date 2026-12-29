@@ -15,6 +15,7 @@ from app.understanding.types import Declined, FactOrigin, FactState, FactValue, 
 class PromptOption:
     code: str
     value: FactValue = field(repr=False)
+    accepted_phrases: tuple[str, ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,7 @@ class OpenPrompt:
     options: tuple[PromptOption, ...]
     expires_at: datetime
     is_open: bool = True
+    safety_critical: bool = False
 
 
 @dataclass(frozen=True)

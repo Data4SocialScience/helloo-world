@@ -557,6 +557,8 @@ class UnderstandingService:
         existing_tags: DerivedTagSet | None,
         budget: ReplyBudget,
         time_limit_s: float,
+        safety: SafetyClearance | None = None,
+        explicit_spiritual_meaning: bool = False,
     ) -> DerivedTagSet:
         if source_text_expired or message is None:
             if existing_tags is not None:

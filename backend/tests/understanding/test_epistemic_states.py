@@ -349,8 +349,20 @@ def test_D51_condition_volunteered_denial_followed_by_real_answer_unlocks_card(
         incident_id=INCIDENT_ID,
         fact_key="harm_reported",
         question_version_id=QUESTION_VER_HARM,
-        options=(PromptOption("opt_no", False), PromptOption("opt_yes", True)),
+        options=(
+            PromptOption(
+                "opt_no",
+                False,
+                accepted_phrases=(
+                    "no, nobody was hurt",
+                    "نہیں، بالکل نہیں",
+                    "nahi, bilkul nahi",
+                ),
+            ),
+            PromptOption("opt_yes", True),
+        ),
         expires_at=NOW + timedelta(hours=1),
+        safety_critical=True,
     )
     tap = TapReply(PROMPT_ID, "opt_no") if reply_mode == "tap" else None
     proposal = (
