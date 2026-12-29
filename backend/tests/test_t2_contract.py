@@ -455,6 +455,9 @@ def test_T2_08_asset_metadata_and_contributors():
         # The marker column is no longer updatable at all (review nit 1).
         with rejected(db, DENIED):
             db.execute("UPDATE content.card SET permanent_placeholder=false WHERE id=%s", (s.card,))
+        with rejected(db, DENIED):
+            db.execute("INSERT INTO content.asset DEFAULT VALUES")
+    with scoped("content_writer") as db:
         # A not-null violation names its column, not a constraint.
         with rejected(db, psycopg.errors.NotNullViolation, column="hash"):
             insert(
@@ -478,8 +481,8 @@ def test_T2_08_asset_metadata_and_contributors():
         assert db.execute(
             "SELECT count(*) FROM content.contributor WHERE card_version=%s", (s.card_version,)
         ).fetchone() == (2,)
-        with rejected(db, DENIED):
-            db.execute("DELETE FROM content.contributor")
+    with scoped(STAFF) as db, rejected(db, DENIED):
+        db.execute("DELETE FROM content.contributor")
 
 
 def reject_adoption(s, report_id, card):
@@ -852,7 +855,7 @@ def test_T2_08_uncited_drafts_are_private_to_editorial_staff():
     cited = Sample()
     cited.content(approved=False)
     other = sample()
-    with scoped(STAFF) as db:
+    with t2_support.editorial() as (db, _):
         assert db.execute(
             "SELECT lifecycle FROM content.card_version WHERE id IN (%s,%s)",
             (draft.card_version, cited.card_version),
