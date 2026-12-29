@@ -767,13 +767,16 @@ export interface components {
             /** Format: uuid */
             hold_id: string;
             /** @enum {string} */
-            origin: "import" | "clinician";
+            origin: "import" | "clinician" | "migration" | "external" | "rights";
             /** @enum {string} */
             scope: "all" | "versions";
             versions: string[];
             reason: string;
-            /** Format: uuid */
-            placed_by: string;
+            /**
+             * Format: uuid
+             * @description Null only for migration or independently recorded external flags.
+             */
+            placed_by: string | null;
             /** Format: date-time */
             placed_at: string;
             /** Format: uuid */
