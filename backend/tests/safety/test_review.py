@@ -87,14 +87,20 @@ def test_IR07_unknown_record_is_preserved(tmp_path, change):
     assert q.path.read_bytes() == raw
 
 
-def test_IR07_missing_newline(tmp_path):
+@pytest.mark.parametrize("tail", [b"", b"!", b"\r"])
+def test_IR07_recover_final_separator(tmp_path, tail):
     q = Queue(tmp_path)
-    q.append(entry(1, snapshot="on"))
-    raw = q.path.read_bytes()[:-1]
-    q.path.write_bytes(raw)
-    with pytest.raises(ValueError, match="queue_framing"):
-        Queue(tmp_path)
+    first = entry(1, snapshot="on")
+    second = entry(2, snapshot="off")
+    q.append(first)
+    raw = q.path.read_bytes()
+    q.path.write_bytes(raw[:-1] + tail)
+    recovered = Queue(tmp_path)
+    assert recovered.ordered() == [first]
     assert q.path.read_bytes() == raw
+    assert recovered.repaired == 1 and recovered.corrupt == 0
+    recovered.append(second)
+    assert Queue(tmp_path).ordered() == [first, second]
 
 
 @pytest.mark.parametrize("error", [OSError, RuntimeError])
@@ -270,3 +276,100 @@ def test_IR07_damaged_separator_keeps_good_suffix(tmp_path):
 
 def test_IR03_raw_lock_outside_block():
     assert violations(SOURCE.read_text() + "\nother = obj._lock\n")
+
+
+def uncertain():
+    f = Families(1).get(uuid4())
+    assert f.fill(f.generation(), Snapshot("off", 4))
+    f.begin_change()
+    f.finish_change(None)
+    return f
+
+
+def test_IR08_uncertain_blocks_switch():
+    with pytest.raises(RuntimeError, match="concurrent switch"):
+        uncertain().begin_change()
+
+
+def test_IR08_missing_version_fences_fills():
+    f = Families(1).get(uuid4())
+    f.begin_change()
+    f.finish_change(Snapshot("on", None))
+    assert not f.fill(f.generation(), Snapshot("on", 1))
+
+
+def test_IR08_revalidation_requires_uncertainty():
+    f = Families(1).get(uuid4())
+    with pytest.raises(RuntimeError, match="unresolved switch"):
+        f.revalidate(f.generation(), Snapshot("on", 1))
+
+
+@pytest.mark.parametrize(
+    ("offset", "row"),
+    [
+        pytest.param(-1, Snapshot("on", 5), id="stale-generation"),
+        pytest.param(0, Snapshot("on", None), id="missing-version"),
+        pytest.param(0, Snapshot("on", 3), id="older-version"),
+        pytest.param(0, Snapshot("unknown", 5), id="unknown-mode"),
+    ],
+)
+def test_IR08_revalidation_rejects_one_fault(offset, row):
+    f = uncertain()
+    g = f.generation()
+    with pytest.raises(RuntimeError, match="unresolved switch"):
+        f.revalidate(g + offset, row)
+    assert f.detect("concern", ("X",)).snapshot == Snapshot("unknown", None)
+    f.revalidate(g, Snapshot("off", 4))
+
+
+def test_IR08_revalidation_invalidates_inflight_reads():
+    f = uncertain()
+    g = f.generation()
+    f.revalidate(g, Snapshot("off", 4))
+    assert f.generation() > g
+    assert not f.fill(g, Snapshot("on", 5))
+
+
+def test_F03_AC48_small_rollback_still_alerts(tmp_path):
+    q = Queue(tmp_path)
+    q.sweep(now=1000, alert_age=5, max_age=10)
+    item = entry(1, snapshot="on", created=994)
+    q.append(item)
+    assert q.sweep(now=1000, alert_age=5, max_age=10) == ([item.event], [])
+    assert q.sweep(now=999, alert_age=5, max_age=10) == ([item.event], [])
+    assert q.append(entry(2, snapshot="on", created=990)).status == "cutoff"
+    with pytest.raises(ValueError, match="queue_clock_rollback"):
+        q.sweep(now=998, alert_age=5, max_age=10)
+
+
+def test_F03_AC19_receipt_is_explicit_and_private(tmp_path):
+    q = Queue(tmp_path)
+    item = entry(1, snapshot="on")
+    receipt = q.append(item)
+    assert receipt.holder == item.event and str(item.event) not in repr(receipt)
+    with pytest.raises(TypeError):
+        bool(receipt)
+
+
+def test_IR07_rewrite_failure_latches(tmp_path, monkeypatch):
+    q = Queue(tmp_path)
+    item = entry(1, snapshot="on")
+    q.append(item)
+
+    def fail(*args):
+        raise OSError("replace")
+
+    monkeypatch.setattr(os, "replace", fail)
+    with pytest.raises(OSError, match="replace"):
+        q.confirm(item)
+    with pytest.raises(OSError, match="recovery"):
+        q.ordered()
+    assert Queue(tmp_path).ordered() == [item]
+
+
+@pytest.mark.parametrize("statement", ["key = self.property", "self._items[key] = candidate"])
+def test_IR03_independent_access_guards(statement):
+    source = SOURCE.read_text().replace(
+        "with self._lock:", f"with self._lock:\n            {statement}", 1
+    )
+    assert violations(source)
