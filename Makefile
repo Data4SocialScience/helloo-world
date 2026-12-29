@@ -22,14 +22,14 @@ LOAD_DB_ENV := set -a && . tests/config/database.env && set +a
 LOCAL_QUEUE := $(CURDIR)/.local/queue
 
 .PHONY: help setup db-up db-down migrate test lint typecheck check-spec \
-        check-contract check-prod-build run-api run-web register-status ci \
+        check-contract check-prod-build check-safety-mutex run-api run-web register-status ci \
         setup-backend ci-backend web-setup web-lint web-typecheck web-test \
         web-build web-api-types web-api-types-check web-browsers \
         web-browser-test web-real-api-test ci-web
 
 help:
 	@echo "setup db-up db-down migrate test lint typecheck check-spec"
-	@echo "check-contract check-prod-build run-api run-web register-status ci"
+	@echo "check-contract check-prod-build check-safety-mutex run-api run-web register-status ci"
 	@echo "setup-backend ci-backend"
 	@echo "web-setup web-lint web-typecheck web-test web-build ci-web"
 	@echo "web-api-types web-api-types-check web-browsers web-browser-test"
@@ -154,7 +154,10 @@ ci: ci-backend ci-web
 ## CI's backend job (.github/workflows/ci.yml) runs `make setup-backend`,
 ## `make db-up` and `make migrate`, then this target, then uploads the run
 ## records and runs `make db-down`.
-ci-backend: check-spec lint typecheck check-contract test check-prod-build
+check-safety-mutex:
+	cd $(BACKEND) && uv run python scripts/check_safety_mutex.py
+
+ci-backend: check-safety-mutex check-spec lint typecheck check-contract test check-prod-build
 
 ## CI's web job installs Node from web/.nvmrc, runs `make web-setup`, then
 ## this target.

@@ -74,17 +74,20 @@ def _line(item: Entry) -> bytes:
     return hashlib.sha256(payload).hexdigest().encode() + b" " + payload + b"\n"
 
 
-def _read(line: bytes) -> Entry | None:
+def _read(line: bytes) -> tuple[Entry | None, bool]:
+    """Only a final, unterminated line may need separator repair."""
     digest, _, payload = line.removesuffix(b"\n").partition(b" ")
+    repair = not line.endswith(b"\n")
+    if repair and digest == hashlib.sha256(payload[:-1]).hexdigest().encode():
+        # One damaged byte instead of LF. Still require a valid record below.
+        payload = payload[:-1]
     if digest != hashlib.sha256(payload).hexdigest().encode():
         # A missing separator can join two records. Never compact away a valid suffix.
         if b"}" in payload and b' {"' in payload:
             raise ValueError("queue_framing")
-        return None
-    if not line.endswith(b"\n"):
-        raise ValueError("queue_framing")
+        return None, False
     try:
-        return Entry.model_validate_json(payload)
+        return Entry.model_validate_json(payload), repair
     except ValidationError:
         # A rollback may encounter a newer format. Preserve the complete file.
         raise ValueError("queue_format_unknown") from None
@@ -112,17 +115,19 @@ class Queue:
         self._cutoff: int | None = None
         self._failed = False
         self.corrupt = 0
+        self.repaired = 0
         self._temp.unlink(missing_ok=True)
         self.path.touch(mode=0o600, exist_ok=True)
         _sync_directory(root)
         with self.path.open("rb") as stream:
             for line in stream:
-                item = _read(line)
+                item, repaired = _read(line)
+                self.repaired += int(repaired)
                 if item is None:
                     self.corrupt += 1
                 else:
                     self._items.setdefault(item.identity, item)
-        if self.corrupt:
+        if self.corrupt or self.repaired:
             self._rewrite(self._items)
 
     def _check(self) -> None:
@@ -202,7 +207,8 @@ class Queue:
             raise ValueError("invalid ages")
         with self._lock:
             self._check()
-            if self._cutoff is not None and now - max_age < self._cutoff:
+            # Allow one clock tick of jitter without moving the cutoff backwards.
+            if self._cutoff is not None and now - max_age < self._cutoff - 1:
                 raise ValueError("queue_clock_rollback")
             alerts = []
             expired = []
