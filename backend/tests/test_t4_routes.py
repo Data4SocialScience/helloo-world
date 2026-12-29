@@ -26,6 +26,7 @@ def test_F07_AC04_linked_template_blocks_late_contribution():
     with connect() as db:
         a, _ = provision(db, "author")
         x, _ = provision(db, "clinical_reviewer", "author")
+        y, _ = provision(db, "clinical_reviewer")
         vid = uuid4()
         with transaction(db, "migrator"):
             db.execute(
@@ -42,12 +43,27 @@ def test_F07_AC04_linked_template_blocks_late_contribution():
                 0,
                 dict(kind="goal_template", placeholder=False, synthetic=False, fields=fields),
             )
+            bind(db, x)
+            review(db, vid, "edit", 1, dict(fields=fields | {"criteria": "fixture one"}))
+            bind(db, a)
             card = draft(db)
             card["fields"]["goal_template_version_id"] = str(vid)
-            transfer(db, card)
+            linked = transfer(db, card)
             bind(db, x)
             with rejected(db, CHECK, reason="asset_in_use"):
-                review(db, vid, "edit", 1, dict(fields=fields | {"criteria": "fixture two"}))
+                review(db, vid, "edit", 2, dict(fields=fields | {"criteria": "fixture two"}))
+            bind(db, a)
+            review(db, vid, "submit", 2)
+            bind(db, y)
+            review(db, vid, "approve", 3)
+            bind(db, a)
+            move(db, linked, "submit")
+            bind(db, x)
+            with rejected(db, DENIED):
+                move(db, linked, "approve", review_date=DUE)
+            issue = hold(db, linked)
+            with rejected(db, DENIED):
+                hold(db, linked, lift=issue)
 
 
 def successor(db, v, a, r):
@@ -128,7 +144,11 @@ def test_F07_AC21_disclosure_only_stop():
         parent = db.execute("SELECT card FROM content.card_version WHERE id=%s", (v,)).fetchone()[0]
         with transaction(db, STAFF):
             bind(db, independent)
+            with rejected(db, CHECK):
+                db.execute("SELECT content.stop_card_rights(%s,'  ')", (parent,))
             first = stop(db, parent)
+            with rejected(db, DENIED):
+                db.execute("SELECT proof_ref FROM content.resolution")
             assert blocked(db, v)
             assert db.execute(
                 "SELECT actor,reason FROM content.serving_restriction WHERE id=%s", (first,)
@@ -145,6 +165,10 @@ def test_F07_AC21_disclosure_only_stop():
             assert blocked(db, other)
             second = stop(db, parent)
         with transaction(db, "migrator"):
+            with rejected(db, CHECK):
+                db.execute(
+                    "SELECT content.clear_card_rights(%s,current_date,'','fixture')", (first,)
+                )
             release(db, first)
         assert blocked(db, v)
         with transaction(db, "migrator"):
@@ -279,7 +303,13 @@ def test_F07_AC21_no_unscoped_backdated_clearance():
                     ),
                 ),
             )
-            dependency(db, "rights", restriction(source))
+            decision = restriction(source)
+            dependency(db, "rights", decision)
+        with transaction(db, "migrator"), rejected(db, STALE):
+            db.execute(
+                """SELECT content.clear_rights(%s,DATE '2001-01-01','proof','fixture',%s)""",
+                (source, decision["id"]),
+            )
         with transaction(db, "migrator"), rejected(db, STALE):
             db.execute(
                 "SELECT content.clear_rights(%s,DATE '2001-01-01','proof','fixture')", (source,)
@@ -319,3 +349,60 @@ def test_F07_AC19_expiry_locks_all_parents_before_any_version():
             ).fetchone()
         assert task.result(timeout=5) == (2,)
         assert free == (True,)
+
+
+def test_F07_AC21_source_stop_races_publication():
+    from tests.test_t4_rights import SEARCH as imported_search
+    from tests.test_t4_rights import clear
+
+    with connect() as db:
+        a, _ = provision(db, "author", "publisher")
+        r, _ = provision(db, "clinical_reviewer")
+        src = str(uuid4())
+        with transaction(db, STAFF):
+            bind(db, a)
+            dependency(
+                db,
+                "source",
+                dict(
+                    id=src,
+                    external_key=src,
+                    fingerprint="11" * 32,
+                    capture_hash="22" * 32,
+                    metadata=dict(
+                        citation=LABEL, population=LABEL, limitations=LABEL, licence=LABEL
+                    ),
+                ),
+            )
+            first = restriction(src)
+            dependency(db, "rights", first)
+            card = draft(db)
+            card["fields"]["claims"][0].update(
+                uses_disclosure=False,
+                evidence=dict(source_version_id=src, passage=LABEL, location=LABEL),
+            )
+            v = transfer(db, card)
+            move(db, v, "submit")
+        with transaction(db, "migrator"):
+            clear(db, src, first["id"])
+        with transaction(db, STAFF):
+            bind(db, r)
+            move(db, v, "approve", review_date=DUE)
+            expected = guard(db, v)
+
+        def publish(conn):
+            bind(conn, a)
+            conn.execute(
+                "SELECT content.move_card(%s,%s)",
+                (Jsonb(dict(action="publish", expected=expected)), Jsonb(imported_search)),
+            )
+
+        with competing(db, STAFF, publish, STALE):
+            with transaction(db, STAFF):
+                bind(db, a)
+                dependency(db, "rights", restriction(src))
+        assert blocked(db, v)
+        with transaction(db, STAFF):
+            bind(db, a)
+            with rejected(db, CHECK):
+                move(db, v, "publish", imported_search)
