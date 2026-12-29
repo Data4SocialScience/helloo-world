@@ -244,9 +244,9 @@ CREATE TABLE content.receipt_line (
 );
 CREATE TABLE content.serving_restriction (
     id uuid PRIMARY KEY, card uuid NOT NULL REFERENCES content.card, origin text NOT NULL
-        CHECK (origin IN ('import','clinician','migration')), issue text, source_hash bytea,
+        CHECK (origin IN ('import','clinician','migration','external','rights')), issue text, source_hash bytea,
     reason text NOT NULL CHECK (btrim(reason)<>''), actor uuid REFERENCES content.staff,
-    CHECK ((origin='migration')=(actor IS NULL) AND (origin<>'migration' OR all_versions)),
+    CHECK ((origin IN ('migration','external'))=(actor IS NULL) AND (origin='clinician' OR all_versions)),
     placed_at timestamptz NOT NULL DEFAULT clock_timestamp(), all_versions boolean NOT NULL,
     UNIQUE (card,issue,source_hash), UNIQUE(id,card),
     CHECK (origin<>'import' OR (all_versions AND issue IS NOT NULL AND source_hash IS NOT NULL AND length(source_hash)=32))
@@ -319,6 +319,7 @@ CREATE TABLE content.review_approval (
     role text NOT NULL CHECK (role = 'clinical_reviewer'),
     review_date date NOT NULL,
     approved_at timestamptz NOT NULL,
+    predecessor_id uuid REFERENCES content.card_version,
     proposed_class text,
     changes_step boolean,
     PRIMARY KEY (card_version,cycle),
@@ -804,11 +805,14 @@ BEGIN
         THEN RAISE insufficient_privilege; END IF;
         IF due IS NULL OR due <= (clock_timestamp() AT TIME ZONE 'UTC')::date THEN RAISE check_violation; END IF;
         INSERT INTO content.review_approval(card_version,cycle,reviewer,role,review_date,approved_at,
-                                             proposed_class,changes_step)
-        VALUES (v.id,v.cycle,actor_id,'clinical_reviewer',due,decision_time,class,finding);
+                                             predecessor_id,proposed_class,changes_step)
+        VALUES (v.id,v.cycle,actor_id,'clinical_reviewer',due,decision_time,predecessor.id,class,finding);
         target_state := 'approved';
     ELSIF action = 'publish' THEN
         SELECT * INTO STRICT approval FROM content.review_approval WHERE (card_version,cycle) = (v.id,v.cycle);
+        IF approval.predecessor_id IS DISTINCT FROM predecessor.id THEN
+            RAISE serialization_failure USING MESSAGE='stale_version';
+        END IF;
         IF NOT content.valid_signer(approval.reviewer,(draft.fields->>'content_class')::integer)
         THEN RAISE insufficient_privilege; END IF;
         IF approval.review_date <= (clock_timestamp() AT TIME ZONE 'UTC')::date
@@ -1103,18 +1107,43 @@ BEGIN
     IF covered IS NULL THEN
         -- Preserve an independent, flag-only stop before projecting our own.
         INSERT INTO content.serving_restriction(id,card,origin,reason,all_versions)
-        SELECT gen_random_uuid(),parent,'migration',c.reason,true FROM content.card c
+        SELECT gen_random_uuid(),parent,'external',c.reason,true FROM content.card c
         WHERE c.id=parent AND c.serving_hold AND NOT EXISTS (
-            SELECT FROM content.serving_restriction h WHERE h.card=parent AND h.id<>hid AND h.all_versions
+            SELECT FROM content.serving_restriction h WHERE h.card=parent AND h.id<>hid AND h.all_versions AND h.origin<>'rights'
               AND NOT EXISTS (SELECT FROM content.resolution r WHERE r.restriction=h.id));
         UPDATE content.card SET serving_hold=true,reason=coalesce(reason,'review'),lifting_reviewer_id=NULL
-            WHERE id=parent;
+            WHERE id=parent AND NOT serving_hold;
     ELSE
-        INSERT INTO content.restriction_version SELECT hid,parent,unnest(covered);
+        IF (SELECT count(*) FROM content.card_version WHERE card=parent AND id=ANY(covered))
+            <> cardinality(covered) THEN RAISE check_violation; END IF;
+        -- Later versions only arise by copying within this identity. Keep
+        -- earlier siblings covered too when they share reviewed wording.
+        INSERT INTO content.restriction_version
+        SELECT hid,parent,dest.id FROM content.card_version dest
+        WHERE dest.card=parent AND EXISTS (
+            SELECT FROM content.card_version src WHERE src.id=ANY(covered)
+              AND (dest.version>=src.version OR EXISTS (
+                  SELECT FROM content.card_claim a JOIN content.card_claim b ON a.wording=b.wording
+                  WHERE (a.card_version,a.revision)=(src.id,src.snapshot_revision)
+                    AND (b.card_version,b.revision)=(dest.id,dest.snapshot_revision))));
     END IF;
     RETURN hid;
 END;
 $$;
+
+-- The normal projection only raises a false flag. A second positive
+-- write while it is raised is an independent cause, even for the same reason.
+CREATE FUNCTION content.preserve_external_hold() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+    INSERT INTO content.serving_restriction(id,card,origin,reason,all_versions)
+        VALUES(gen_random_uuid(),NEW.id,'external',NEW.reason,true);
+    RETURN NULL;
+END;
+$$;
+CREATE TRIGGER preserve_external_hold AFTER UPDATE OF serving_hold,reason ON content.card
+    FOR EACH ROW WHEN (OLD.serving_hold AND NEW.serving_hold)
+    EXECUTE FUNCTION content.preserve_external_hold();
 
 CREATE FUNCTION content.hold_card(expected jsonb, why text, covered uuid[], lift uuid, action text)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
@@ -1130,13 +1159,15 @@ BEGIN
         SELECT FROM content.serving_restriction h WHERE h.id=lift AND h.card=v.card AND
         (h.all_versions OR EXISTS(SELECT FROM content.restriction_version WHERE restriction=lift AND version=v.id))
     ) THEN
+        IF EXISTS (SELECT FROM content.serving_restriction WHERE id=lift AND origin='rights')
+        THEN RAISE insufficient_privilege; END IF;
         IF EXISTS(SELECT FROM content.contributor c JOIN content.card_version cv ON cv.id=c.card_version
             WHERE cv.card=v.card AND c.staff_id=who) THEN RAISE insufficient_privilege; END IF;
         hid:=lift;
         INSERT INTO content.resolution(restriction,actor,reason,reviewed_version,revision)
             VALUES(lift,who,why,v.id,v.revision);
         IF EXISTS (SELECT FROM content.serving_restriction WHERE id=lift AND all_versions)
-            AND NOT EXISTS(SELECT FROM content.serving_restriction h WHERE h.card=v.card AND h.all_versions
+            AND NOT EXISTS(SELECT FROM content.serving_restriction h WHERE h.card=v.card AND h.all_versions AND h.origin<>'rights'
               AND NOT EXISTS (SELECT FROM content.resolution r WHERE r.restriction=h.id)) THEN
             UPDATE content.card SET serving_hold=false,reason=NULL,lifting_reviewer_id=who WHERE id=v.card;
         END IF;
@@ -1260,6 +1291,14 @@ BEGIN
         target:='draft';
     ELSIF action_name='edit' AND old_record.state='draft' THEN
         IF body - 'fields'<>'{}' THEN RAISE check_violation; END IF;
+        -- Snapshot attachment takes FOR SHARE on this row. Wait before
+        -- reading references so a just-committed binding cannot be missed.
+        IF reg.kind='goal_template' THEN
+            PERFORM FROM content.asset WHERE id=vid FOR UPDATE;
+            IF EXISTS(SELECT FROM content.draft_revision
+                      WHERE (fields->>'goal_template_version_id')::uuid=vid)
+            THEN RAISE check_violation USING CONSTRAINT='asset_in_use'; END IF;
+        END IF;
         UPDATE content.asset SET hash=digest WHERE id=vid;
         target:='draft';
     ELSIF action_name='submit' AND old_record.state='draft' THEN

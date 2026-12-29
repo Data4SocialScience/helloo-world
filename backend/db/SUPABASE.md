@@ -60,7 +60,11 @@ its members to a minimum.
    failure. After inventory verification, populate the approved asset_registry
    (empty rejects all), provision one verified subject per human and test
    revocation. Only on written founder clearance use content.clear_rights as
-   migrator with source revision, date, private proof pointer and reason.
+   migrator with source revision, decision date, private proof pointer, reason
+   and the exact latest rights revision the founder reviewed. A stale decision
+   requires a new founder review. For an individual card stop, use
+   content.clear_card_rights with the specific stop ID, date, proof pointer
+   and reason. Never apply one decision to a second stop.
 3. **Extensions and runtime capabilities.**
    - Enable vector in extensions and grant USAGE on that schema to migrator,
      staff_runtime and app_runtime. The vector type belongs to `supabase_admin`

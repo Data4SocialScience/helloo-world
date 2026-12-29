@@ -13,7 +13,8 @@ info:
     On 29 Dec the founder confirmed independent hold resolution, current clinician
     authority at publication and immediate author rights stops with a reason.
     Only the database operator records founder clearance against written proof.
-    Copies inherit contributors and unresolved restrictions. Clinical findings
+    Implementation choices for testing follow. Copies inherit contributors
+    and unresolved restrictions. Clinical findings
     cannot be downgraded at publication. Import transfers a card key once across
     versions. Exact receipt replay remains available.
     Staff calls verify the same bearer token but never resolve a family.
@@ -1686,11 +1687,11 @@ components:
       required: [hold_id, origin, scope, versions, reason, placed_by, placed_at]
       properties:
         hold_id: { type: string, format: uuid }
-        origin: { type: string, enum: [import, clinician, migration] }
+        origin: { type: string, enum: [import, clinician, migration, external, rights] }
         scope: { type: string, enum: [all, versions] }
         versions: { type: array, items: { type: string, format: uuid } }
         reason: { type: string, minLength: 1 }
-        placed_by: { type: [string, 'null'], format: uuid, description: Null only for a migration hold. }
+        placed_by: { type: [string, 'null'], format: uuid, description: Null only for migration or independently recorded external flags. }
         placed_at: { type: string, format: date-time }
         lifted_by: { type: string, format: uuid }
         lifted_at: { type: string, format: date-time }
