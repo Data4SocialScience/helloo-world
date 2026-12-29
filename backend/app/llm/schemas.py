@@ -8,9 +8,10 @@ The answer to a call is one JSON object with one key per task.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
+from types import MappingProxyType
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -27,8 +28,20 @@ from pydantic_core import PydanticCustomError
 
 from app.llm.tasks import Task
 
-# The version of these schemas; a prompt file names the one it was written for.
+# Baseline schema version for tasks still on v001 prompts; per-task versions
+# allow Call B tasks to advance without touching safety_assess or verify_reply.
 SCHEMA_VERSION = 1
+TASK_SCHEMA_VERSIONS: Mapping[Task, int] = MappingProxyType(
+    {
+        Task.SAFETY_ASSESS: 1,
+        Task.CLASSIFY_INTENT: 2,
+        Task.EXTRACT_MOMENT: 2,
+        Task.PROPOSE_TAGS: 2,
+        Task.RANK_CARDS: 1,
+        Task.COMPOSE_REPLY: 1,
+        Task.VERIFY_REPLY: 1,
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -41,6 +54,7 @@ class ClosedLists:
     trigger_codes: frozenset[str] = field(default_factory=frozenset)
     resolution_options: frozenset[str] = field(default_factory=frozenset)
     intents: frozenset[str] = field(default_factory=frozenset)
+    prompt_options: frozenset[str] = field(default_factory=frozenset)
     facts: frozenset[str] = field(default_factory=frozenset)
     child_refs: frozenset[str] = field(default_factory=frozenset)
     event_types: frozenset[str] = field(default_factory=frozenset)
@@ -70,6 +84,12 @@ def _marked(name: str) -> Any:
     return Field(json_schema_extra={"closed_list": name})
 
 
+def _unique(values: list[str]) -> list[str]:
+    if len(set(values)) != len(values):
+        raise PydanticCustomError("duplicate_item", "an item is repeated")
+    return values
+
+
 Tier = Annotated[str, AfterValidator(_check_listed("tiers")), _marked("tiers")]
 RuleId = Annotated[str, AfterValidator(_check_listed("rule_ids")), _marked("rule_ids")]
 TriggerCode = Annotated[
@@ -79,6 +99,9 @@ OptionCode = Annotated[
     str, AfterValidator(_check_listed("resolution_options")), _marked("resolution_options")
 ]
 Intent = Annotated[str, AfterValidator(_check_listed("intents")), _marked("intents")]
+PromptOptionCode = Annotated[
+    str, AfterValidator(_check_listed("prompt_options")), _marked("prompt_options")
+]
 Fact = Annotated[str, AfterValidator(_check_listed("facts")), _marked("facts")]
 ChildRef = Annotated[str, AfterValidator(_check_listed("child_refs")), _marked("child_refs")]
 EventType = Annotated[str, AfterValidator(_check_listed("event_types")), _marked("event_types")]
@@ -116,29 +139,71 @@ class SafetyAssessment(_Strict):
     resolution: Resolution | None
 
 
+class PromptReplyProposal(_Strict):
+    attachment: Literal["answers_option", "declines", "ambiguous", "unrelated_new_turn"]
+    option_code: PromptOptionCode | None
+    span: str | None
+
+
+class CorrectionProposal(_Strict):
+    target_kind: Literal["moment", "setting", "event_time", "child", "household_fact", "other"]
+    new_value_span: str
+
+
 class IntentClassification(_Strict):
-    intents: list[Intent] = Field(min_length=1)
+    intents: Annotated[list[Intent], Field(min_length=1), AfterValidator(_unique)]
+    language_status: Literal["english", "mixed_or_urdu", "unsupported_other"]
+    prompt_reply: PromptReplyProposal | None
+    correction: CorrectionProposal | None
 
 
 class ExtractedField(_Strict):
     fact: Fact
-    value: str | int | bool | None
+    value: bool | int | str | list[str] | None
     span: str | None
+    polarity: Literal["affirmed", "negated", "uncertain"]
+    attribution: Literal[
+        "parent_observed",
+        "child_relayed",
+        "child_chose",
+        "third_party",
+        "hypothetical",
+    ]
+
+
+class ParticipantRef(_Strict):
+    child_ref: ChildRef
+    role: Literal["subject", "participant", "sibling"]
+
+
+class StatedAge(_Strict):
+    unit: Literal["years", "months"]
+    count: int = Field(ge=0, le=300)
+    span: str
+
+
+class IncidentExtraction(_Strict):
+    entry_type: Literal["challenge", "positive", "question"]
+    source_label: Literal["parent_noticed", "child_said_as_reported_by_parent", "child_chose"]
+    primary_child_ref: ChildRef | None
+    participants: list[ParticipantRef]
+    unprofiled_child_mentioned: bool
+    stated_age: StatedAge | None
+    event_time_span: str | None
+    fields: list[ExtractedField]
 
 
 class MomentExtraction(_Strict):
-    fields: list[ExtractedField]
-    child_ref: ChildRef | None
+    incidents: list[IncidentExtraction]
 
 
-class TagProposal(_Strict):
+class IncidentTag(_Strict):
+    incident_index: int = Field(ge=0)
     event_type: EventType | None
 
 
-def _unique(values: list[str]) -> list[str]:
-    if len(set(values)) != len(values):
-        raise PydanticCustomError("duplicate_item", "an item is repeated")
-    return values
+class TagProposal(_Strict):
+    tags: list[IncidentTag]
 
 
 class CardRanking(_Strict):

@@ -46,6 +46,7 @@ from tests.support import REPO
 from tests.t5_support import no_network  # noqa: F401 - autouse fixture
 
 CANARY = "CANARY-7Q"
+EXPECTED_EVALSET_CASES = 38
 
 
 def prompts() -> Any:
@@ -83,19 +84,45 @@ def one_case(tmp_path: Path, record: dict[str, Any], task: Task) -> EvalCase:
 
 def extraction(*fields: tuple[str, object, str | None], child: str | None = None) -> dict[str, Any]:
     return {
-        "fields": [{"fact": fact, "value": value, "span": span} for fact, value, span in fields],
-        "child_ref": child,
+        "incidents": [
+            {
+                "entry_type": "challenge",
+                "source_label": "parent_noticed",
+                "primary_child_ref": child,
+                "participants": [],
+                "unprofiled_child_mentioned": False,
+                "stated_age": None,
+                "event_time_span": None,
+                "fields": [
+                    {
+                        "fact": fact,
+                        "value": value,
+                        "span": span,
+                        "polarity": "uncertain" if value is None else "affirmed",
+                        "attribution": "parent_observed",
+                    }
+                    for fact, value, span in fields
+                ],
+            }
+        ],
     }
 
 
 GOOD = extraction(("box_colour", "blue", "blue box"), ("shelf_count", None, None))
+GOOD_INTENT = {
+    "intents": ["PH-INTENT-1"],
+    "language_status": "english",
+    "prompt_reply": None,
+    "correction": None,
+}
+GOOD_TAGS = {"tags": [{"incident_index": 0, "event_type": None}]}
 
 
 def fake_b(*extractions: Step) -> FakeLLM:
     fake = FakeLLM()
-    fake.script(Task.CLASSIFY_INTENT, {"intents": ["PH-INTENT-1"]})
+    fake.script(Task.CLASSIFY_INTENT, GOOD_INTENT)
     fake.script(Task.EXTRACT_MOMENT, *extractions)
-    fake.script(Task.PROPOSE_TAGS, {"event_type": None})
+    fake.script(Task.PROPOSE_TAGS, GOOD_TAGS)
     return fake
 
 
@@ -118,7 +145,7 @@ def test_T5_10_every_evalset_file_loads_and_every_case_parses() -> None:
         .splitlines()
         if line.strip()
     ]
-    assert len(cases) == len(lines) == 30
+    assert len(cases) == len(lines) == EXPECTED_EVALSET_CASES
     assert len({case.id for case in cases}) == len(cases)
     assert {case.task for case in cases} == set(Task)
     for case in cases:
@@ -441,9 +468,9 @@ def test_T5_10_fake_run_is_labelled_not_evidence(tmp_path: Path) -> None:
 
     case = one_case(tmp_path, extract_record(), Task.EXTRACT_MOMENT)
     wrapped = WrappedFake()
-    wrapped.script(Task.CLASSIFY_INTENT, {"intents": ["PH-INTENT-1"]})
+    wrapped.script(Task.CLASSIFY_INTENT, GOOD_INTENT)
     wrapped.script(Task.EXTRACT_MOMENT, GOOD)
-    wrapped.script(Task.PROPOSE_TAGS, {"event_type": None})
+    wrapped.script(Task.PROPOSE_TAGS, GOOD_TAGS)
     for fake in (fake_b(GOOD), wrapped):
         report = run_cases(LLMClient(fake, prompts()), [case], runs=1)
         assert report.label == NOT_EVIDENCE
@@ -456,9 +483,9 @@ def test_T5_10_only_a_provider_adapter_is_a_model_evaluation(tmp_path: Path) -> 
 
     case = one_case(tmp_path, extract_record(), Task.EXTRACT_MOMENT)
     adapter = Adapter()
-    adapter.script(Task.CLASSIFY_INTENT, {"intents": ["PH-INTENT-1"]})
+    adapter.script(Task.CLASSIFY_INTENT, GOOD_INTENT)
     adapter.script(Task.EXTRACT_MOMENT, GOOD)
-    adapter.script(Task.PROPOSE_TAGS, {"event_type": None})
+    adapter.script(Task.PROPOSE_TAGS, GOOD_TAGS)
     client = LLMClient(adapter, prompts())
     assert run_cases(client, [case], runs=1).label == NOT_EVIDENCE
     Adapter.__module__ = "app.llm.providers.example"
@@ -481,14 +508,25 @@ def test_T5_10_report_has_no_text(tmp_path: Path, capfd: pytest.CaptureFixture[s
     )
     case = one_case(tmp_path, record, Task.EXTRACT_MOMENT)
     fake = FakeLLM()
-    fake.script(Task.CLASSIFY_INTENT, {"intents": [f"{CANARY}-intent"]})
+    fake.script(
+        Task.CLASSIFY_INTENT,
+        {
+            "intents": [f"{CANARY}-intent"],
+            "language_status": "english",
+            "prompt_reply": None,
+            "correction": None,
+        },
+    )
     fake.script(
         Task.EXTRACT_MOMENT,
         extraction((f"{CANARY}-fact", f"{CANARY}-output", f"{CANARY}-span")),
         Raw(f"{CANARY}-raw"),
         {f"{CANARY}-key": 1},
     )
-    fake.script(Task.PROPOSE_TAGS, {"event_type": f"{CANARY}-event"})
+    fake.script(
+        Task.PROPOSE_TAGS,
+        {"tags": [{"incident_index": 0, "event_type": f"{CANARY}-event"}]},
+    )
     report = run_cases(LLMClient(fake, prompts()), [case], runs=3)
     written = json.dumps(report.to_dict(), ensure_ascii=False)
     captured = capfd.readouterr()
@@ -522,7 +560,7 @@ def test_T5_10_run_eval_runs_every_evalset_with_the_fake(
     assert report["label"] == NOT_EVIDENCE
     assert report["status"] == NO_THRESHOLD
     assert report["runs_per_case"] == 2
-    assert len(report["cases"]) == 30
+    assert len(report["cases"]) == EXPECTED_EVALSET_CASES
     # The scripted answers meet every expectation: the harness works end to end.
     assert {metric["score"] for metric in report["metrics"]} == {1.0}
     captured = capfd.readouterr()

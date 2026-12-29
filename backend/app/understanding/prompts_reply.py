@@ -7,7 +7,8 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from app.understanding.types import FactState, FactValue
+from app.understanding.spans import has_clipped_negation, locate_span
+from app.understanding.types import Declined, FactOrigin, FactState, FactValue, Known, Unclear
 
 
 @dataclass(frozen=True)
@@ -40,7 +41,7 @@ class TapReply:
 class FreeTextPromptProposal:
     attachment: Literal["answers_option", "declines", "ambiguous", "unrelated_new_turn"]
     option_code: str | None
-    span: str | None
+    span: str | None = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -70,4 +71,133 @@ def resolve_prompt_reply(
     free_text_proposal: FreeTextPromptProposal | None,
     message: str,
 ) -> PromptResolution:
-    raise NotImplementedError
+    if open_prompt is None:
+        if tap is not None:
+            return PromptResolution(status="invalid_or_expired_tap")
+        return PromptResolution(status="no_open_prompt")
+
+    if (
+        not open_prompt.is_open
+        or open_prompt.conversation_id != active_conversation_id
+        or now > open_prompt.expires_at
+    ):
+        if tap is not None or free_text_proposal is not None:
+            return PromptResolution(
+                status="invalid_or_expired_tap",
+                prompt_id=open_prompt.prompt_id,
+                fact_key=open_prompt.fact_key,
+            )
+        return PromptResolution(status="no_open_prompt")
+
+    if (
+        open_prompt.child_id is not None
+        and active_child_id is not None
+        and open_prompt.child_id != active_child_id
+    ):
+        return PromptResolution(
+            status="ignored_wrong_child",
+            prompt_id=open_prompt.prompt_id,
+            fact_key=open_prompt.fact_key,
+        )
+
+    options_by_code = {opt.code: opt for opt in open_prompt.options}
+    q_ver = open_prompt.question_version_id or open_prompt.prompt_id
+
+    if tap is not None:
+        if tap.prompt_id != open_prompt.prompt_id:
+            return PromptResolution(
+                status="invalid_or_expired_tap",
+                prompt_id=open_prompt.prompt_id,
+                fact_key=open_prompt.fact_key,
+            )
+        if tap.option_code == "declined":
+            return PromptResolution(
+                status="declined",
+                prompt_id=open_prompt.prompt_id,
+                fact_key=open_prompt.fact_key,
+                fact_state=Declined(open_prompt.prompt_id, q_ver),
+                selected_option_code="declined",
+            )
+        selected = options_by_code.get(tap.option_code)
+        if selected is None:
+            return PromptResolution(
+                status="invalid_or_expired_tap",
+                prompt_id=open_prompt.prompt_id,
+                fact_key=open_prompt.fact_key,
+            )
+        return PromptResolution(
+            status="answered",
+            prompt_id=open_prompt.prompt_id,
+            fact_key=open_prompt.fact_key,
+            fact_state=Known(
+                value=selected.value,
+                origin=FactOrigin.PROMPTED_TAP,
+                span=None,
+                question_version_id=open_prompt.question_version_id,
+                prompt_id=open_prompt.prompt_id,
+            ),
+            selected_option_code=selected.code,
+        )
+
+    if free_text_proposal is None:
+        return PromptResolution(status="no_open_prompt")
+
+    if free_text_proposal.attachment == "unrelated_new_turn":
+        return PromptResolution(
+            status="unrelated_new_turn",
+            prompt_id=open_prompt.prompt_id,
+            fact_key=open_prompt.fact_key,
+        )
+
+    verified_span = (
+        locate_span(free_text_proposal.span, message).span
+        if free_text_proposal.span is not None
+        else None
+    )
+
+    if free_text_proposal.attachment == "declines":
+        if verified_span is not None and not has_clipped_negation(message, verified_span):
+            return PromptResolution(
+                status="declined",
+                prompt_id=open_prompt.prompt_id,
+                fact_key=open_prompt.fact_key,
+                fact_state=Declined(open_prompt.prompt_id, q_ver),
+            )
+        return PromptResolution(
+            status="needs_confirmation",
+            prompt_id=open_prompt.prompt_id,
+            fact_key=open_prompt.fact_key,
+            fact_state=Unclear("ambiguous_prompt_reply", verified_span),
+        )
+
+    if free_text_proposal.attachment == "answers_option":
+        selected = (
+            options_by_code.get(free_text_proposal.option_code)
+            if free_text_proposal.option_code is not None
+            else None
+        )
+        if (
+            selected is not None
+            and verified_span is not None
+            and not has_clipped_negation(message, verified_span)
+        ):
+            return PromptResolution(
+                status="answered",
+                prompt_id=open_prompt.prompt_id,
+                fact_key=open_prompt.fact_key,
+                fact_state=Known(
+                    value=selected.value,
+                    origin=FactOrigin.PROMPTED_TEXT,
+                    span=verified_span,
+                    question_version_id=open_prompt.question_version_id,
+                    prompt_id=open_prompt.prompt_id,
+                ),
+                selected_option_code=selected.code,
+            )
+
+    return PromptResolution(
+        status="needs_confirmation",
+        prompt_id=open_prompt.prompt_id,
+        fact_key=open_prompt.fact_key,
+        fact_state=Unclear("ambiguous_prompt_reply", verified_span),
+    )

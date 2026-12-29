@@ -10,8 +10,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
+from types import MappingProxyType
 from typing import Literal
 from uuid import UUID
 
@@ -174,7 +175,7 @@ class IncidentFactMemory:
     facts: Mapping[str, FactState] = field(default_factory=dict, repr=False)
 
     def state_of(self, fact_key: str) -> FactState:
-        raise NotImplementedError
+        return self.facts.get(fact_key, Unknown("not_stated"))
 
     def merge_turn(
         self,
@@ -184,7 +185,36 @@ class IncidentFactMemory:
         active_incident_id: UUID,
         active_child_id: UUID,
     ) -> IncidentFactMemory:
-        raise NotImplementedError
+        same_scope = (
+            active_conversation_id,
+            active_incident_id,
+            active_child_id,
+        ) == (self.conversation_id, self.incident_id, self.child_id)
+        merged: dict[str, FactState] = dict(self.facts) if same_scope else {}
+
+        for key, incoming in turn_facts.items():
+            if isinstance(incoming, Unknown) and incoming.reason == "not_stated" and key in merged:
+                continue
+            existing = merged.get(key)
+            if isinstance(existing, Known) and existing.is_answered_question:
+                if isinstance(incoming, Known) and incoming.is_volunteered:
+                    if type(incoming.value) is type(existing.value) and (
+                        incoming.value == existing.value
+                    ):
+                        continue
+                    merged[key] = Contradicted("prior_answer_conflict")
+                    continue
+            if isinstance(existing, Declined):
+                if not (isinstance(incoming, Known) and incoming.is_answered_question):
+                    continue
+            merged[key] = incoming
+
+        return IncidentFactMemory(
+            conversation_id=active_conversation_id,
+            incident_id=active_incident_id,
+            child_id=active_child_id,
+            facts=MappingProxyType(merged),
+        )
 
 
 @dataclass(frozen=True)
@@ -195,12 +225,109 @@ class HouseholdFactRecord:
     confirmed_at: datetime = field(repr=False)
 
 
+def _strict_equals(left: object, right: object) -> bool:
+    if type(left) is bool or type(right) is bool:
+        return type(left) is bool and type(right) is bool and left is right
+    if type(left) is int and isinstance(right, (int, float)) and type(right) is not bool:
+        return left == right
+    return type(left) is type(right) and left == right
+
+
+def _evaluate_known_predicate(
+    value: FactValue,
+    operator: ConditionOperator,
+    target: str | int | float | bool | tuple[str, ...] | None,
+) -> bool:
+    if operator == "exists":
+        return True
+    if operator == "eq":
+        return _strict_equals(value, target)
+    if operator == "in":
+        if isinstance(target, tuple):
+            if isinstance(value, tuple):
+                return any(_strict_equals(item, allowed) for item in value for allowed in target)
+            return any(_strict_equals(value, allowed) for allowed in target)
+        if isinstance(value, tuple) and type(target) is str:
+            return target in value
+        return False
+    if operator == "gte":
+        if type(value) is int and isinstance(target, (int, float)) and type(target) is not bool:
+            return value >= target
+        return False
+    if operator == "lte":
+        if type(value) is int and isinstance(target, (int, float)) and type(target) is not bool:
+            return value <= target
+        return False
+    return False
+
+
+def _non_known_effect(
+    kind: ConditionKind,
+) -> Literal["hold_needs_question", "use_general_variant", "ignore_personalisation"]:
+    if kind == "safety_critical":
+        return "hold_needs_question"
+    if kind == "applicability":
+        return "use_general_variant"
+    return "ignore_personalisation"
+
+
 def evaluate_condition_fact(state: FactState, condition: CardConditionSpec) -> ConditionOutcome:
-    raise NotImplementedError
+    if not isinstance(state, Known):
+        return ConditionOutcome(
+            predicate=TriBool.UNKNOWN,
+            card_effect=_non_known_effect(condition.kind),
+            fact_origin=None,
+            volunteered_blocked_safety_unlock=False,
+        )
+
+    matched = _evaluate_known_predicate(state.value, condition.operator, condition.value)
+    raw_predicate = TriBool.TRUE if matched else TriBool.FALSE
+    would_exclude = matched if condition.exclusion else (not matched)
+
+    # DECISION_PENDING: D51 (29 Dec 2026 founder condition on Decision 6).
+    # A volunteered remark that raises concern counts immediately, while one that
+    # lowers concern never unlocks a safety-critical card hold.
+    if condition.kind == "safety_critical" and state.origin is FactOrigin.VOLUNTEERED:
+        if would_exclude:
+            return ConditionOutcome(
+                predicate=raw_predicate,
+                card_effect="exclude",
+                fact_origin=state.origin,
+                volunteered_blocked_safety_unlock=False,
+            )
+        return ConditionOutcome(
+            predicate=TriBool.UNKNOWN,
+            card_effect="hold_needs_question",
+            fact_origin=state.origin,
+            volunteered_blocked_safety_unlock=True,
+        )
+
+    if not would_exclude:
+        return ConditionOutcome(
+            predicate=raw_predicate,
+            card_effect="pass",
+            fact_origin=state.origin,
+            volunteered_blocked_safety_unlock=False,
+        )
+
+    if condition.kind == "personalisation":
+        failed_effect: Literal["exclude", "ignore_personalisation"] = "ignore_personalisation"
+    else:
+        failed_effect = "exclude"
+    return ConditionOutcome(
+        predicate=raw_predicate,
+        card_effect=failed_effect,
+        fact_origin=state.origin,
+        volunteered_blocked_safety_unlock=False,
+    )
 
 
 def may_ask_clarification(state: FactState, condition: CardConditionSpec) -> bool:
-    raise NotImplementedError
+    if isinstance(state, Declined):
+        return False
+    if isinstance(state, Known):
+        return evaluate_condition_fact(state, condition).volunteered_blocked_safety_unlock
+    return True
 
 
 def resolve_household_facts(
@@ -209,4 +336,30 @@ def resolve_household_facts(
     now: datetime,
     stale_after_days: int,
 ) -> dict[str, FactState]:
-    raise NotImplementedError
+    grouped: dict[str, list[HouseholdFactRecord]] = {}
+    for record in records:
+        grouped.setdefault(record.kind, []).append(record)
+
+    resolved: dict[str, FactState] = {}
+    max_age = timedelta(days=stale_after_days)
+    for kind, entries in grouped.items():
+        latest_by_reporter: dict[UUID, HouseholdFactRecord] = {}
+        for item in entries:
+            prev = latest_by_reporter.get(item.reporter_id)
+            if prev is None or item.confirmed_at >= prev.confirmed_at:
+                latest_by_reporter[item.reporter_id] = item
+
+        distinct_sets = {frozenset(item.values) for item in latest_by_reporter.values()}
+        if len(distinct_sets) > 1:
+            resolved[kind] = Contradicted("caregiver_conflict")
+            continue
+
+        newest = max(entries, key=lambda item: item.confirmed_at)
+        if now - newest.confirmed_at > max_age:
+            resolved[kind] = Unknown("stale_household")
+        else:
+            resolved[kind] = Known(
+                value=newest.values,
+                origin=FactOrigin.PROFILE_OR_HOUSEHOLD,
+            )
+    return resolved

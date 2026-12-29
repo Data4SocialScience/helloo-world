@@ -1,5 +1,6 @@
-"""The seven named tasks, the four calls that group them (TD section 5) and the
-provenance recorded for each task."""
+"""The seven named tasks, the calls that group them (TD section 5, including
+T7 time-pressured fast understanding and standalone deferred/rebuild tagging),
+and the provenance recorded for each task."""
 
 from __future__ import annotations
 
@@ -22,6 +23,8 @@ class Task(StrEnum):
 class Call(StrEnum):
     A = "A"
     B = "B"
+    B_FAST = "B_FAST"
+    TAGS = "TAGS"
     C = "C"
     D = "D"
 
@@ -30,6 +33,8 @@ CALL_TASKS: Mapping[Call, tuple[Task, ...]] = MappingProxyType(
     {
         Call.A: (Task.SAFETY_ASSESS,),
         Call.B: (Task.CLASSIFY_INTENT, Task.EXTRACT_MOMENT, Task.PROPOSE_TAGS),
+        Call.B_FAST: (Task.CLASSIFY_INTENT, Task.EXTRACT_MOMENT),
+        Call.TAGS: (Task.PROPOSE_TAGS,),
         Call.C: (Task.RANK_CARDS, Task.COMPOSE_REPLY),
         Call.D: (Task.VERIFY_REPLY, Task.SAFETY_ASSESS),
     }

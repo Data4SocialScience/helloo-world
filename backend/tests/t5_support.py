@@ -72,6 +72,7 @@ LISTS = ClosedLists(
     trigger_codes=frozenset({"trigger_1"}),
     resolution_options=frozenset({"option_1"}),
     intents=frozenset({"intent_1", "intent_2"}),
+    prompt_options=frozenset({"opt_1"}),
     facts=frozenset({"box_colour", "shelf_count"}),
     child_refs=frozenset({"child_1"}),
     event_types=frozenset({"event_1"}),
@@ -89,15 +90,42 @@ ANSWERS: Mapping[Task, dict[str, Any]] = {
         "needs_context": False,
         "resolution": {"option_code": "option_1", "span": "blue box"},
     },
-    Task.CLASSIFY_INTENT: {"intents": ["intent_1"]},
-    Task.EXTRACT_MOMENT: {
-        "fields": [
-            {"fact": "box_colour", "value": "blue", "span": "blue box"},
-            {"fact": "shelf_count", "value": None, "span": None},
-        ],
-        "child_ref": None,
+    Task.CLASSIFY_INTENT: {
+        "intents": ["intent_1"],
+        "language_status": "english",
+        "prompt_reply": None,
+        "correction": None,
     },
-    Task.PROPOSE_TAGS: {"event_type": "event_1"},
+    Task.EXTRACT_MOMENT: {
+        "incidents": [
+            {
+                "entry_type": "challenge",
+                "source_label": "parent_noticed",
+                "primary_child_ref": None,
+                "participants": [],
+                "unprofiled_child_mentioned": False,
+                "stated_age": None,
+                "event_time_span": None,
+                "fields": [
+                    {
+                        "fact": "box_colour",
+                        "value": "blue",
+                        "span": "blue box",
+                        "polarity": "affirmed",
+                        "attribution": "parent_observed",
+                    },
+                    {
+                        "fact": "shelf_count",
+                        "value": None,
+                        "span": None,
+                        "polarity": "uncertain",
+                        "attribution": "parent_observed",
+                    },
+                ],
+            }
+        ],
+    },
+    Task.PROPOSE_TAGS: {"tags": [{"incident_index": 0, "event_type": "event_1"}]},
     Task.RANK_CARDS: {"order": ["card_2", "card_1"]},
     Task.COMPOSE_REPLY: {
         "blocks": [
