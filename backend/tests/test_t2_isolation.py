@@ -269,6 +269,9 @@ ROLES = (
     "t2_purge",
     "sign_in_lookup",
     "supabase_auth_admin",
+    "staff_lookup",
+    "staff_provisioner",
+    "content_writer",
 )
 
 
