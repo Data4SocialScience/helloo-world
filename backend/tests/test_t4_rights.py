@@ -43,9 +43,11 @@ def restriction(source):
     )
 
 
-def clear(db, source):
+def clear(db, source, expected):
     return db.execute(
-        "SELECT content.clear_rights(%s,'2026-01-01','fixture-proof','fixture')", (source,)
+        "SELECT content.clear_rights(%s,(now() AT TIME ZONE 'UTC')::date,"
+        "'fixture-proof','fixture',%s)",
+        (source, expected),
     ).fetchone()[0]
 
 
@@ -97,20 +99,21 @@ def test_F07_AC21_M2_clear_publish_restrict(route):
             with rejected(db, CHECK):
                 move(db, version, "approve", review_date=DUE)
         with transaction(db, "migrator"):
-            clearance = clear(db, source)
+            clearance = clear(db, source, first["id"])
         with transaction(db, STAFF):
             bind(db, reviewer)
             assert db.execute("SELECT content.blocked(%s)", (version,)).fetchone() == (False,)
             move(db, version, "approve", review_date=DUE)
             bind(db, author)
             # A later restriction invalidates even the already-approved version.
-            dependency(db, "rights", restriction(source))
+            newer = restriction(source)
+            dependency(db, "rights", newer)
             with rejected(db, CHECK):
                 move(db, version, "publish", SEARCH)
         with transaction(db, "migrator"):
             with rejected(db, CHECK):
                 db.execute("SELECT content.clear_rights(%s,current_date,'','fixture')", (source,))
-            clear(db, source)
+            clear(db, source, newer["id"])
         with transaction(db, STAFF):
             bind(db, author)
             move(db, version, "publish", SEARCH)
@@ -118,7 +121,7 @@ def test_F07_AC21_M2_clear_publish_restrict(route):
             with rejected(db, DENIED):
                 db.execute("SELECT proof_ref FROM content.rights_revision")
             with rejected(db, DENIED):
-                clear(db, source)
+                clear(db, source, newer["id"])
             stop = restriction(source)
             dependency(db, "rights", stop)
             assert db.execute("SELECT content.blocked(%s)", (version,)).fetchone() == (True,)
@@ -138,7 +141,12 @@ def test_F07_AC21_M2_clear_publish_restrict(route):
             """SELECT actor,decision_date::text,proof_ref,reason
                 FROM content.rights_revision WHERE id=%s""",
             (clearance,),
-        ).fetchone() == (None, "2026-01-01", "fixture-proof", "fixture")
+        ).fetchone() == (
+            None,
+            db.execute("SELECT (now() AT TIME ZONE 'UTC')::date::text").fetchone()[0],
+            "fixture-proof",
+            "fixture",
+        )
         assert db.execute(
             """SELECT count(*) FROM content.reconciliation_request
                 WHERE version=%s AND cause='rights'""",
