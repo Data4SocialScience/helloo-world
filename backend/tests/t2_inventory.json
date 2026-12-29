@@ -94,6 +94,21 @@
    "owner": "migrator",
    "security_definer": false
   },
+  "content.author_impact(uuid)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "staff_runtime EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "staff_runtime",
+    "content_writer"
+   ],
+   "owner": "content_writer",
+   "security_definer": true
+  },
   "content.blocked(uuid)": {
    "acl": [
     "app_runtime EXECUTE",
@@ -196,6 +211,21 @@
    "security_definer": true
   },
   "content.create_card(jsonb,bytea)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "staff_runtime EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "staff_runtime",
+    "content_writer"
+   ],
+   "owner": "content_writer",
+   "security_definer": true
+  },
+  "content.current_signer_valid(uuid)": {
    "acl": [
     "content_writer EXECUTE",
     "staff_runtime EXECUTE"
@@ -603,6 +633,21 @@
     "staff_lookup"
    ],
    "owner": "staff_lookup",
+   "security_definer": true
+  },
+  "content.start_item(text,uuid,jsonb,bytea,bytea)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "staff_runtime EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "staff_runtime",
+    "content_writer"
+   ],
+   "owner": "content_writer",
    "security_definer": true
   },
   "content.stop_card_rights(uuid,text)": {
@@ -2100,6 +2145,57 @@
    "triggers": [
     "CREATE TRIGGER immutable_contributor BEFORE DELETE OR UPDATE ON content.contributor FOR EACH ROW EXECUTE FUNCTION content.immutable_card_record()"
    ]
+  },
+  "content.creation_receipt": {
+   "column_grants": [
+    "created_at staff_runtime SELECT",
+    "request_id staff_runtime SELECT",
+    "resource staff_runtime SELECT",
+    "version_id staff_runtime SELECT"
+   ],
+   "columns": [
+    "author uuid not null",
+    "request_id uuid not null",
+    "resource text not null",
+    "request_hash bytea not null",
+    "payload_hash bytea not null",
+    "version_id uuid not null",
+    "created_at timestamp with time zone not null default clock_timestamp()"
+   ],
+   "constraints": [
+    "creation_receipt_author_fkey: FOREIGN KEY (author) REFERENCES content.staff(id)",
+    "creation_receipt_payload_hash_check: CHECK ((length(payload_hash) = 32))",
+    "creation_receipt_pkey: PRIMARY KEY (author, request_id)",
+    "creation_receipt_request_hash_check: CHECK ((length(request_hash) = 32))",
+    "creation_receipt_resource_check: CHECK ((resource = ANY (ARRAY['card'::text, 'asset'::text])))",
+    "creation_receipt_version_id_fkey: FOREIGN KEY (version_id) REFERENCES content.asset(id)",
+    "creation_receipt_version_id_key: UNIQUE (version_id)"
+   ],
+   "grants": [
+    "content_writer INSERT",
+    "content_writer SELECT",
+    "migrator DELETE",
+    "migrator INSERT",
+    "migrator MAINTAIN",
+    "migrator REFERENCES",
+    "migrator SELECT",
+    "migrator TRIGGER",
+    "migrator TRUNCATE",
+    "migrator UPDATE"
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX creation_receipt_pkey ON content.creation_receipt USING btree (author, request_id)",
+    "CREATE UNIQUE INDEX creation_receipt_version_id_key ON content.creation_receipt USING btree (version_id)"
+   ],
+   "policies": [
+    "creator PERMISSIVE SELECT to {staff_runtime} using (author = content.actor('author'::text)) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
+   ],
+   "rls": [
+    true,
+    true
+   ],
+   "triggers": []
   },
   "content.draft_revision": {
    "column_grants": [

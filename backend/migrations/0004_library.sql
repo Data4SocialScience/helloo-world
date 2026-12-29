@@ -308,3 +308,80 @@ END;
 $$;
 SET LOCAL ROLE migrator;
 REVOKE CREATE ON SCHEMA content FROM content_writer;
+
+-- A receipt identifies a creation, never a subsequent edit. Exact retry
+-- precedes copy/successor validation, even if the original has moved on.
+CREATE TABLE content.creation_receipt (
+    author uuid NOT NULL REFERENCES content.staff(id),
+    request_id uuid NOT NULL,
+    resource text NOT NULL CHECK (resource IN ('card','asset')),
+    request_hash bytea NOT NULL CHECK (length(request_hash)=32),
+    payload_hash bytea NOT NULL CHECK (length(payload_hash)=32),
+    version_id uuid NOT NULL UNIQUE REFERENCES content.asset(id),
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY(author,request_id)
+);
+ALTER TABLE content.creation_receipt ENABLE ROW LEVEL SECURITY;
+ALTER TABLE content.creation_receipt FORCE ROW LEVEL SECURITY;
+CREATE POLICY writer ON content.creation_receipt TO content_writer USING(true) WITH CHECK(true);
+CREATE POLICY creator ON content.creation_receipt FOR SELECT TO staff_runtime
+    USING (author=content.actor('author'));
+GRANT SELECT,INSERT ON content.creation_receipt TO content_writer;
+GRANT SELECT(request_id,resource,version_id,created_at) ON content.creation_receipt TO staff_runtime;
+
+CREATE FUNCTION content.start_item(kind text, client_id uuid, payload jsonb,
+                                   fingerprint bytea, digest bytea) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE who uuid:=content.actor('author'); prior content.creation_receipt; vid uuid;
+    exact bytea:=sha256(convert_to(payload::text,'UTF8'));
+BEGIN
+    PERFORM pg_advisory_xact_lock(70409,hashtext(who::text||client_id::text));
+    SELECT * INTO prior FROM content.creation_receipt
+        WHERE author=who AND request_id=client_id;
+    IF FOUND THEN
+        IF (prior.resource,prior.request_hash,prior.payload_hash) IS DISTINCT FROM
+           (kind,fingerprint,exact) THEN RAISE unique_violation USING MESSAGE='id_reused'; END IF;
+        RETURN prior.version_id;
+    END IF;
+    IF kind='card' THEN
+        vid:=content.create_card(payload,digest);
+    ELSIF kind='asset' THEN
+        vid:=gen_random_uuid();
+        PERFORM content.review_asset(vid,'create',0,NULL,payload,digest);
+    ELSE RAISE check_violation;
+    END IF;
+    INSERT INTO content.creation_receipt(author,request_id,resource,request_hash,payload_hash,version_id)
+        VALUES(who,client_id,kind,fingerprint,exact,vid);
+    RETURN vid;
+END;
+$$;
+
+-- No arbitrary staff ID argument and no roster read privilege.
+CREATE FUNCTION content.current_signer_valid(vid uuid) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+    PERFORM content.actor();
+    RETURN EXISTS (
+        SELECT FROM content.card_version v
+        JOIN content.review_approval a ON (a.card_version,a.cycle)=(v.id,v.cycle)
+        JOIN content.draft_revision d ON (d.card_version,d.revision)=(v.id,v.snapshot_revision)
+        WHERE v.id=vid AND v.lifecycle IN ('approved','published')
+          AND a.reviewer=v.reviewer_id AND content.valid_signer(a.reviewer,(d.fields->>'content_class')::int));
+END;
+$$;
+
+CREATE FUNCTION content.author_impact(src uuid)
+RETURNS TABLE(version_id uuid, original_id uuid, via text)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+BEGIN
+    PERFORM content.actor('author');
+    RETURN QUERY SELECT i.version_id,i.original_id,i.via FROM content.source_impact(src) i;
+END;
+$$;
+GRANT EXECUTE ON FUNCTION content.start_item(text,uuid,jsonb,bytea,bytea),
+    content.current_signer_valid(uuid),content.author_impact(uuid) TO staff_runtime;
+GRANT CREATE ON SCHEMA content TO content_writer;
+ALTER FUNCTION content.start_item(text,uuid,jsonb,bytea,bytea) OWNER TO content_writer;
+ALTER FUNCTION content.current_signer_valid(uuid) OWNER TO content_writer;
+ALTER FUNCTION content.author_impact(uuid) OWNER TO content_writer;
+REVOKE CREATE ON SCHEMA content FROM content_writer;
