@@ -16,13 +16,16 @@ MatchKind = Literal[
     "not_found",
     "empty",
     "cuts_cluster_or_word",
+    "case_folded",
 ]
 
 _ZWNJ = "\u200c"
 _ZWJ = "\u200d"
 
 _CLAUSE_SPLIT = frozenset(".!?,;:\u061f\u06d4\u060c\u061b\n")
-_WORD_RE = re.compile(r"[^\s.!?,;:\u061f\u06d4\u060c\u061b\"'()\[\]]+")
+# An apostrophe inside a word belongs to it, so "didn't" stays one negation.
+_LETTERS = r"[^\s.!?,;:\u061f\u06d4\u060c\u061b\"'()\[\]]+"
+_WORD_RE = re.compile(rf"{_LETTERS}(?:'{_LETTERS})*")
 
 _ENGLISH_PRE_NEGATIONS = frozenset(
     {
@@ -33,7 +36,6 @@ _ENGLISH_PRE_NEGATIONS = frozenset(
         "neither",
         "none",
         "nowhere",
-        "without",
         "dont",
         "don't",
         "don\u2019t",
@@ -90,7 +92,7 @@ _POST_NEGATION_TOKENS = frozenset(
     }
 )
 
-_ALL_NEGATION_WORDS = _ENGLISH_PRE_NEGATIONS | _URDU_PRE_NEGATIONS | frozenset({"no"})
+_ALL_NEGATION_WORDS = _ENGLISH_PRE_NEGATIONS | _URDU_PRE_NEGATIONS | frozenset({"no", "without"})
 
 _CLAUSE_CONJUNCTIONS = frozenset(
     {
@@ -351,6 +353,17 @@ def locate_span(span: str, message: str) -> SpanLocation:
             saw_cut = True
         at = nfc_msg.find(nfc_span, at + 1)
 
+    # Only capitals differ. Skipped where lowering would move the offsets.
+    low_msg, low_span = message.lower(), span.lower()
+    if len(low_msg) == len(message) and len(low_span) == len(span):
+        at = low_msg.find(low_span)
+        while at >= 0:
+            end = at + len(span)
+            if not _cuts_boundary(message, at) and not _cuts_boundary(message, end):
+                return SpanLocation(SpanRange(at, end), "case_folded")
+            saw_cut = True
+            at = low_msg.find(low_span, at + 1)
+
     return SpanLocation(None, "cuts_cluster_or_word" if saw_cut else "not_found")
 
 
@@ -435,7 +448,7 @@ def has_clipped_negation(message: str, span: SpanRange) -> bool:
 
     # 2. English determiner "no" within 2 preceding tokens ("no harm", "no visible hurt"),
     #    never across an earlier separate noun ("no nap today tantrum at home"):
-    if "no" in before_window[-2:]:
+    if "no" in before_window[-2:] or "without" in before_window[-2:]:
         return True
 
     # 3. Urdu / Roman Urdu pre-negation: governs either an embedded complementizer
@@ -499,6 +512,56 @@ def has_wish_or_hearsay(message: str, span: SpanRange) -> bool:
     if "if only" in joined:
         return True
     return any(tok in _HEARSAY_WORDS for tok in sub_before)
+
+
+_BEFORE_PLACE = frozenset({"at", "in", "on", "to", "the", "a", "my", "our", "his", "her", "their"})
+_AFTER_NEGATED_PLACE = frozenset(
+    {
+        "tha",
+        "thi",
+        "the",
+        "hai",
+        "hain",
+        "balke",
+        "\u062a\u06be\u0627",
+        "\u062a\u06be\u06cc",
+        "\u062a\u06be\u06d2",
+        "\u06c1\u06d2",
+        "\u06c1\u06cc\u06ba",
+        "\u0628\u0644\u06a9\u06c1",
+    }
+)
+
+
+def has_adjacent_hedge_or_wish(message: str, span: SpanRange) -> bool:
+    """For ordinary facts: a hedge beside the quoted words, or a wish about them."""
+    clause_start, clause_end = _clause_bounds(message, span)
+    before = _trim_before_at_subclause(_tokens(message[clause_start : span.start]))
+    inside = _tokens(message[span.start : span.end])
+    after = _trim_after_at_subclause(_tokens(message[span.end : clause_end]))
+    if any(tok in _HEDGE_WORDS for tok in before[-2:] + inside + after[:1]):
+        return True
+    return any(tok in _WISH_WORDS for tok in before + inside + after)
+
+
+def has_adjacent_place_negation(message: str, span: SpanRange) -> bool:
+    """For closed-list ordinary facts: only a negation touching the quoted words.
+
+    "not at home" and "ghar par nahi tha" deny the place; "did not eat at home"
+    and "ghar par nahi khata" do not.
+    """
+    clause_start, clause_end = _clause_bounds(message, span)
+    before = _tokens(message[clause_start : span.start])
+    while before and before[-1] in _BEFORE_PLACE:
+        before.pop()
+    if before and _is_english_pre_negation(before[-1]):
+        return True
+    after = _tokens(message[span.end : clause_end])
+    return (
+        bool(after)
+        and after[0] in _POST_NEGATION_TOKENS
+        and (len(after) == 1 or after[1] in _AFTER_NEGATED_PLACE)
+    )
 
 
 def is_unanchored_single_token(message: str, span: SpanRange) -> bool:

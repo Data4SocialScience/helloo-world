@@ -11,8 +11,6 @@ The same script measured the code before and after the second round of fixes,
 so it uses newer fields only when the code has them.
 """
 
-# ruff: noqa: T201
-
 from __future__ import annotations
 
 import asyncio
@@ -110,9 +108,7 @@ def _field(fact: str, value: Any, span: Any, polarity: str, attribution: str) ->
 
 def reading(record: dict[str, Any], profile: str) -> tuple[list[dict[str, Any]], str]:
     fields = [
-        _field(
-            f["fact"], f.get("value", f["span"]), f["span"], "affirmed", "parent_observed"
-        )
+        _field(f["fact"], f.get("value", f["span"]), f["span"], "affirmed", "parent_observed")
         for f in record["facts"]
     ]
     harm = record["harm"]
@@ -229,9 +225,7 @@ def _tap_no(svc: UnderstandingService, child: Any, memory: Any) -> Any:
         expires_at=NOW + timedelta(hours=1),
         safety_critical=True,
     )
-    turn = _turn(
-        "", child, memory, open_prompt=prompt, tap=TapReply(PROMPT_ID, "opt_no")
-    )
+    turn = _turn("", child, memory, open_prompt=prompt, tap=TapReply(PROMPT_ID, "opt_no"))
     result = _run(svc, turn)
     assert result.prompt_resolution.status == "answered"
     return result.updated_incident_memory

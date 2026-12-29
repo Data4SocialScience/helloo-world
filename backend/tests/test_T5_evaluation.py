@@ -112,6 +112,7 @@ GOOD = extraction(("box_colour", "blue", "blue box"), ("shelf_count", None, None
 GOOD_INTENT = {
     "intents": ["PH-INTENT-1"],
     "language_status": "english",
+    "harm_mention": "none",
     "prompt_reply": None,
     "correction": None,
 }
@@ -513,6 +514,7 @@ def test_T5_10_report_has_no_text(tmp_path: Path, capfd: pytest.CaptureFixture[s
         {
             "intents": [f"{CANARY}-intent"],
             "language_status": "english",
+            "harm_mention": "none",
             "prompt_reply": None,
             "correction": None,
         },

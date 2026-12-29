@@ -17,11 +17,13 @@ from app.understanding.types import (
     Known,
     SafetyClearance,
     SpanRange,
+    StandingAnswers,
     TriBool,
     Unclear,
     Unknown,
     evaluate_condition_fact,
     may_ask_clarification,
+    may_offer_correction,
     merge_fact_states,
 )
 
@@ -37,10 +39,12 @@ __all__ = [
     "Known",
     "SafetyClearance",
     "SpanRange",
+    "StandingAnswers",
     "TriBool",
     "Unclear",
     "Unknown",
     "evaluate_condition_fact",
     "may_ask_clarification",
+    "may_offer_correction",
     "merge_fact_states",
 ]

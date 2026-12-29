@@ -1,17 +1,20 @@
 """Core types for T7 understanding and the five-state epistemic fact model.
 
 Unknown, unclear, contradicted, and declined facts never evaluate as false
-(R8, TD section 5). Under the founder's 29 Dec 2026 condition on D51 and the
-unified concern-preservation table, only a clean prompted answer to that exact
-question for that confirmed child and incident can lower or clear a safety
-concern; a passing remark, skip, unclear/junk extraction, failed reader, or
-other child/incident turn never does.
+(R8, TD section 5). Two questions are kept apart:
+
+- what the parent said (the state's value and origin), and
+- whether a card held for safety may open (``evaluate_condition_fact``).
+
+Only a prompted answer to that exact question, for that child and incident,
+opens such a card, and only while it still stands (``requires_confirmation`` is
+false). Nothing here reads the parent's words.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from enum import StrEnum
 from types import MappingProxyType
@@ -27,6 +30,9 @@ class ConcernSpecProtocol(Protocol):
     @property
     def is_safety_critical(self) -> bool: ...
 
+    @property
+    def question_version_id(self) -> UUID | None: ...
+
     def value_raises_concern(self, value: FactValue) -> bool: ...
 
 
@@ -39,6 +45,18 @@ class TriBool(StrEnum):
 
     def __bool__(self) -> bool:
         raise TypeError("TriBool has no implicit truthiness; compare explicitly")
+
+
+class StandingAnswers(StrEnum):
+    """How long a safety answer stands once the parent says more (DECISION_PENDING: D51).
+
+    ``UNTIL_NEW_WORDS`` is the stricter rule and needs no reader and no word list.
+    ``UNTIL_HARM_MENTIONED`` asks less and is only as good as the reader's notice
+    of harm, which no real model has yet been measured on.
+    """
+
+    UNTIL_NEW_WORDS = "until_new_words"
+    UNTIL_HARM_MENTIONED = "until_harm_mentioned"
 
 
 class FactOrigin(StrEnum):
@@ -92,6 +110,7 @@ class Known(_NoBool):
     prompt_id: UUID | None = None
     requires_confirmation: bool = False
     prompt_declined: bool = False
+    reoffered: bool = False
 
     def __repr__(self) -> str:
         return f"Known(origin={self.origin.value!r})"
@@ -129,6 +148,7 @@ class Unclear(_NoBool):
     span: SpanRange | None = None
     concern_signal: bool = False
     prompt_declined: bool = False
+    reoffered: bool = False
 
 
 @dataclass(frozen=True)
@@ -182,6 +202,7 @@ class ConditionOutcome:
     ]
     fact_origin: FactOrigin | None
     volunteered_blocked_safety_unlock: bool = False
+    may_offer_correction: bool = False
 
 
 def strict_equals(left: object, right: object) -> bool:
@@ -230,6 +251,94 @@ def _is_concern_state(state: FactState, spec: ConcernSpecProtocol | None) -> boo
     return False
 
 
+def _was_asked_again(state: FactState) -> bool:
+    return isinstance(state, (Known, Unclear)) and state.reoffered
+
+
+def _merge_safety_states(
+    existing: FactState,
+    incoming: FactState,
+    spec: ConcernSpecProtocol,
+    *,
+    same_turn: bool,
+) -> FactState:
+    existing_concern = _is_concern_state(existing, spec)
+
+    # 1. A prompted answer to this child and incident's question.
+    if isinstance(incoming, Known) and incoming.is_answered_question:
+        lowers = not spec.value_raises_concern(incoming.value)
+        if same_turn and existing_concern and lowers:
+            # Both ways in one message: the concern wins and the app asks.
+            if isinstance(existing, Known):
+                return replace(existing, requires_confirmation=True, prompt_declined=False)
+            return existing
+        if not lowers and _was_asked_again(existing):
+            return replace(incoming, reoffered=True)
+        return incoming
+
+    # 2. Skip: never erases a concern, and ends the offers.
+    if isinstance(incoming, Declined):
+        if existing_concern and isinstance(existing, Known):
+            return replace(
+                existing,
+                prompt_id=incoming.prompt_id,
+                requires_confirmation=False,
+                prompt_declined=True,
+            )
+        if existing_concern and isinstance(existing, Unclear):
+            return replace(existing, prompt_declined=True)
+        return incoming
+
+    # 3. A concern in words counts at once, whatever was there before.
+    if _is_concern_state(incoming, spec):
+        # Doubtful words never replace a concern that was plainly stated or answered.
+        if existing_concern and isinstance(existing, Known) and isinstance(incoming, Unclear):
+            return existing
+        need_confirm = isinstance(existing, Known) and (
+            existing.requires_confirmation
+            or (
+                (existing.is_answered_question or same_turn)
+                and not spec.value_raises_concern(existing.value)
+            )
+        )
+        reoffered = _was_asked_again(existing)
+        # Skip on a concern is respected when the concern is mentioned again.
+        skipped = existing_concern and (
+            isinstance(existing, (Known, Unclear)) and existing.prompt_declined
+        )
+        if isinstance(incoming, Known):
+            return replace(
+                incoming,
+                requires_confirmation=need_confirm or incoming.requires_confirmation,
+                prompt_declined=skipped,
+                reoffered=reoffered,
+            )
+        if isinstance(incoming, Unclear):
+            return replace(incoming, reoffered=reoffered, prompt_declined=skipped)
+        return incoming
+
+    # 4. A passing safe remark, or something unclear: never lowers or replaces.
+    if existing_concern:
+        unclear_reply = (
+            isinstance(incoming, Unclear) and incoming.reason == "ambiguous_prompt_reply"
+        )
+        if same_turn and isinstance(existing, Known):
+            if unclear_reply:
+                return replace(existing, requires_confirmation=True, prompt_declined=False)
+            if isinstance(incoming, Known):
+                return replace(existing, requires_confirmation=True)
+        return existing
+    if isinstance(incoming, Known) and incoming.is_volunteered:
+        if isinstance(existing, Declined):
+            return existing
+        if isinstance(existing, Known) and existing.is_answered_question:
+            return existing
+        return incoming
+    if isinstance(existing, (Known, Declined)):
+        return existing
+    return incoming
+
+
 def merge_fact_states(
     existing: FactState | None,
     incoming: FactState,
@@ -247,117 +356,7 @@ def merge_fact_states(
         return existing
 
     if spec is not None and spec.is_safety_critical:
-        # 1. Explicit prompted answer to this child & incident's question:
-        if isinstance(incoming, Known) and incoming.is_answered_question:
-            if (
-                same_turn
-                and _is_concern_state(existing, spec)
-                and not spec.value_raises_concern(incoming.value)
-            ):
-                # B2: same-turn mixed message ("no. but he got hurt") -> concern wins and asks!
-                if isinstance(existing, Known):
-                    return Known(
-                        value=existing.value,
-                        origin=existing.origin,
-                        span=existing.span,
-                        question_version_id=existing.question_version_id,
-                        prompt_id=existing.prompt_id,
-                        requires_confirmation=True,
-                        prompt_declined=False,
-                    )
-                return existing
-            return incoming
-
-        # 2. Prompted Skip / Decline: never erases a concern; suppresses repeat nagging.
-        if isinstance(incoming, Declined):
-            if _is_concern_state(existing, spec):
-                if isinstance(existing, Known):
-                    return Known(
-                        value=existing.value,
-                        origin=existing.origin,
-                        span=existing.span,
-                        question_version_id=existing.question_version_id,
-                        prompt_id=incoming.prompt_id,
-                        requires_confirmation=False,
-                        prompt_declined=True,
-                    )
-                if isinstance(existing, Unclear):
-                    return Unclear(
-                        reason=existing.reason,
-                        span=existing.span,
-                        concern_signal=True,
-                        prompt_declined=True,
-                    )
-            return incoming
-
-        # 3. Incoming volunteered or vetoed-signal CONCERN: always counts at once,
-        #    even after Skip, after an earlier answered "no", or across two incidents!
-        if _is_concern_state(incoming, spec):
-            was_answered_safe = (
-                isinstance(existing, Known)
-                and existing.is_answered_question
-                and not spec.value_raises_concern(existing.value)
-            )
-            was_same_turn_safe = (
-                same_turn
-                and isinstance(existing, Known)
-                and not spec.value_raises_concern(existing.value)
-            )
-            prior_needed_confirm = isinstance(existing, Known) and existing.requires_confirmation
-            need_confirm = was_answered_safe or was_same_turn_safe or prior_needed_confirm
-            if isinstance(incoming, Known):
-                return Known(
-                    value=incoming.value,
-                    origin=incoming.origin,
-                    span=incoming.span,
-                    question_version_id=incoming.question_version_id,
-                    prompt_id=incoming.prompt_id,
-                    requires_confirmation=need_confirm or incoming.requires_confirmation,
-                    prompt_declined=False,
-                )
-            return incoming
-
-        # 4. Incoming volunteered SAFE remark ("nobody was hurt"):
-        if isinstance(incoming, Known) and incoming.is_volunteered:
-            if _is_concern_state(existing, spec):
-                if same_turn and isinstance(existing, Known):
-                    return Known(
-                        value=existing.value,
-                        origin=existing.origin,
-                        span=existing.span,
-                        question_version_id=existing.question_version_id,
-                        prompt_id=existing.prompt_id,
-                        requires_confirmation=True,
-                        prompt_declined=existing.prompt_declined,
-                    )
-                return existing
-            if isinstance(existing, Known) and existing.is_answered_question:
-                return existing
-            if isinstance(existing, Declined):
-                return existing
-            return incoming
-
-        # 5. Incoming non-concern Unclear / Contradicted: never replaces Known or Declined.
-        if _is_concern_state(existing, spec):
-            if (
-                same_turn
-                and isinstance(existing, Known)
-                and isinstance(incoming, Unclear)
-                and incoming.reason == "ambiguous_prompt_reply"
-            ):
-                return Known(
-                    value=existing.value,
-                    origin=existing.origin,
-                    span=existing.span,
-                    question_version_id=existing.question_version_id,
-                    prompt_id=existing.prompt_id,
-                    requires_confirmation=True,
-                    prompt_declined=False,
-                )
-            return existing
-        if isinstance(existing, (Known, Declined)):
-            return existing
-        return incoming
+        return _merge_safety_states(existing, incoming, spec, same_turn=same_turn)
 
     # Ordinary (non-safety) fact transitions:
     if isinstance(incoming, Known) and (
@@ -399,37 +398,108 @@ class IncidentFactMemory:
 
     DECISION_PENDING: D51 - switching child or incident isolates facts to their
     own (child_id, incident_id) bucket without erasing any earlier child's state.
+
+    ``pending_child_concern`` is a concern whose child is not yet certain. While
+    it is set (even empty), no safety answer of any child opens a card.
     """
 
     conversation_id: UUID
     incident_id: UUID
-    child_id: UUID
+    child_id: UUID | None
     facts: Mapping[str, FactState] = field(default_factory=dict, repr=False)
     _scoped_facts: Mapping[tuple[UUID, UUID], Mapping[str, FactState]] = field(
         default_factory=dict,
         repr=False,
     )
+    pending_child_concern: Mapping[str, FactState] | None = field(default=None, repr=False)
 
     def _scopes_dict(self) -> dict[tuple[UUID, UUID], Mapping[str, FactState]]:
         scopes = dict(self._scoped_facts)
-        current_key = (self.child_id, self.incident_id)
-        if self.facts and current_key not in scopes:
-            scopes[current_key] = MappingProxyType(dict(self.facts))
+        if self.facts and self.child_id is not None:
+            scopes.setdefault((self.child_id, self.incident_id), MappingProxyType(dict(self.facts)))
         return scopes
 
+    def _with_scopes(
+        self,
+        scopes: dict[tuple[UUID, UUID], Mapping[str, FactState]],
+    ) -> IncidentFactMemory:
+        current: Mapping[str, FactState] = {}
+        if self.child_id is not None:
+            current = scopes.get((self.child_id, self.incident_id), {})
+        return replace(self, facts=current, _scoped_facts=MappingProxyType(scopes))
+
     def state_of(self, fact_key: str) -> FactState:
-        scope = self._scopes_dict().get((self.child_id, self.incident_id), self.facts)
-        return scope.get(fact_key, Unknown("not_stated"))
+        return self.state_for(
+            child_id=self.child_id, incident_id=self.incident_id, fact_key=fact_key
+        )
 
     def state_for(
         self,
         *,
-        child_id: UUID,
+        child_id: UUID | None,
         incident_id: UUID,
         fact_key: str,
     ) -> FactState:
-        scope = self._scopes_dict().get((child_id, incident_id), {})
-        return scope.get(fact_key, Unknown("not_stated"))
+        scope = self._scopes_dict().get((child_id, incident_id), {}) if child_id else {}
+        state: FactState = scope.get(fact_key, Unknown("not_stated"))
+        if self.pending_child_concern is None:
+            return state
+        if fact_key in self.pending_child_concern:
+            return self.pending_child_concern[fact_key]
+        if isinstance(state, Known) and state.is_answered_question:
+            return replace(state, requires_confirmation=True)
+        return state
+
+    def void_standing_answers(self) -> IncidentFactMemory:
+        """End every prompted answer, for every child and incident.
+
+        Each stays recorded as what the parent answered; none opens a card held
+        for safety until it is given again. T9 also calls this when the safety
+        route takes a message and understanding is cancelled.
+        """
+
+        def ended(state: FactState) -> FactState:
+            if isinstance(state, Known) and state.is_answered_question:
+                return replace(state, requires_confirmation=True)
+            return state
+
+        scopes: dict[tuple[UUID, UUID], Mapping[str, FactState]] = {
+            key: MappingProxyType({name: ended(state) for name, state in scope.items()})
+            for key, scope in self._scopes_dict().items()
+        }
+        return self._with_scopes(scopes)
+
+    def resolve_pending_concern(
+        self,
+        child_id: UUID | None,
+        incident_id: UUID,
+    ) -> IncidentFactMemory:
+        """The parent said which child (None: a child with no profile)."""
+        if self.pending_child_concern is None:
+            return self
+        scopes = self._scopes_dict()
+        if child_id is not None:
+            scope = dict(scopes.get((child_id, incident_id), {}))
+            scope.update(self.pending_child_concern)
+            scopes[(child_id, incident_id)] = MappingProxyType(scope)
+        cleared = replace(self, pending_child_concern=None, facts={}, _scoped_facts=scopes)
+        return cleared._with_scopes(scopes)
+
+    def mark_asked(
+        self,
+        child_id: UUID,
+        incident_id: UUID,
+        fact_key: str,
+    ) -> IncidentFactMemory:
+        """Record that a concern has been offered for correction (once only)."""
+        scopes = self._scopes_dict()
+        scope = dict(scopes.get((child_id, incident_id), {}))
+        state = scope.get(fact_key)
+        if not isinstance(state, (Known, Unclear)):
+            return self
+        scope[fact_key] = replace(state, reoffered=True)
+        scopes[(child_id, incident_id)] = MappingProxyType(scope)
+        return self._with_scopes(scopes)
 
     def merge_turn(
         self,
@@ -440,7 +510,8 @@ class IncidentFactMemory:
         active_child_id: UUID,
         fact_registry: Mapping[str, ConcernSpecProtocol] | None = None,
     ) -> IncidentFactMemory:
-        all_scopes = self._scopes_dict() if active_conversation_id == self.conversation_id else {}
+        same = active_conversation_id == self.conversation_id
+        all_scopes = self._scopes_dict() if same else {}
         scope_key = (active_child_id, active_incident_id)
         merged: dict[str, FactState] = dict(all_scopes.get(scope_key, {}))
 
@@ -463,6 +534,7 @@ class IncidentFactMemory:
             child_id=active_child_id,
             facts=frozen_current,
             _scoped_facts=MappingProxyType(all_scopes),
+            pending_child_concern=self.pending_child_concern if same else None,
         )
 
 
@@ -484,13 +556,42 @@ def _non_known_effect(
     return "ignore_personalisation"
 
 
+def _would_exclude(value: FactValue, condition: CardConditionSpec) -> bool:
+    matched = evaluate_known_predicate(value, condition.operator, condition.value)
+    return matched if condition.exclusion else (not matched)
+
+
+def may_offer_correction(state: FactState, condition: CardConditionSpec) -> bool:
+    """A concern may be offered for correction once; Skip ends it."""
+    if condition.kind != "safety_critical":
+        return False
+    if isinstance(state, Unclear):
+        return state.concern_signal and not (state.prompt_declined or state.reoffered)
+    if isinstance(state, Known) and state.origin is not FactOrigin.PROFILE_OR_HOUSEHOLD:
+        return _would_exclude(state.value, condition) and not (
+            state.prompt_declined or state.reoffered
+        )
+    return False
+
+
+def _no_longer_stands(state: Known, condition: CardConditionSpec) -> bool:
+    if state.requires_confirmation:
+        return True
+    return (
+        state.is_answered_question
+        and condition.question_version_id is not None
+        and state.question_version_id != condition.question_version_id
+    )
+
+
 def evaluate_condition_fact(state: FactState, condition: CardConditionSpec) -> ConditionOutcome:
+    offer = may_offer_correction(state, condition)
     if isinstance(state, Unclear) and state.concern_signal and condition.kind == "safety_critical":
         return ConditionOutcome(
             predicate=TriBool.UNKNOWN,
             card_effect="exclude",
             fact_origin=None,
-            volunteered_blocked_safety_unlock=False,
+            may_offer_correction=offer,
         )
 
     if not isinstance(state, Known):
@@ -498,60 +599,53 @@ def evaluate_condition_fact(state: FactState, condition: CardConditionSpec) -> C
             predicate=TriBool.UNKNOWN,
             card_effect=_non_known_effect(condition.kind),
             fact_origin=None,
-            volunteered_blocked_safety_unlock=False,
         )
 
     matched = evaluate_known_predicate(state.value, condition.operator, condition.value)
     raw_predicate = TriBool.TRUE if matched else TriBool.FALSE
-    would_exclude = matched if condition.exclusion else (not matched)
+    would_exclude = _would_exclude(state.value, condition)
 
-    # DECISION_PENDING: D51 (29 Dec 2026 founder condition on Decision 6).
-    if condition.kind == "safety_critical" and state.origin is FactOrigin.VOLUNTEERED:
-        if would_exclude:
+    if condition.kind == "safety_critical" and not would_exclude:
+        # DECISION_PENDING: D51 (29 Dec 2026 founder condition on Decision 6).
+        volunteered = state.origin is FactOrigin.VOLUNTEERED
+        if volunteered or _no_longer_stands(state, condition):
             return ConditionOutcome(
-                predicate=raw_predicate,
-                card_effect="exclude",
+                predicate=TriBool.UNKNOWN,
+                card_effect="hold_needs_question",
                 fact_origin=state.origin,
-                volunteered_blocked_safety_unlock=False,
+                volunteered_blocked_safety_unlock=volunteered,
             )
-        return ConditionOutcome(
-            predicate=TriBool.UNKNOWN,
-            card_effect="hold_needs_question",
-            fact_origin=state.origin,
-            volunteered_blocked_safety_unlock=True,
-        )
 
     if not would_exclude:
-        return ConditionOutcome(
-            predicate=raw_predicate,
-            card_effect="pass",
-            fact_origin=state.origin,
-            volunteered_blocked_safety_unlock=False,
-        )
-
-    if condition.kind == "personalisation":
-        failed_effect: Literal["exclude", "ignore_personalisation"] = "ignore_personalisation"
+        card_effect: Literal["pass", "exclude", "ignore_personalisation"] = "pass"
+    elif condition.kind == "personalisation":
+        card_effect = "ignore_personalisation"
     else:
-        failed_effect = "exclude"
+        card_effect = "exclude"
     return ConditionOutcome(
         predicate=raw_predicate,
-        card_effect=failed_effect,
+        card_effect=card_effect,
         fact_origin=state.origin,
-        volunteered_blocked_safety_unlock=False,
+        may_offer_correction=offer,
     )
 
 
 def may_ask_clarification(state: FactState, condition: CardConditionSpec) -> bool:
     if isinstance(state, Declined):
         return False
-    if isinstance(state, Unclear) and state.prompt_declined:
-        return False
+    if isinstance(state, Unclear):
+        if state.prompt_declined:
+            return False
+        if state.concern_signal and condition.kind == "safety_critical":
+            return may_offer_correction(state, condition)
+        return True
     if isinstance(state, Known):
         if state.prompt_declined:
             return False
-        if state.requires_confirmation and condition.kind == "safety_critical":
-            return True
-        return evaluate_condition_fact(state, condition).volunteered_blocked_safety_unlock
+        outcome = evaluate_condition_fact(state, condition)
+        if condition.kind != "safety_critical":
+            return False
+        return outcome.may_offer_correction or outcome.card_effect == "hold_needs_question"
     return True
 
 

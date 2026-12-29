@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Coroutine, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from types import MappingProxyType
 from typing import Any
@@ -37,6 +37,7 @@ from app.understanding.codebook import (
     recompute_tags_for_codebook,
 )
 from app.understanding.extraction import (
+    ExtractionOutcome,
     FactDefinitionSpec,
     RawExtractedField,
     RawIncidentInput,
@@ -51,11 +52,13 @@ from app.understanding.prompts_reply import (
     TapReply,
     resolve_prompt_reply,
 )
+from app.understanding.spans import find_whole_word_alias
 from app.understanding.types import (
     FactState,
     IncidentFactMemory,
     Known,
     SafetyClearance,
+    StandingAnswers,
     Unclear,
     Unknown,
     merge_fact_states,
@@ -108,6 +111,10 @@ class UnderstandingTurnResult:
     incident_tags: tuple[DerivedTagSet, ...]
     effective_facts: Mapping[str, FactState] = field(repr=False)
     updated_incident_memory: IncidentFactMemory | None = field(default=None, repr=False)
+    harm_possible: bool = False
+    # A concern whose child is not certain: T9 asks which child.
+    ask_which_child_for_concern: bool = False
+    has_parent_words: bool = False
 
 
 class PendingUnderstanding:
@@ -136,12 +143,40 @@ class PendingUnderstanding:
         if self._cancelled:
             raise asyncio.CancelledError
         if self._task is not None:
-            return await self._task
+            return _apply_safety_tier(await self._task, safety)
         if self._deferred_coro is not None:
             coro_factory = self._deferred_coro
             self._deferred_coro = None
-            return await coro_factory()
+            return _apply_safety_tier(await coro_factory(), safety)
         raise RuntimeError("no understanding work was scheduled")
+
+
+def _apply_safety_tier(
+    result: UnderstandingTurnResult,
+    safety: SafetyClearance,
+) -> UnderstandingTurnResult:
+    """A held concern tier from T6 ends standing answers, as harm in words does."""
+    if (
+        safety.held_tier != "concern"
+        or not result.has_parent_words
+        or result.prompt_resolution.reply_only
+    ):
+        return result
+    memory = result.updated_incident_memory
+    if memory is not None:
+        memory = memory.void_standing_answers()
+    effective = {
+        key: replace(state, requires_confirmation=True)
+        if isinstance(state, Known) and state.is_answered_question
+        else state
+        for key, state in result.effective_facts.items()
+    }
+    return replace(
+        result,
+        harm_possible=True,
+        updated_incident_memory=memory,
+        effective_facts=MappingProxyType(effective),
+    )
 
 
 def _consume_task_result(done: asyncio.Task[UnderstandingTurnResult]) -> None:
@@ -159,15 +194,38 @@ def _merge_with_memory(
     turn: TurnUnderstandingInput,
     confirmed_child_id: UUID | None,
     turn_facts: Mapping[str, FactState],
+    *,
+    end_standing: bool = False,
+    pending: Mapping[str, FactState] | None = None,
 ) -> tuple[Mapping[str, FactState], IncidentFactMemory | None]:
+    prior = turn.prior_incident_memory
+    if prior is not None and prior.conversation_id != turn.conversation_id:
+        prior = None
+    if prior is not None and end_standing:
+        prior = prior.void_standing_answers()
+    if pending is not None:
+        prior = prior or IncidentFactMemory(
+            conversation_id=turn.conversation_id,
+            incident_id=turn.incident_id,
+            child_id=confirmed_child_id,
+        )
+        prior = replace(
+            prior,
+            pending_child_concern=MappingProxyType(
+                {**(prior.pending_child_concern or {}), **pending}
+            ),
+        )
+
     # M2(a): write NO facts to any child's memory while child identity is unconfirmed.
     if confirmed_child_id is None:
+        held = (prior.pending_child_concern if prior is not None else None) or {}
         effective_unconfirmed = {
-            key: turn_facts.get(key, Unknown("not_stated")) for key in turn.fact_registry
+            key: held.get(key, turn_facts.get(key, Unknown("not_stated")))
+            for key in turn.fact_registry
         }
-        return MappingProxyType(effective_unconfirmed), turn.prior_incident_memory
+        return MappingProxyType(effective_unconfirmed), prior
 
-    seed = turn.prior_incident_memory or IncidentFactMemory(
+    seed = prior or IncidentFactMemory(
         conversation_id=turn.conversation_id,
         incident_id=turn.incident_id,
         child_id=confirmed_child_id,
@@ -184,6 +242,37 @@ def _merge_with_memory(
         if key not in effective:
             effective[key] = val
     return MappingProxyType(effective), updated
+
+
+def _lowers_safety(spec: FactDefinitionSpec | None, state: FactState | None) -> bool:
+    return (
+        spec is not None
+        and spec.is_safety_critical
+        and isinstance(state, Known)
+        and not spec.value_raises_concern(state.value)
+    )
+
+
+def _unsure_child_concern(
+    turn: TurnUnderstandingInput,
+    confirmed_child_id: UUID | None,
+    extracted: ExtractionOutcome,
+    model_children: frozenset[UUID],
+    harm_possible: bool,
+) -> Mapping[str, FactState] | None:
+    """A concern whose child is not certain, or None. Looks at every incident."""
+    if len(turn.children) < 2 or not (harm_possible or extracted.safety_concerns):
+        return None
+    elsewhere = bool(model_children - {confirmed_child_id}) or any(
+        child.child_id != confirmed_child_id and find_whole_word_alias(child.alias, turn.message)
+        for child in turn.children
+    )
+    if confirmed_child_id is not None and not elsewhere:
+        return None
+    pending: dict[str, FactState] = {}
+    for _, concerns in extracted.safety_concerns:
+        pending.update(concerns)
+    return pending
 
 
 def _has_verified_spiritual_meaning(
@@ -210,9 +299,16 @@ def _provenance_for(
 
 
 class UnderstandingService:
-    def __init__(self, client: LLMClient, budgets: UnderstandingBudgets) -> None:
+    def __init__(
+        self,
+        client: LLMClient,
+        budgets: UnderstandingBudgets,
+        *,
+        standing_answers: StandingAnswers = StandingAnswers.UNTIL_NEW_WORDS,
+    ) -> None:
         self.client = client
         self.budgets = budgets
+        self.standing_answers = standing_answers
 
     def start_turn(
         self,
@@ -321,6 +417,7 @@ class UnderstandingService:
             open_prompt=turn.open_prompt,
             active_conversation_id=turn.conversation_id,
             active_child_id=confirmed_cid,
+            active_incident_id=turn.incident_id,
             now=turn.received_at,
             tap=turn.tap,
             free_text_proposal=None,
@@ -356,6 +453,9 @@ class UnderstandingService:
             incident_tags=(),
             effective_facts=effective,
             updated_incident_memory=memory,
+            ask_which_child_for_concern=(
+                memory is not None and memory.pending_child_concern is not None
+            ),
         )
 
     def _degrade_on_failure(
@@ -381,6 +481,7 @@ class UnderstandingService:
             open_prompt=turn.open_prompt,
             active_conversation_id=turn.conversation_id,
             active_child_id=confirmed_cid,
+            active_incident_id=turn.incident_id,
             now=turn.received_at,
             tap=turn.tap,
             free_text_proposal=None,
@@ -388,18 +489,25 @@ class UnderstandingService:
             fact_spec=self._prompt_fact_spec(turn),
         )
         # M1: merge deterministic taps into memory and preserve everything already known!
+        # With words nobody has read, a tap may raise but never lower.
+        has_words = bool(turn.message.strip())
         tap_turn_facts: dict[str, FactState] = {}
+        fact_key, fact_state = prompt_res.fact_key, prompt_res.fact_state
         if (
             prompt_res.status in ("answered", "declined")
-            and prompt_res.fact_key is not None
-            and prompt_res.fact_state is not None
+            and fact_key is not None
+            and fact_state is not None
         ):
-            tap_turn_facts[prompt_res.fact_key] = prompt_res.fact_state
+            if has_words and _lowers_safety(self._prompt_fact_spec(turn), fact_state):
+                prompt_res = replace(prompt_res, status="needs_confirmation", fact_state=None)
+            else:
+                tap_turn_facts[fact_key] = fact_state
 
         merged_effective, updated_memory = _merge_with_memory(
             turn,
             confirmed_cid,
             tap_turn_facts,
+            end_standing=has_words,
         )
         effective_on_fail: dict[str, FactState] = {}
         for key in turn.fact_registry:
@@ -427,6 +535,11 @@ class UnderstandingService:
             incident_tags=(),
             effective_facts=MappingProxyType(effective_on_fail),
             updated_incident_memory=updated_memory,
+            harm_possible=has_words,
+            ask_which_child_for_concern=(
+                updated_memory is not None and updated_memory.pending_child_concern is not None
+            ),
+            has_parent_words=has_words,
         )
 
     def _post_process_success(
@@ -500,6 +613,7 @@ class UnderstandingService:
             open_prompt=turn.open_prompt,
             active_conversation_id=turn.conversation_id,
             active_child_id=confirmed_cid,
+            active_incident_id=turn.incident_id,
             now=turn.received_at,
             tap=turn.tap,
             free_text_proposal=free_proposal,
@@ -556,6 +670,31 @@ class UnderstandingService:
         )
 
         turn_facts = dict(extracted.card_facts)
+        prompt_spec = self._prompt_fact_spec(turn)
+        reply_concern = isinstance(prompt_res.fact_state, Unclear) and (
+            prompt_res.fact_state.concern_signal
+        )
+        harm_possible = (
+            intent_out.harm_mention == "possible" or extracted.safety_proposed or reply_concern
+        )
+        has_words = bool(turn.message.strip())
+        end_standing = (
+            has_words
+            and not prompt_res.reply_only
+            and (self.standing_answers is StandingAnswers.UNTIL_NEW_WORDS or harm_possible)
+        )
+        # A safe answer arriving with words that end standing answers is not taken.
+        if (
+            end_standing
+            and prompt_res.status == "answered"
+            and _lowers_safety(prompt_spec, prompt_res.fact_state)
+        ):
+            prompt_res = replace(
+                prompt_res,
+                status="needs_confirmation",
+                fact_state=Unclear("ambiguous_prompt_reply"),
+            )
+
         if (
             prompt_res.status in ("answered", "declined", "needs_confirmation")
             and prompt_res.fact_key is not None
@@ -591,7 +730,18 @@ class UnderstandingService:
             else:
                 turn_facts[fkey] = pstate
 
-        effective, memory = _merge_with_memory(turn, confirmed_cid, turn_facts)
+        model_children = frozenset(
+            inc.primary_child_id for inc in raw_incidents if inc.primary_child_id is not None
+        )
+        effective, memory = _merge_with_memory(
+            turn,
+            confirmed_cid,
+            turn_facts,
+            end_standing=end_standing,
+            pending=_unsure_child_concern(
+                turn, confirmed_cid, extracted, model_children, harm_possible
+            ),
+        )
 
         tag_by_index: dict[int, str | None] = {}
         tag_prov = _provenance_for(result.provenance, Task.PROPOSE_TAGS)
@@ -627,6 +777,11 @@ class UnderstandingService:
             incident_tags=derived_tags,
             effective_facts=effective,
             updated_incident_memory=memory,
+            harm_possible=harm_possible,
+            ask_which_child_for_concern=(
+                memory is not None and memory.pending_child_concern is not None
+            ),
+            has_parent_words=has_words,
         )
 
     async def run_standalone_tags(

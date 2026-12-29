@@ -374,6 +374,8 @@ def test_D51_condition_volunteered_denial_followed_by_real_answer_unlocks_card(
         open_prompt=open_prompt,
         active_conversation_id=CONVERSATION_ID,
         active_child_id=CHILD_KIT_ID,
+        fact_spec=synthetic_fact_registry["harm_reported"],
+        active_incident_id=INCIDENT_ID,
         now=NOW + timedelta(minutes=1),
         tap=tap,
         free_text_proposal=proposal,

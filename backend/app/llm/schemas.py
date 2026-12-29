@@ -155,6 +155,8 @@ class IntentClassification(_Strict):
     language_status: Literal["english", "mixed_or_urdu", "unsupported_other"]
     prompt_reply: PromptReplyProposal | None
     correction: CorrectionProposal | None
+    # Asked on its own so that noticing harm does not depend on placing a fact.
+    harm_mention: Literal["none", "possible"]
 
 
 class ExtractedField(_Strict):

@@ -9,8 +9,11 @@ from types import MappingProxyType
 from typing import Literal
 from uuid import UUID
 
+from app.core.log import log_event
 from app.understanding.child import ParticipantEntry
 from app.understanding.spans import (
+    has_adjacent_hedge_or_wish,
+    has_adjacent_place_negation,
     has_clipped_negation,
     has_double_negation_in_span,
     has_negation_in_span,
@@ -75,6 +78,14 @@ _SQL_ENTRY_TYPES: Mapping[EntryType, SqlEntryType] = MappingProxyType(
 )
 
 
+class UndefinedSafetyFact(ValueError):
+    """A safety fact without a usable reviewed definition. Carries a code only."""
+
+    def __init__(self, fact_key: str, problem: str) -> None:
+        log_event("safety_fact_undefined", "error", fact=fact_key, problem=problem)
+        super().__init__(f"safety_fact_undefined: {problem}")
+
+
 @dataclass(frozen=True)
 class FactDefinitionSpec:
     fact_key: str
@@ -84,10 +95,33 @@ class FactDefinitionSpec:
     safety_conditions: tuple[CardConditionSpec, ...] = ()
     concerning_values: frozenset[FactValue] = frozenset()
     marks_spiritual_meaning: bool = False
+    # Fail closed: a fact is a safety fact unless its definition says otherwise.
+    safety_critical: bool = True
+    # The reviewed question's current version; an answer to another one does nothing.
+    question_version_id: UUID | None = None
+
+    def __post_init__(self) -> None:
+        defined = bool(self.safety_conditions or self.concerning_values)
+        if not self.safety_critical:
+            if defined:
+                raise UndefinedSafetyFact(self.fact_key, "ordinary_with_safety_condition")
+            return
+        if not defined:
+            raise UndefinedSafetyFact(self.fact_key, "no_concerning_value")
+        for cond in self.safety_conditions:
+            if cond.operator != "exists" and cond.value is None:
+                raise UndefinedSafetyFact(self.fact_key, "condition_without_value")
+        possible: tuple[FactValue, ...] = ()
+        if self.value_type == "boolean":
+            possible = (True, False)
+        elif self.value_type == "code":
+            possible = tuple(sorted(self.allowed_codes))
+        if possible and all(self.value_raises_concern(value) for value in possible):
+            raise UndefinedSafetyFact(self.fact_key, "every_value_concerning")
 
     @property
     def is_safety_critical(self) -> bool:
-        return bool(self.safety_conditions or self.concerning_values)
+        return self.safety_critical
 
     def value_raises_concern(self, value: FactValue) -> bool:
         if any(strict_equals(value, item) for item in self.concerning_values):
@@ -100,6 +134,20 @@ class FactDefinitionSpec:
 
     def value_lowers_concern(self, value: FactValue) -> bool:
         return self.is_safety_critical and not self.value_raises_concern(value)
+
+
+def require_safety_definitions(
+    conditions: tuple[CardConditionSpec, ...],
+    fact_registry: Mapping[str, FactDefinitionSpec],
+) -> None:
+    """T8 calls this when it builds the registry from published cards: a safety
+    condition on a fact that is missing or declared ordinary is refused."""
+    for condition in conditions:
+        if condition.kind != "safety_critical":
+            continue
+        spec = fact_registry.get(condition.fact_key)
+        if spec is None or not spec.is_safety_critical:
+            raise UndefinedSafetyFact(condition.fact_key, "condition_without_definition")
 
 
 @dataclass(frozen=True)
@@ -149,6 +197,11 @@ class VerifiedMoment:
 class ExtractionOutcome:
     moments: tuple[VerifiedMoment, ...]
     card_facts: Mapping[str, FactState] = field(repr=False)
+    # Concerns per incident with the reader's child for it, whoever is active.
+    safety_concerns: tuple[tuple[UUID | None, Mapping[str, FactState]], ...] = field(
+        default=(), repr=False
+    )
+    safety_proposed: bool = False
 
 
 def _coerce_typed_value(
@@ -184,80 +237,114 @@ def _coerce_typed_value(
     return False, ""
 
 
-def _verify_one_field(
-    raw: RawExtractedField,
-    spec: FactDefinitionSpec,
-    message: str,
-) -> tuple[FactState, tuple[type, FactValue] | None]:
+_Verified = tuple[FactState, tuple[type, FactValue] | None]
+
+
+def _verify_safety_field(
+    raw: RawExtractedField, spec: FactDefinitionSpec, message: str
+) -> _Verified:
+    """Anything proposed about a safety fact is a concern, unless it is a clean,
+    verified statement by the parent of the value that is not concerning.
+
+    The checks here choose what to record. A mistake in them changes a label:
+    no volunteered state opens a card held for safety.
+    """
+    if raw.span is None and raw.value is None:
+        return Unknown("not_stated"), None
+
+    loc = locate_span(raw.span, message) if raw.span is not None else None
+    span = loc.span if loc is not None else None
+    valid_type = False
+    typed: FactValue = False
+    if span is not None:
+        valid_type, typed = _coerce_typed_value(raw.value, spec, message[span.start : span.end])
+    if span is None or not valid_type:
+        return Unclear("model_uncertain", span=span, concern_signal=True), None
+
+    signature: tuple[type, FactValue] = (type(typed), typed)
+    quoted = message[span.start : span.end]
+
+    def concern(
+        reason: Literal["model_uncertain", "hypothetical_or_hearsay", "negation_clipped"],
+    ) -> _Verified:
+        return Unclear(reason, span=span, concern_signal=True), signature
+
+    if is_unanchored_single_token(message, span):
+        # A bare "no" that belongs to something else says nothing either way.
+        if not spec.value_raises_concern(typed):
+            return Unknown("single_word_unanchored"), None
+        return concern("model_uncertain")
+    if raw.polarity == "uncertain":
+        return concern("model_uncertain")
+    if raw.attribution in ("third_party", "hypothetical") or has_wish_or_hearsay(message, span):
+        return concern("hypothetical_or_hearsay")
+    if has_question_or_hedge(message, span):
+        return concern("model_uncertain")
+
+    span_has_neg = has_negation_in_span(quoted)
+    if spec.value_type == "boolean":
+        if raw.polarity == "affirmed" and span_has_neg:
+            return concern("model_uncertain")
+        if (raw.polarity == "negated") != (typed is False):
+            return concern("model_uncertain")
+    elif raw.polarity == "negated" and spec.value_type != "span_only":
+        return concern("negation_clipped")
+    if raw.polarity == "negated" and not span_has_neg and spec.value_type != "span_only":
+        return concern("negation_clipped")
+    if has_double_negation_in_span(quoted) or has_clipped_negation(message, span):
+        return concern("negation_clipped")
+
+    return Known(value=typed, origin=FactOrigin.VOLUNTEERED, span=span), signature
+
+
+def _verify_ordinary_field(
+    raw: RawExtractedField, spec: FactDefinitionSpec, message: str
+) -> _Verified:
+    """An ordinary fact keeps what the message plainly says: losing it is the
+    costly mistake. A question or a report does not take it away."""
     if raw.span is None:
         if raw.value is None:
             return Unknown("not_stated"), None
         return Unknown("unverified_span"), None
 
-    loc = locate_span(raw.span, message)
-    if loc.span is None:
+    span = locate_span(raw.span, message).span
+    if span is None:
         return Unknown("unverified_span"), None
 
-    quoted_text = message[loc.span.start : loc.span.end]
-    valid_type, typed_value = _coerce_typed_value(raw.value, spec, quoted_text)
+    quoted = message[span.start : span.end]
+    valid_type, typed = _coerce_typed_value(raw.value, spec, quoted)
     if not valid_type:
         return Unknown("type_mismatch"), None
+    signature: tuple[type, FactValue] = (type(typed), typed)
 
-    candidate_sig: tuple[type, FactValue] = (type(typed_value), typed_value)
-    is_concern_val = spec.is_safety_critical and spec.value_raises_concern(typed_value)
-
-    if is_unanchored_single_token(message, loc.span):
+    if is_unanchored_single_token(message, span):
         return Unknown("single_word_unanchored"), None
-
     if raw.polarity == "uncertain":
-        return Unclear("model_uncertain", span=loc.span), candidate_sig
+        return Unclear("model_uncertain", span=span), signature
+    if raw.attribution == "hypothetical" or has_adjacent_hedge_or_wish(message, span):
+        return Unclear("hypothetical_or_hearsay", span=span), signature
 
-    if raw.attribution in ("third_party", "hypothetical") or has_wish_or_hearsay(message, loc.span):
-        return Unclear("hypothetical_or_hearsay", span=loc.span), candidate_sig
-
-    if has_question_or_hedge(message, loc.span):
-        return Unclear("model_uncertain", span=loc.span), candidate_sig
-
-    span_has_neg = has_negation_in_span(quoted_text)
-    if spec.value_type != "span_only":
-        if raw.polarity == "negated" and not span_has_neg:
-            return Unclear("negation_clipped", span=loc.span), candidate_sig
-        if spec.value_type == "boolean":
-            if raw.polarity == "affirmed" and span_has_neg:
-                return Unclear("model_uncertain", span=loc.span), candidate_sig
-            if (raw.polarity == "negated") != (typed_value is False):
-                return Unclear("model_uncertain", span=loc.span), candidate_sig
-        elif raw.polarity == "negated" or span_has_neg:
-            return Unclear("negation_clipped", span=loc.span), candidate_sig
-
-        if has_double_negation_in_span(quoted_text):
-            return (
-                Unclear(
-                    "negation_clipped",
-                    span=loc.span,
-                    concern_signal=is_concern_val,
-                ),
-                candidate_sig,
-            )
-
-    if has_clipped_negation(message, loc.span):
-        return (
-            Unclear(
-                "negation_clipped",
-                span=loc.span,
-                concern_signal=is_concern_val,
-            ),
-            candidate_sig,
+    span_has_neg = has_negation_in_span(quoted)
+    negated = False
+    if spec.value_type == "boolean":
+        if (raw.polarity == "affirmed" and span_has_neg) or (
+            (raw.polarity == "negated") != (typed is False)
+        ):
+            return Unclear("model_uncertain", span=span), signature
+        negated = (raw.polarity == "negated" and not span_has_neg) or has_clipped_negation(
+            message, span
         )
+        negated = negated or has_double_negation_in_span(quoted)
+    elif spec.value_type == "span_only":
+        negated = has_clipped_negation(message, span)
+    else:
+        negated = (
+            raw.polarity == "negated" or span_has_neg or has_adjacent_place_negation(message, span)
+        )
+    if negated:
+        return Unclear("negation_clipped", span=span), signature
 
-    return (
-        Known(
-            value=typed_value,
-            origin=FactOrigin.VOLUNTEERED,
-            span=loc.span,
-        ),
-        candidate_sig,
-    )
+    return Known(value=typed, origin=FactOrigin.VOLUNTEERED, span=span), signature
 
 
 def _merge_entries_for_fact(
@@ -281,7 +368,8 @@ def _merge_entries_for_fact(
         return current if current is not None else Unknown("not_stated")
 
     sigs = [sig for _, sig in meaningful if sig is not None]
-    if len(sigs) >= 2:
+    # Two different quotes from one message are both said, not a contradiction.
+    if len(sigs) >= 2 and spec.value_type != "span_only":
         first_sig = sigs[0]
         if any(other != first_sig for other in sigs[1:]):
             return Contradicted("duplicate_conflict")
@@ -293,6 +381,12 @@ def _merge_entries_for_fact(
             return st
     knowns = [st for st in states if isinstance(st, Known)]
     return knowns[0] if knowns else states[0]
+
+
+def _is_concern(state: FactState, spec: FactDefinitionSpec) -> bool:
+    if isinstance(state, Unclear):
+        return state.concern_signal
+    return isinstance(state, Known) and spec.value_raises_concern(state.value)
 
 
 def verify_extractions(
@@ -312,19 +406,27 @@ def verify_extractions(
         key: [] for key in allowed_keys
     }
 
+    safety_concerns: list[tuple[UUID | None, Mapping[str, FactState]]] = []
+    safety_proposed = False
+
     for incident in incidents:
         grouped_in_incident: dict[str, list[tuple[FactState, tuple[type, FactValue] | None]]] = {}
         for raw in incident.fields:
             if raw.fact in _FORBIDDEN_INFERENCE_KEYS or raw.fact not in fact_registry:
                 continue
             spec = fact_registry[raw.fact]
-            if (
+            if spec.is_safety_critical:
+                # Never dropped for the child's age: that would drop a concern.
+                safety_proposed = True
+                verified_pair = _verify_safety_field(raw, spec, message)
+            elif (
                 active_age_band is not None
                 and spec.age_bands
                 and active_age_band not in spec.age_bands
             ):
                 continue
-            verified_pair = _verify_one_field(raw, spec, message)
+            else:
+                verified_pair = _verify_ordinary_field(raw, spec, message)
             grouped_in_incident.setdefault(raw.fact, []).append(verified_pair)
 
         resolved_incident: dict[str, FactState] = {}
@@ -341,6 +443,14 @@ def verify_extractions(
                 per_fact_for_active_child[key].append(
                     (merged, None if isinstance(merged, Contradicted) else rep_sig)
                 )
+
+        concerns = {
+            key: state
+            for key, state in resolved_incident.items()
+            if fact_registry[key].is_safety_critical and _is_concern(state, fact_registry[key])
+        }
+        if concerns:
+            safety_concerns.append((incident.primary_child_id, MappingProxyType(concerns)))
 
         moment_fields: dict[str, FactState] = {
             code: resolved_incident.get(code, Unknown("not_stated")) for code in MOMENT_FIELD_CODES
@@ -367,4 +477,6 @@ def verify_extractions(
     return ExtractionOutcome(
         moments=tuple(moments),
         card_facts=MappingProxyType(card_facts),
+        safety_concerns=tuple(safety_concerns),
+        safety_proposed=safety_proposed,
     )

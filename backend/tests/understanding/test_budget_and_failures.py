@@ -52,6 +52,7 @@ def _valid_b_answers() -> dict[Task, dict[str, Any]]:
         Task.CLASSIFY_INTENT: {
             "intents": ["help_now"],
             "language_status": "english",
+            "harm_mention": "none",
             "prompt_reply": None,
             "correction": None,
         },

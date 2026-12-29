@@ -62,16 +62,19 @@ def child_aged_out() -> ChildProfile:
 @pytest.fixture
 def synthetic_fact_registry() -> dict[str, FactDefinitionSpec]:
     return {
-        "behaviour": FactDefinitionSpec("behaviour", "span_only"),
-        "antecedent": FactDefinitionSpec("antecedent", "span_only"),
-        "consequence": FactDefinitionSpec("consequence", "span_only"),
-        "parent_response": FactDefinitionSpec("parent_response", "span_only"),
-        "people": FactDefinitionSpec("people", "span_only"),
-        "frequency": FactDefinitionSpec("frequency", "span_only"),
+        "behaviour": FactDefinitionSpec("behaviour", "span_only", safety_critical=False),
+        "antecedent": FactDefinitionSpec("antecedent", "span_only", safety_critical=False),
+        "consequence": FactDefinitionSpec("consequence", "span_only", safety_critical=False),
+        "parent_response": FactDefinitionSpec(
+            "parent_response", "span_only", safety_critical=False
+        ),
+        "people": FactDefinitionSpec("people", "span_only", safety_critical=False),
+        "frequency": FactDefinitionSpec("frequency", "span_only", safety_critical=False),
         "setting": FactDefinitionSpec(
             "setting",
             "code",
             allowed_codes=frozenset({"home", "school", "outside"}),
+            safety_critical=False,
         ),
         "harm_reported": FactDefinitionSpec(
             "harm_reported",
@@ -82,21 +85,25 @@ def synthetic_fact_registry() -> dict[str, FactDefinitionSpec]:
             "spiritual_meaning_stated",
             "boolean",
             marks_spiritual_meaning=True,
+            safety_critical=False,
         ),
         "task_manageable": FactDefinitionSpec(
             "task_manageable",
             "boolean",
             age_bands=frozenset({"5-8", "9-11"}),
+            safety_critical=False,
         ),
         "below_platform_minimum_age": FactDefinitionSpec(
             "below_platform_minimum_age",
             "boolean",
             age_bands=frozenset({"9-11", "12-15"}),
+            safety_critical=False,
         ),
         "teen_only_fact": FactDefinitionSpec(
             "teen_only_fact",
             "boolean",
             age_bands=frozenset({"12-15"}),
+            safety_critical=False,
         ),
     }
 

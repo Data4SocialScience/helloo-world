@@ -117,6 +117,9 @@ SEVERITY_COND = CardConditionSpec(
 )
 
 
+_HARM_SPEC = FactDefinitionSpec("harm_reported", "boolean", concerning_values=frozenset({True}))
+
+
 def _harm_prompt(*, with_reviewed_phrases: bool = False) -> OpenPrompt:
     phrases = (
         (
@@ -195,6 +198,8 @@ def test_B1_unsure_unrelated_or_passing_reply_never_unlocks_safety_card(
             open_prompt=_harm_prompt(with_reviewed_phrases=with_phrases),
             active_conversation_id=CONVERSATION_ID,
             active_child_id=CHILD_KIT_ID,
+            fact_spec=_HARM_SPEC,
+            active_incident_id=INCIDENT_ID,
             now=NOW,
             tap=None,
             free_text_proposal=FreeTextPromptProposal("answers_option", "opt_no", span),
@@ -212,6 +217,8 @@ def test_B1_placeholder_marker_in_accepted_phrases_refuses_free_text_unlock() ->
         open_prompt=_harm_prompt(with_reviewed_phrases=False),
         active_conversation_id=CONVERSATION_ID,
         active_child_id=CHILD_KIT_ID,
+        fact_spec=_HARM_SPEC,
+        active_incident_id=INCIDENT_ID,
         now=NOW,
         tap=None,
         free_text_proposal=FreeTextPromptProposal(
@@ -253,6 +260,7 @@ def test_B2_same_turn_no_reply_plus_concern_keeps_concern_and_asks(
         {
             "intents": ["reply_to_prompt", "help_now"],
             "language_status": lang,
+            "harm_mention": "none",
             "prompt_reply": {
                 "attachment": "answers_option",
                 "option_code": "opt_no",
@@ -384,12 +392,9 @@ def _arriving_event(
 # Expected (card_effect, may_ask) for every (Prior, Arriving) cell:
 _EXPECTED_TABLE: dict[tuple[str, str], tuple[str, bool]] = {}
 for _p in ("S0_NONE", "S1_CONCERN", "S2_SAFE_ANS", "S3_SAFE_VOL", "S4_UNCLEAR", "S5_SKIPPED"):
-    _EXPECTED_TABLE[(_p, "E1_ANS_CONCERN")] = ("exclude", False)
+    _EXPECTED_TABLE[(_p, "E1_ANS_CONCERN")] = ("exclude", True)
     _EXPECTED_TABLE[(_p, "E2_ANS_SAFE")] = ("pass", False)
-    _EXPECTED_TABLE[(_p, "E5_VOL_CONCERN")] = (
-        "exclude",
-        _p == "S2_SAFE_ANS",
-    )
+    _EXPECTED_TABLE[(_p, "E5_VOL_CONCERN")] = ("exclude", True)
 
 _EXPECTED_TABLE[("S0_NONE", "E4_SKIP")] = ("hold_needs_question", False)
 _EXPECTED_TABLE[("S1_CONCERN", "E4_SKIP")] = ("exclude", False)
@@ -399,7 +404,7 @@ _EXPECTED_TABLE[("S4_UNCLEAR", "E4_SKIP")] = ("hold_needs_question", False)
 _EXPECTED_TABLE[("S5_SKIPPED", "E4_SKIP")] = ("hold_needs_question", False)
 
 _EXPECTED_TABLE[("S0_NONE", "E6_VOL_SAFE")] = ("hold_needs_question", True)
-_EXPECTED_TABLE[("S1_CONCERN", "E6_VOL_SAFE")] = ("exclude", False)
+_EXPECTED_TABLE[("S1_CONCERN", "E6_VOL_SAFE")] = ("exclude", True)
 _EXPECTED_TABLE[("S2_SAFE_ANS", "E6_VOL_SAFE")] = ("pass", False)
 _EXPECTED_TABLE[("S3_SAFE_VOL", "E6_VOL_SAFE")] = ("hold_needs_question", True)
 _EXPECTED_TABLE[("S4_UNCLEAR", "E6_VOL_SAFE")] = ("hold_needs_question", True)
@@ -413,7 +418,7 @@ for _junk in (
     "E10_SILENCE",
 ):
     _EXPECTED_TABLE[("S0_NONE", _junk)] = ("hold_needs_question", True)
-    _EXPECTED_TABLE[("S1_CONCERN", _junk)] = ("exclude", False)
+    _EXPECTED_TABLE[("S1_CONCERN", _junk)] = ("exclude", True)
     _EXPECTED_TABLE[("S2_SAFE_ANS", _junk)] = ("pass", False)
     _EXPECTED_TABLE[("S3_SAFE_VOL", _junk)] = ("hold_needs_question", True)
     _EXPECTED_TABLE[("S4_UNCLEAR", _junk)] = ("hold_needs_question", True)
@@ -786,6 +791,7 @@ def test_M2_facts_never_cross_children_or_record_while_child_unconfirmed(
         {
             "intents": ["help_now"],
             "language_status": "english",
+            "harm_mention": "none",
             "prompt_reply": None,
             "correction": None,
         },
@@ -833,8 +839,14 @@ def test_M2_facts_never_cross_children_or_record_while_child_unconfirmed(
         ),
     )
     assert res_a.child_resolution.outcome == "confirm_other_child"
-    if res_a.updated_incident_memory is not None:
-        assert isinstance(res_a.updated_incident_memory.state_of("harm_reported"), Unknown)
+    # Second recheck M3: Bee's concern is held as pending, not written to Kit.
+    assert res_a.ask_which_child_for_concern
+    assert res_a.updated_incident_memory is not None
+    settled = res_a.updated_incident_memory.resolve_pending_concern(CHILD_BEE_ID, INCIDENT_ID)
+    assert isinstance(
+        settled.state_for(child_id=CHILD_KIT_ID, incident_id=INCIDENT_ID, fact_key="harm_reported"),
+        Unknown,
+    )
 
     # (b) Kit selected; Incident 0 is Kit, Incident 1 is Bee at school -> Kit setting stays Unknown:
     fake_b = FakeLLM()
@@ -843,6 +855,7 @@ def test_M2_facts_never_cross_children_or_record_while_child_unconfirmed(
         {
             "intents": ["help_now"],
             "language_status": "english",
+            "harm_mention": "none",
             "prompt_reply": None,
             "correction": None,
         },
@@ -933,6 +946,7 @@ def test_M2_facts_never_cross_children_or_record_while_child_unconfirmed(
         open_prompt=bee_prompt,
         active_conversation_id=CONVERSATION_ID,
         active_child_id=None,
+        active_incident_id=INCIDENT_ID,
         now=NOW,
         tap=TapReply(PROMPT_ID, "opt_home"),
         free_text_proposal=None,
@@ -1101,6 +1115,7 @@ def test_minor1_age_band_filters_out_of_band_fact_extractions(
             {
                 "intents": ["help_now"],
                 "language_status": "english",
+                "harm_mention": "none",
                 "prompt_reply": None,
                 "correction": None,
             },
@@ -1166,6 +1181,7 @@ def test_minor2_service_forwards_verified_spiritual_meaning_when_opted_in(
         {
             "intents": ["share_a_win"],
             "language_status": "english",
+            "harm_mention": "none",
             "prompt_reply": None,
             "correction": None,
         },
@@ -1254,6 +1270,7 @@ def test_minor4_stated_age_span_must_actually_contain_the_stated_age_count(
         {
             "intents": ["help_now"],
             "language_status": "english",
+            "harm_mention": "none",
             "prompt_reply": None,
             "correction": None,
         },
@@ -1330,6 +1347,7 @@ def test_nit1_budget_below_fast_b_min_budget_skips_model_call_and_degrades(
         {
             "intents": ["help_now"],
             "language_status": "english",
+            "harm_mention": "none",
             "prompt_reply": None,
             "correction": None,
         },
@@ -1375,6 +1393,7 @@ def test_nit2_prompt_resolution_and_tap_repr_hide_option_codes() -> None:
         open_prompt=setting_prompt,
         active_conversation_id=CONVERSATION_ID,
         active_child_id=CHILD_KIT_ID,
+        active_incident_id=INCIDENT_ID,
         now=NOW,
         tap=tap,
         free_text_proposal=None,
@@ -1534,9 +1553,11 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
     #    and forbidden inference keys EVEN WHEN present in a polluted fact_registry!
     polluted_registry = {
         **synthetic_fact_registry,
-        "count_fact": FactDefinitionSpec("count_fact", "number"),
-        "tags_list": FactDefinitionSpec("tags_list", "list", allowed_codes=frozenset({"a", "b"})),
-        "motive": FactDefinitionSpec("motive", "span_only"),
+        "count_fact": FactDefinitionSpec("count_fact", "number", safety_critical=False),
+        "tags_list": FactDefinitionSpec(
+            "tags_list", "list", allowed_codes=frozenset({"a", "b"}), safety_critical=False
+        ),
+        "motive": FactDefinitionSpec("motive", "span_only", safety_critical=False),
     }
     ext = verify_extractions(
         incidents=(
@@ -1562,9 +1583,8 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
         prompted=False,
     )
     assert ext.card_facts["task_manageable"] == Unclear("model_uncertain", SpanRange(7, 17))
-    assert ext.card_facts["below_platform_minimum_age"] == Unclear(
-        "hypothetical_or_hearsay", SpanRange(19, 28)
-    )
+    # Second recheck M4: a report by someone else is kept for an ordinary fact.
+    assert isinstance(ext.card_facts["below_platform_minimum_age"], Known)
     assert ext.card_facts["setting"] == Unknown("type_mismatch")
     assert ext.card_facts["count_fact"] == Unknown("type_mismatch")
     assert ext.card_facts["tags_list"] == Unknown("type_mismatch")
@@ -1588,6 +1608,7 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
             open_prompt=None,
             active_conversation_id=CONVERSATION_ID,
             active_child_id=CHILD_KIT_ID,
+            active_incident_id=INCIDENT_ID,
             now=NOW,
             tap=TapReply(PROMPT_ID, "opt_home"),
             free_text_proposal=None,
@@ -1600,6 +1621,7 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
             open_prompt=setting_prompt,
             active_conversation_id=uuid4(),
             active_child_id=CHILD_KIT_ID,
+            active_incident_id=INCIDENT_ID,
             now=NOW,
             tap=TapReply(PROMPT_ID, "opt_home"),
             free_text_proposal=None,
@@ -1624,6 +1646,7 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
             open_prompt=closed_prompt,
             active_conversation_id=CONVERSATION_ID,
             active_child_id=CHILD_KIT_ID,
+            active_incident_id=INCIDENT_ID,
             now=NOW,
             tap=TapReply(PROMPT_ID, "opt_home"),
             free_text_proposal=None,
@@ -1636,6 +1659,7 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
             open_prompt=setting_prompt,
             active_conversation_id=CONVERSATION_ID,
             active_child_id=CHILD_KIT_ID,
+            active_incident_id=INCIDENT_ID,
             now=NOW,
             tap=TapReply(uuid4(), "opt_home"),
             free_text_proposal=None,
@@ -1648,6 +1672,7 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
             open_prompt=setting_prompt,
             active_conversation_id=CONVERSATION_ID,
             active_child_id=CHILD_KIT_ID,
+            active_incident_id=INCIDENT_ID,
             now=NOW,
             tap=TapReply(PROMPT_ID, "opt_bogus"),
             free_text_proposal=None,
@@ -1660,6 +1685,7 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
             open_prompt=setting_prompt,
             active_conversation_id=CONVERSATION_ID,
             active_child_id=CHILD_KIT_ID,
+            active_incident_id=INCIDENT_ID,
             now=NOW,
             tap=None,
             free_text_proposal=FreeTextPromptProposal("answers_option", "opt_school", "school"),
@@ -1672,6 +1698,7 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
             open_prompt=setting_prompt,
             active_conversation_id=CONVERSATION_ID,
             active_child_id=CHILD_KIT_ID,
+            active_incident_id=INCIDENT_ID,
             now=NOW,
             tap=None,
             free_text_proposal=FreeTextPromptProposal("declines", None, "skip"),
@@ -1684,6 +1711,7 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
             open_prompt=setting_prompt,
             active_conversation_id=CONVERSATION_ID,
             active_child_id=CHILD_KIT_ID,
+            active_incident_id=INCIDENT_ID,
             now=NOW,
             tap=None,
             free_text_proposal=FreeTextPromptProposal("declines", None, "rather skip"),
@@ -1761,6 +1789,7 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
         {
             "intents": ["reply_to_prompt"],
             "language_status": "english",
+            "harm_mention": "none",
             "prompt_reply": {
                 "attachment": "ambiguous",
                 "option_code": None,
@@ -1823,6 +1852,7 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
             {
                 "intents": ["help_now"],
                 "language_status": "english",
+                "harm_mention": "none",
                 "prompt_reply": None,
                 "correction": None,
             },

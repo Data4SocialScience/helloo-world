@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
+from app.core.log import log_event
 from app.understanding.spans import (
     has_clipped_negation,
     has_question_or_hedge,
@@ -78,12 +79,16 @@ class PromptResolution:
         "needs_confirmation",
         "unrelated_new_turn",
         "ignored_wrong_child",
+        "ignored_wrong_incident",
         "invalid_or_expired_tap",
+        "refused_undefined_safety_fact",
     ]
     prompt_id: UUID | None = None
     fact_key: str | None = None
     fact_state: FactState | None = None
     selected_option_code: str | None = field(default=None, repr=False)
+    # The whole message was a reviewed phrase: the answer and nothing else.
+    reply_only: bool = False
 
 
 def _normalize_whole_reply(text: str) -> str:
@@ -106,18 +111,50 @@ def _matches_reviewed_phrase(message: str, accepted_phrases: tuple[str, ...]) ->
     return False
 
 
-def _option_lowers_safety_concern(
+def _refusal(
     open_prompt: OpenPrompt,
-    option: PromptOption,
+    active_child_id: UUID | None,
+    active_incident_id: UUID,
     fact_spec: ConcernSpecProtocol | None,
-) -> bool:
+) -> PromptResolution | None:
+    """A reply must match its question: child, incident, question and version."""
+
+    def refused(
+        status: Literal[
+            "ignored_wrong_child",
+            "ignored_wrong_incident",
+            "invalid_or_expired_tap",
+            "refused_undefined_safety_fact",
+        ],
+    ) -> PromptResolution:
+        return PromptResolution(
+            status=status, prompt_id=open_prompt.prompt_id, fact_key=open_prompt.fact_key
+        )
+
+    if open_prompt.child_id is not None and active_child_id != open_prompt.child_id:
+        return refused("ignored_wrong_child")
+    if open_prompt.fact_key is None:
+        return None
+    if open_prompt.child_id is None:
+        return refused("ignored_wrong_child")
+    if open_prompt.incident_id != active_incident_id:
+        return refused("ignored_wrong_incident")
+
+    defined = fact_spec is not None and fact_spec.is_safety_critical
+    if open_prompt.safety_critical and not defined:
+        log_event(
+            "safety_fact_undefined",
+            "error",
+            fact=open_prompt.fact_key,
+            problem="prompt_without_definition",
+        )
+        return refused("refused_undefined_safety_fact")
     if fact_spec is not None and fact_spec.is_safety_critical:
-        return not fact_spec.value_raises_concern(option.value)
-    if open_prompt.safety_critical:
-        if type(option.value) is bool:
-            return option.value is False
-        return True
-    return False
+        version = open_prompt.question_version_id
+        if version is None or fact_spec.question_version_id not in (None, version):
+            log_event("prompt_question_version_mismatch", "warning", fact=open_prompt.fact_key)
+            return refused("invalid_or_expired_tap")
+    return None
 
 
 def resolve_prompt_reply(
@@ -125,6 +162,7 @@ def resolve_prompt_reply(
     open_prompt: OpenPrompt | None,
     active_conversation_id: UUID,
     active_child_id: UUID | None,
+    active_incident_id: UUID,
     now: datetime,
     tap: TapReply | None,
     free_text_proposal: FreeTextPromptProposal | None,
@@ -149,13 +187,12 @@ def resolve_prompt_reply(
             )
         return PromptResolution(status="no_open_prompt")
 
-    # M2(c): reject a child-bound prompt whenever active_child_id is None or another child.
-    if open_prompt.child_id is not None and active_child_id != open_prompt.child_id:
-        return PromptResolution(
-            status="ignored_wrong_child",
-            prompt_id=open_prompt.prompt_id,
-            fact_key=open_prompt.fact_key,
-        )
+    if tap is None and free_text_proposal is None:
+        return PromptResolution(status="no_open_prompt")
+
+    refusal = _refusal(open_prompt, active_child_id, active_incident_id, fact_spec)
+    if refusal is not None:
+        return refusal
 
     options_by_code = {opt.code: opt for opt in open_prompt.options}
     q_ver = open_prompt.question_version_id or open_prompt.prompt_id
@@ -240,28 +277,15 @@ def resolve_prompt_reply(
         )
         if selected is not None and verified_span is not None:
             matched_whole = _matches_reviewed_phrase(message, selected.accepted_phrases)
-            if _option_lowers_safety_concern(open_prompt, selected, fact_spec):
-                # B1: a safety-critical concern-lowering typed reply requires a
-                # clinician-reviewed whole-message phrase; otherwise confirm by tap.
-                if matched_whole and not has_question_or_hedge(message, verified_span):
-                    return PromptResolution(
-                        status="answered",
-                        prompt_id=open_prompt.prompt_id,
-                        fact_key=open_prompt.fact_key,
-                        fact_state=Known(
-                            value=selected.value,
-                            origin=FactOrigin.PROMPTED_TEXT,
-                            span=verified_span,
-                            question_version_id=open_prompt.question_version_id,
-                            prompt_id=open_prompt.prompt_id,
-                        ),
-                        selected_option_code=selected.code,
-                    )
-            elif matched_whole or (
-                not has_clipped_negation(message, verified_span)
-                and not has_question_or_hedge(message, verified_span)
-                and not has_wish_or_hearsay(message, verified_span)
-            ):
+            is_safety = fact_spec is not None and fact_spec.is_safety_critical
+            # A safety fact is answered in words only by a clinician-reviewed
+            # whole-message phrase; otherwise it is confirmed by tap.
+            clean = not is_safety and not (
+                has_clipped_negation(message, verified_span)
+                or has_question_or_hedge(message, verified_span)
+                or has_wish_or_hearsay(message, verified_span)
+            )
+            if matched_whole or clean:
                 return PromptResolution(
                     status="answered",
                     prompt_id=open_prompt.prompt_id,
@@ -274,7 +298,21 @@ def resolve_prompt_reply(
                         prompt_id=open_prompt.prompt_id,
                     ),
                     selected_option_code=selected.code,
+                    reply_only=matched_whole,
                 )
+        if (
+            selected is not None
+            and fact_spec is not None
+            and fact_spec.is_safety_critical
+            and fact_spec.value_raises_concern(selected.value)
+        ):
+            # Not recorded as an answer, but it is a concern.
+            return PromptResolution(
+                status="needs_confirmation",
+                prompt_id=open_prompt.prompt_id,
+                fact_key=open_prompt.fact_key,
+                fact_state=Unclear("ambiguous_prompt_reply", verified_span, concern_signal=True),
+            )
 
     return PromptResolution(
         status="needs_confirmation",

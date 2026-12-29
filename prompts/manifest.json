@@ -1,7 +1,7 @@
 {
   "files": {
     "classify_intent/v001.md": "36f9dfe923bd10c7071c305c5d61151765e8c22582388ab3350e74130d68b8c6",
-    "classify_intent/v002.md": "bd4ff854108d1747d4931b4e35cb04d25bf208f63a0f54a3c71334ae09086a3f",
+    "classify_intent/v002.md": "11f041d956bc1c640fdbc6140eb6633fde4c779677fb73c01c3c28c8732232e0",
     "compose_reply/v001.md": "5e3c9e45d798d7a2f57c58c901ab8579e82adcd3eb214568ef2cc00e577e12d5",
     "extract_moment/v001.md": "33d2c130c47e127330cfdc24d6fe104d4507ce82926dc4c573b2a363f52b90c3",
     "extract_moment/v002.md": "b02b83aabc99b696792d8eded7b37a6e93e0d2e402363483a8f8141214ebbf41",

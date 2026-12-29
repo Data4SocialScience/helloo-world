@@ -93,6 +93,7 @@ ANSWERS: Mapping[Task, dict[str, Any]] = {
     Task.CLASSIFY_INTENT: {
         "intents": ["intent_1"],
         "language_status": "english",
+        "harm_mention": "none",
         "prompt_reply": None,
         "correction": None,
     },
