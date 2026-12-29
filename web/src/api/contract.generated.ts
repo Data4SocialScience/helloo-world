@@ -437,6 +437,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/cards/{version_id}/rights-stops": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Author immediately stops the entire card for a rights problem even without a source */
+        post: operations["stopCardRights"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/sources/{source_version_id}/restrictions": {
         parameters: {
             query?: never;
@@ -680,6 +697,9 @@ export interface components {
             restricted_by?: string;
             reason?: string;
         };
+        CardRightsStop: {
+            reason: string;
+        };
         SourceRestriction: {
             /** Format: uuid */
             expected_rights_revision: string | null;
@@ -719,7 +739,7 @@ export interface components {
             created_at: string;
         };
         /** @enum {string} */
-        StaffAction: "edit" | "copy" | "submit" | "request_changes" | "approve" | "return_to_draft" | "publish" | "withdraw" | "classify" | "confirm_class" | "hold" | "lift_hold" | "restrict_source" | "successor";
+        StaffAction: "edit" | "copy" | "submit" | "request_changes" | "approve" | "return_to_draft" | "publish" | "withdraw" | "classify" | "confirm_class" | "hold" | "lift_hold" | "stop_card_rights" | "restrict_source" | "successor";
         ActionBlock: {
             action: components["schemas"]["StaffAction"];
             /** @enum {string} */
@@ -919,13 +939,16 @@ export interface components {
             /** Format: uuid */
             hold_id: string;
             /** @enum {string} */
-            origin: "import" | "clinician";
+            origin: "import" | "clinician" | "migration" | "external" | "rights";
             /** @enum {string} */
             scope: "all" | "versions";
             versions: string[];
             reason: string;
-            /** Format: uuid */
-            placed_by: string;
+            /**
+             * Format: uuid
+             * @description Null only for migration or independently recorded external flags.
+             */
+            placed_by: string | null;
             /** Format: date-time */
             placed_at: string;
             /** Format: uuid */
@@ -2220,6 +2243,40 @@ export interface operations {
             403: components["responses"]["StaffDenied"];
             404: components["responses"]["StaffMissing"];
             409: components["responses"]["Conflict"];
+            503: components["responses"]["StaffUnavailable"];
+        };
+    };
+    stopCardRights: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardRightsStop"];
+            };
+        };
+        responses: {
+            /** @description Committed restrictive decision. No clearance operation. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HoldRecord"];
+                };
+            };
+            400: components["responses"]["InvalidInput"];
+            401: components["responses"]["NotSignedIn"];
+            403: components["responses"]["StaffDenied"];
+            404: components["responses"]["StaffMissing"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["StaffTooLarge"];
+            422: components["responses"]["StaffBlocked"];
             503: components["responses"]["StaffUnavailable"];
         };
     };

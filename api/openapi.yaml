@@ -843,6 +843,34 @@ paths:
         '404': { $ref: '#/components/responses/StaffMissing' }
         '409': { $ref: '#/components/responses/Conflict' }
         '503': { $ref: '#/components/responses/StaffUnavailable' }
+  /api/admin/cards/{version_id}/rights-stops:
+    post:
+      operationId: stopCardRights
+      x-status: planned
+      x-task: T4 PR C
+      security: [{ bearerAuth: [] }]
+      summary: Author immediately stops the entire card for a rights problem even without a source
+      parameters:
+        - { name: version_id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CardRightsStop' }
+      responses:
+        '200':
+          description: Committed restrictive decision. No clearance operation.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HoldRecord' }
+        '400': { $ref: '#/components/responses/InvalidInput' }
+        '401': { $ref: '#/components/responses/NotSignedIn' }
+        '403': { $ref: '#/components/responses/StaffDenied' }
+        '404': { $ref: '#/components/responses/StaffMissing' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '413': { $ref: '#/components/responses/StaffTooLarge' }
+        '422': { $ref: '#/components/responses/StaffBlocked' }
+        '503': { $ref: '#/components/responses/StaffUnavailable' }
   /api/admin/sources/{source_version_id}/restrictions:
     post:
       operationId: restrictSource
@@ -1595,6 +1623,12 @@ components:
         decided_on: { type: string, format: date }
         restricted_by: { type: string, format: uuid }
         reason: { type: string, minLength: 1, maxLength: 500 }
+    CardRightsStop:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500, pattern: '\S' }
     SourceRestriction:
       type: object
       additionalProperties: false
@@ -1654,7 +1688,7 @@ components:
         created_at: { type: string, format: date-time }
     StaffAction:
       type: string
-      enum: [edit, copy, submit, request_changes, approve, return_to_draft, publish, withdraw, classify, confirm_class, hold, lift_hold, restrict_source, successor]
+      enum: [edit, copy, submit, request_changes, approve, return_to_draft, publish, withdraw, classify, confirm_class, hold, lift_hold, stop_card_rights, restrict_source, successor]
     ActionBlock:
       type: object
       additionalProperties: false
@@ -1879,11 +1913,11 @@ components:
       required: [hold_id, origin, scope, versions, reason, placed_by, placed_at]
       properties:
         hold_id: { type: string, format: uuid }
-        origin: { type: string, enum: [import, clinician] }
+        origin: { type: string, enum: [import, clinician, migration, external, rights] }
         scope: { type: string, enum: [all, versions] }
         versions: { type: array, items: { type: string, format: uuid } }
         reason: { type: string, minLength: 1 }
-        placed_by: { type: string, format: uuid }
+        placed_by: { type: [string, 'null'], format: uuid, description: Null only for migration or independently recorded external flags. }
         placed_at: { type: string, format: date-time }
         lifted_by: { type: string, format: uuid }
         lifted_at: { type: string, format: date-time }
