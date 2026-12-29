@@ -218,7 +218,11 @@ def test_F07_AC21_rights_restriction_survives_preview():
                 ),
             )
             decision = dict(
-                source_id=key, id=str(uuid4()), fingerprint="33" * 32, decision={"flag": "fixture"}
+                source_id=key,
+                id=str(uuid4()),
+                fingerprint="33" * 32,
+                decision={"flag": "fixture"},
+                reason=LABEL,
             )
             dependency(db, "rights", decision)
             x.update(status="clear", issues=[])

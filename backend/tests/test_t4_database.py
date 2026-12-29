@@ -138,6 +138,7 @@ def test_F07_AC02_every_owner_function_has_explicit_callers():
         "content.hold_card": {STAFF},
         "content.blocked": {APP, STAFF},
         "content.add_dependency": {STAFF},
+        "content.clear_rights": set(),
         "content.import_drafts": {STAFF},
         "content.review_asset": {STAFF},
         "content.expire_card": {WORKER},
