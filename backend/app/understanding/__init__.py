@@ -1,0 +1,42 @@
+"""T7 Slice 1: intent classification, span-verified fact extraction, child
+resolution, open-prompt attachment, and data-driven SPICES tagging.
+
+Safety assessment belongs to T6 and always runs first (SR-02). No routine
+understanding output is released without an explicit SafetyClearance token.
+"""
+
+from app.understanding.types import (
+    CardConditionSpec,
+    ConditionOutcome,
+    Contradicted,
+    Declined,
+    FactOrigin,
+    FactState,
+    IncidentFactMemory,
+    Known,
+    SafetyClearance,
+    SpanRange,
+    TriBool,
+    Unclear,
+    Unknown,
+    evaluate_condition_fact,
+    may_ask_clarification,
+)
+
+__all__ = [
+    "CardConditionSpec",
+    "ConditionOutcome",
+    "Contradicted",
+    "Declined",
+    "FactOrigin",
+    "FactState",
+    "IncidentFactMemory",
+    "Known",
+    "SafetyClearance",
+    "SpanRange",
+    "TriBool",
+    "Unclear",
+    "Unknown",
+    "evaluate_condition_fact",
+    "may_ask_clarification",
+]
