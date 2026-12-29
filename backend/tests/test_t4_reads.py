@@ -8,7 +8,7 @@ import pytest
 
 from app.content.reads import read_card, read_question
 from app.records import FamilyScope, FamilyTransaction, Result, Role, family_transaction
-from tests.t2_support import REVISION_EXPIRY, STAFF, connect, transaction
+from tests.t2_support import REVISION_EXPIRY, STAFF, WORKER, connect, transaction
 from tests.test_t4_database import bind, provision
 from tests.test_t4_fixes import hold, overdue, ready
 from tests.test_t4_import import LABEL, dependency
@@ -40,6 +40,12 @@ def test_F07_AC09_AC12_AC21_recheck_exact_card_before_use(stop):
                     move(db, version, "withdraw", reason="fixture", classification="error")
         with family_transaction(db, Role.APP, scope, REVISION_EXPIRY) as tx:
             assert read_card(tx, version) is None
+        if stop == "overdue":
+            # Leave no outstanding expiry for the separate batch-order test.
+            with transaction(db, WORKER):
+                assert db.execute("SELECT content.expire_card(%s)", (version,)).fetchone() == (
+                    True,
+                )
 
 
 @pytest.mark.database
