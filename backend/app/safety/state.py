@@ -26,10 +26,12 @@ class Admission:
 
 
 @dataclass(frozen=True)
-class Detection(Admission):
+class Detection:
+    family: UUID
+    mark: Mark
     event: UUID
     tier: Tier
-    codes: tuple[int, ...]
+    codes: tuple[str, ...]
     snapshot: Snapshot
     conversation: UUID | None
 
@@ -46,6 +48,7 @@ class Family:
         self._changed = Event()
         self._generation = 0
         self._changing = False
+        self._uncertain = False
         self._snapshot = UNKNOWN
         self._version = -1
 
@@ -58,6 +61,7 @@ class Family:
             if (
                 generation != self._generation
                 or self._changing
+                or self._uncertain
                 or value.version is None
                 or value.version < self._version
                 or (
@@ -73,27 +77,44 @@ class Family:
 
     def begin_change(self) -> None:
         with self._lock:
-            if self._changing:
+            if self._changing or self._uncertain:
                 raise RuntimeError("concurrent switch")
             self._generation += 1
             self._changing = True
             self._snapshot = UNKNOWN
 
     def finish_change(self, value: Snapshot | None) -> None:
-        """Publish after commit. Leave unknown on rollback or uncertain acknowledgement."""
+        """Publish after commit. None fences fills until the writer resolves commit or rollback."""
         with self._lock:
             if not self._changing:
                 raise RuntimeError("no switch")
             self._generation += 1
             self._changing = False
+            self._uncertain = value is None or value.version is None
             if value and value.version is not None and value.version > self._version:
                 self._version = value.version
                 self._snapshot = value
 
+    def revalidate(self, generation: int, committed: Snapshot) -> None:
+        """Writer only, after the uncertain transaction has definitively settled."""
+        with self._lock:
+            if (
+                not self._uncertain
+                or generation != self._generation
+                or committed.version is None
+                or committed.version < self._version
+                or committed.mode == "unknown"
+            ):
+                raise RuntimeError("unresolved switch")
+            self._generation += 1
+            self._version = committed.version
+            self._snapshot = committed
+            self._uncertain = False
+
     def detect(
         self,
         tier: Tier,
-        codes: tuple[int, ...],
+        codes: tuple[str, ...],
         *,
         admitted: Snapshot | None = None,
         conversation: UUID | None = None,
@@ -129,6 +150,11 @@ class Family:
             previous, self._changed = self._changed, signal
         previous.set()
 
+    def restore_offline(self, event: UUID) -> None:
+        """Startup only, before publishing the registry to any request."""
+        with self._lock:
+            self._offline.add(event)
+
     def flushed_offline(self, event: UUID) -> None:
         signal = Event()
         with self._lock:
@@ -153,6 +179,8 @@ class Family:
                 return None
 
     def current(self, token: Admission) -> bool:
+        if not isinstance(token, Admission):
+            return False
         with self._lock:
             return (
                 token.family == self._key

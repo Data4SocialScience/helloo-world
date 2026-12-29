@@ -19,7 +19,7 @@ def test_F02_AC60_AC61_F03_AC29_gate_interleaving():
 
     def later():
         barrier.wait()
-        hit = registry.get(key).detect("urgent", (1,))
+        hit = registry.get(key).detect("urgent", ("X1",))
         barrier.wait()
         return hit
 
@@ -40,7 +40,7 @@ def test_F03_AC38_AC43_F02_AC74_pending_and_reverse_commit():
 
     def detect():
         start.wait()
-        return a.detect("emergency", (3,))
+        return a.detect("emergency", ("X3",))
 
     with ThreadPoolExecutor(2) as pool:
         tasks = [pool.submit(detect) for _ in range(2)]
@@ -55,7 +55,7 @@ def test_F03_AC38_AC43_F02_AC74_pending_and_reverse_commit():
         assert a.admit(0) is None
         a.confirm(x.event)
         assert a.admit(0).mark == y.mark
-        z = a.detect("concern", (2,))
+        z = a.detect("concern", ("X2",))
         assert a.last_urgent() == 2
         assert a.admit(0.001) is None
         wait = pool.submit(a.admit, 5)
@@ -65,18 +65,18 @@ def test_F03_AC38_AC43_F02_AC74_pending_and_reverse_commit():
 
 def test_IR08_F02_AC75_AC76_AC77_late_fill():
     a = family()
-    missing = a.detect("concern", (1,))
+    missing = a.detect("concern", ("X1",))
     old = a.generation()
     assert a.fill(old, Snapshot("on", 2))
-    before = a.detect("urgent", (2,))
+    before = a.detect("urgent", ("X2",))
     a.begin_change()
-    changing = a.detect("urgent", (3,))
+    changing = a.detect("urgent", ("X3",))
     late = a.generation()
     assert not a.fill(old, Snapshot("on", 2))
     a.finish_change(Snapshot("off", 3))
     assert not a.fill(late, Snapshot("on", 2))
     assert not a.fill(a.generation(), Snapshot("on", 2))
-    after = a.detect("urgent", (4,))
+    after = a.detect("urgent", ("X4",))
     a.begin_change()
     a.finish_change(Snapshot("on", 4))
     assert missing.snapshot == changing.snapshot == Snapshot("unknown", None)
@@ -84,13 +84,13 @@ def test_IR08_F02_AC75_AC76_AC77_late_fill():
     assert after.snapshot == Snapshot("off", 3)
     a.begin_change()
     a.finish_change(None)
-    assert a.detect("urgent", (1,)).snapshot.mode == "unknown"
-    assert a.detect("concern", (5,), admitted=before.snapshot).snapshot == before.snapshot
+    assert a.detect("urgent", ("X1",)).snapshot.mode == "unknown"
+    assert a.detect("concern", ("X5",), admitted=before.snapshot).snapshot == before.snapshot
 
 
 def test_F02_AC74_IR08_wait_rechecks_and_stale_read(monkeypatch):
     a = family()
-    first = a.detect("urgent", (9,))
+    first = a.detect("urgent", ("X9",))
     read = Barrier(2, timeout=5)
     resume = Barrier(2, timeout=5)
 
@@ -115,7 +115,7 @@ def test_F02_AC74_IR08_wait_rechecks_and_stale_read(monkeypatch):
         pending = pool.submit(a.admit, 5)
         waiting.wait()
         a.begin_change()
-        second = a.detect("concern", (3,))
+        second = a.detect("concern", ("X3",))
         a.finish_change(Snapshot("off", 2))
         a.confirm(first.event)
         a.flushed_offline(second.event)
@@ -123,4 +123,4 @@ def test_F02_AC74_IR08_wait_rechecks_and_stale_read(monkeypatch):
         assert pending.result() is None
         assert not stale.result()
         assert second.snapshot.mode == "unknown"
-        assert a.detect("concern", (1,)).snapshot.mode == "off"
+        assert a.detect("concern", ("X1",)).snapshot.mode == "off"

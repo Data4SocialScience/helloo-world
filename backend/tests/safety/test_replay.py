@@ -17,8 +17,8 @@ def entry(epoch, **fields):
         response=2,
         bundle=1,
         tier="concern",
-        rules=(1,),
-        triggers=((1, 2, 3),),
+        rules=("RULE_X",),
+        triggers=(("X", "unknown", "quoted"),),
         created=fields.pop("created", 100),
         **fields,
     )
@@ -28,17 +28,17 @@ def test_F03_AC18_AC19_AC33_AC38_AC39_AC43(tmp_path):
     q = Queue(tmp_path)
     a = entry(1, snapshot="off")
     b = entry(2, family=a.family, snapshot="unknown")
-    assert q.append(b)
-    assert q.append(a)
-    assert not q.append(a)
-    assert not q.append(a.model_copy(update={"event": uuid4()}))
+    assert q.append(b).status == "flushed"
+    assert q.append(a).status == "flushed"
+    assert q.append(a).status == "duplicate"
+    assert q.append(a.model_copy(update={"event": uuid4()})).status == "duplicate"
     assert Queue(tmp_path).ordered() == [a, b]
     q.confirm(a)
     q.confirm(a)
-    assert not q.append(a)
+    assert q.append(a).status == "confirmed"
     c = entry(3, snapshot="on")
     q.confirm(c)
-    assert not q.append(c)
+    assert q.append(c).status == "confirmed"
     assert Queue(tmp_path).ordered() == [b]
     with pytest.raises(ValueError):
         entry(4, snapshot="on", text="CANARY")
@@ -52,8 +52,11 @@ def test_F03_AC35_AC48_AC49_age_order(tmp_path):
         q.append(item)
     alerts, expired = q.sweep(now=100, alert_age=5, max_age=10)
     assert alerts == [items[0].event]
-    assert expired == [(items[2].event, "concern", 21), (items[1].event, "concern", 10)]
-    assert not q.append(items[2])
+    assert [record.log_fields() for record in expired] == [
+        (items[2].event, "concern", 21),
+        (items[1].event, "concern", 10),
+    ]
+    assert q.append(items[2]).status == "cutoff"
     assert Queue(tmp_path).ordered() == [items[0], items[3]]
 
 
@@ -75,7 +78,7 @@ def test_F03_AC41_purge_race(tmp_path):
         barrier.wait()
         q.purge(x.family)
         future.result()
-    assert not q.append(late)
+    assert q.append(late).status == "purged"
     assert Queue(tmp_path).ordered() == [y]
 
 

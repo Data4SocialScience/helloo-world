@@ -211,7 +211,13 @@ def test_SR22_minima(allowance, minimum, retry, requests):
 
 @pytest.mark.parametrize(
     "text,part",
-    [("can't", "can"), ("can’t", "can"), ("a\u200fb", "a"), ("a\u00adb", "b"), ("a\u0301b", "b")],
+    [
+        ("can't", "can"),
+        ("can\u2019t", "can"),
+        ("a\u200fb", "a"),
+        ("a\u00adb", "b"),
+        ("a\u0301b", "b"),
+    ],
 )
 def test_F02_AC53_internal_boundaries(text, part):
     assert not compare(part, [Turn(1, "parent", text)])[0].whole

@@ -20,6 +20,9 @@ class Stage(Enum):
 
 
 class Failure(Enum):
+    def __bool__(self) -> bool:
+        raise TypeError("match failure or inspect the complete result explicitly")
+
     INPUT = auto()
     BUSY = auto()
     OUTPUT = auto()
