@@ -34,7 +34,7 @@ question_option card_example card_embedding content_transition contributor bundl
 manifest_entry referral_contact rule setting_change preview_exception
 staff source_revision rights_revision situation_revision
 evidence fact_revision asset_decision import_receipt
-import_item receipt_line serving_restriction restriction_version
+import_item receipt_line creation_receipt serving_restriction restriction_version
 resolution reconciliation_request draft_revision review_snapshot
 review_approval withdrawal_decision card_search asset_registry
 """.split()
@@ -132,7 +132,22 @@ def editorial():
 
 
 def change_setting(setting, *, enabled, retention_days=None, staff=None):
-    """Append one recorded change to a database setting, as staff."""
+    """The operator records D-A. Only publishers can change D-B."""
+    if setting == "adverse_report_retention":
+        with connect() as db, transaction(db, "migrator"):
+            insert(
+                db,
+                "content.setting_change",
+                id=uuid4(),
+                setting=setting,
+                sequence=next_sequence(db, "content.setting_change", "setting", setting),
+                enabled=enabled,
+                retention_days=retention_days,
+                changed_by=staff or uuid4(),
+                changed_at=NOW,
+                reason="founder:synthetic-proof synthetic test change",
+            )
+        return
     with editorial() as (db, actor):
         insert(
             db,
