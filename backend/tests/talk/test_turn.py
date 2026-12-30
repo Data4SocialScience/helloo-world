@@ -104,6 +104,14 @@ def test_nothing_is_composed_or_saved_without_a_clearance(assessment: dict[str, 
     assert world.cancelled == 1 and "release" in world.calls
 
 
+@pytest.mark.parametrize("answering", [DRAFT, Checked(uuid4(), DRAFT)], ids=["unchecked", "theirs"])
+def test_a_draft_not_checked_for_this_message_is_never_saved(answering: object) -> None:
+    world = World()
+    world.answering = answering
+    assert go(world) == Failed("model_unavailable")
+    assert "commit" not in world.calls
+
+
 def test_a_concern_in_the_message_gets_help_with_no_storage_in_front_of_it() -> None:
     world = World()
     world.assessment = Finding(TURN.message, "hit")

@@ -55,6 +55,12 @@ def test_another_messages_ingredient_releases_nothing(ingredient: str) -> None:
     assert isinstance(fresh(**{ingredient: theirs}), Withheld)
 
 
+def test_a_draft_checked_for_another_message_releases_nothing_even_if_saved() -> None:
+    theirs = Checked(OTHER, DRAFT)
+    saved = Committed(TURN, uuid4(), uuid4(), theirs)
+    assert fresh(checked=theirs, committed=saved) == Withheld("output_check")
+
+
 def test_what_was_saved_must_be_what_was_checked() -> None:
     other = Checked(TURN, replace(DRAFT, blocks=(replace(ADVICE, text="different"),)))
     assert isinstance(fresh(committed=Committed(TURN, uuid4(), uuid4(), other)), Withheld)
