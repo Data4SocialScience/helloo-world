@@ -11,7 +11,7 @@ import pytest
 
 from app.llm.client import CallResult
 from app.llm.prompts import DEFAULT_PROMPTS_DIR, load_prompts
-from app.llm.tasks import CALL_TASKS, Call, Task
+from app.llm.tasks import CALL_TASKS, Call
 from app.llm.textcheck import pack_data, span_in
 from app.llm.transport import TransportRequest
 from tests.t5_support import (
@@ -92,10 +92,12 @@ def test_T5_07_requests_have_no_tools_field() -> None:
     assert names == {"call", "tasks", "instructions", "data", "output_schema"}
 
 
-@pytest.mark.parametrize("task", list(Task))
-def test_T5_07_prompt_files_have_no_data_slot(task: Task) -> None:
-    text = (DEFAULT_PROMPTS_DIR / task.value / "v001.md").read_text(encoding="utf-8")
-    assert not re.search(r"[{}$]|%s|%\(|<[A-Za-z_/]", text)
+def test_T5_07_prompt_files_have_no_data_slot() -> None:
+    prompt_files = sorted(DEFAULT_PROMPTS_DIR.glob("*/*.md"))
+    assert prompt_files
+    for path in prompt_files:
+        text = path.read_text(encoding="utf-8")
+        assert not re.search(r"[{}$]|%s|%\(|<[A-Za-z_/]", text), path.name
 
 
 @pytest.mark.parametrize(

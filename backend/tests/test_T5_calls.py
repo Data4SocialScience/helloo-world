@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from app.llm.budget import RETRY_CALLS
 from app.llm.client import CallResult
 from app.llm.failures import CallFailed, FailureReason, SafeFailure
 from app.llm.schemas import ClosedLists
@@ -26,6 +27,8 @@ from tests.t5_support import (
 SAFE_FAILURE = {
     Call.A: SafeFailure.X03,
     Call.B: SafeFailure.X04,
+    Call.B_FAST: SafeFailure.X04,
+    Call.TAGS: SafeFailure.X04,
     Call.C: SafeFailure.X06,
     Call.D: SafeFailure.X08,
 }
@@ -78,7 +81,8 @@ def assert_invalid(call: Call, task: Task, step: Any) -> None:
     assert result.reason is FailureReason.INVALID_OUTPUT
     assert result.safe_failure is SAFE_FAILURE[call]
     assert not hasattr(result, "outputs")
-    assert len(fake.requests) == 2  # the reply's one retry, then the call ends
+    expected_attempts = 2 if call in RETRY_CALLS else 1
+    assert len(fake.requests) == expected_attempts
 
 
 @pytest.mark.parametrize("task", list(Task))
@@ -90,6 +94,8 @@ def test_T5_02_missing_field_is_invalid_output(task: Task) -> None:
 def test_T5_02_extra_key_is_invalid_output(task: Task) -> None:
     assert_invalid(call_of(task), task, _bad(task, made_up_key="x"))
 
+
+_BASE_INCIDENT: dict[str, Any] = ANSWERS[Task.EXTRACT_MOMENT]["incidents"][0]
 
 OUT_OF_LIST: list[tuple[str, Task, dict[str, Any]]] = [
     ("tier", Task.SAFETY_ASSESS, {"tier": "tier_zzz"}),
@@ -112,9 +118,48 @@ OUT_OF_LIST: list[tuple[str, Task, dict[str, Any]]] = [
     ("option", Task.SAFETY_ASSESS, {"resolution": {"option_code": "zzz", "span": "box"}}),
     ("intent", Task.CLASSIFY_INTENT, {"intents": ["intent_zzz"]}),
     ("no_intent", Task.CLASSIFY_INTENT, {"intents": []}),
-    ("fact", Task.EXTRACT_MOMENT, {"fields": [{"fact": "zzz", "value": None, "span": None}]}),
-    ("child", Task.EXTRACT_MOMENT, {"child_ref": "child_zzz"}),
-    ("event_type", Task.PROPOSE_TAGS, {"event_type": "event_zzz"}),
+    ("intent_twice", Task.CLASSIFY_INTENT, {"intents": ["intent_1", "intent_1"]}),
+    (
+        "prompt_option",
+        Task.CLASSIFY_INTENT,
+        {
+            "prompt_reply": {
+                "attachment": "answers_option",
+                "option_code": "opt_zzz",
+                "span": "blue box",
+            }
+        },
+    ),
+    (
+        "fact",
+        Task.EXTRACT_MOMENT,
+        {
+            "incidents": [
+                {
+                    **_BASE_INCIDENT,
+                    "fields": [
+                        {
+                            "fact": "zzz",
+                            "value": None,
+                            "span": None,
+                            "polarity": "uncertain",
+                            "attribution": "parent_observed",
+                        }
+                    ],
+                }
+            ]
+        },
+    ),
+    (
+        "child",
+        Task.EXTRACT_MOMENT,
+        {"incidents": [{**_BASE_INCIDENT, "primary_child_ref": "child_zzz"}]},
+    ),
+    (
+        "event_type",
+        Task.PROPOSE_TAGS,
+        {"tags": [{"incident_index": 0, "event_type": "event_zzz"}]},
+    ),
     ("card_id", Task.RANK_CARDS, {"order": ["card_zzz"]}),
     ("card_twice", Task.RANK_CARDS, {"order": ["card_1", "card_1"]}),
     (
@@ -193,7 +238,7 @@ def test_T5_02_wrong_type_is_not_coerced() -> None:
 
 @pytest.mark.parametrize(
     ("call", "bad_task"),
-    [(call, task) for call in (Call.B, Call.C, Call.D) for task in CALL_TASKS[call]],
+    [(call, task) for call in (Call.B, Call.B_FAST, Call.C, Call.D) for task in CALL_TASKS[call]],
 )
 def test_T5_06_combined_call_with_one_bad_part_fails_whole(call: Call, bad_task: Task) -> None:
     fake = fake_for(call, **{bad_task.value: {}})

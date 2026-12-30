@@ -1,0 +1,34 @@
+from collections.abc import Mapping
+from typing import Protocol
+
+from .types import Assessment, Condition, Definition, Fact, Request, Snapshot
+
+
+class Reader(Protocol):
+    """Transaction-scoped adapter. Map owner failures to None or Unavailable.
+
+    Read current T4 published material and scoped T7 state_for results together.
+    servable requires all SR-11/18 metadata, rights, dependency and hold checks.
+    The adapter must assemble every required claim, specifying required_cautions and content_class,
+    from the pinned revision.
+    """
+
+    def read(self, scope: Request, version: str, variant: str) -> Snapshot | None: ...
+
+    def require_safety_definitions(
+        self, conditions: tuple[Condition, ...], definitions: Mapping[str, Definition]
+    ) -> None:
+        """Call T7 with the full published registry. Translate rejection to InvalidRegistry."""
+        ...
+
+    def assess(self, state: Snapshot, facts: Mapping[str, Fact]) -> Assessment:
+        """Apply T4 predicates and T7 condition outcomes. Either veto wins."""
+        ...
+
+
+class InvalidRegistry(Exception):
+    pass
+
+
+class Unavailable(Exception):
+    pass
