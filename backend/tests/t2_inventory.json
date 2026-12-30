@@ -738,21 +738,6 @@
    "owner": "migrator",
    "security_definer": false
   },
-  "content.word_parts(text)": {
-   "acl": [
-    "content_writer EXECUTE",
-    "migrator EXECUTE"
-   ],
-   "config": [
-    "search_path=pg_catalog, pg_temp"
-   ],
-   "execute": [
-    "migrator",
-    "content_writer"
-   ],
-   "owner": "migrator",
-   "security_definer": false
-  },
   "family.admission()": {
    "acl": [
     "migrator EXECUTE"

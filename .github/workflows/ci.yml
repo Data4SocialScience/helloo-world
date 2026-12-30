@@ -40,8 +40,8 @@ jobs:
       - name: make migrate
         run: make migrate
 
-      - name: make ci-backend
-        run: make ci-backend
+      - name: Check safety mutexes and run backend CI
+        run: make check-safety-mutex ci-backend
 
       - name: Upload run records (IR-12)
         if: always()

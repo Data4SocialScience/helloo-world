@@ -20,7 +20,7 @@ def signed_in_family(conn: psycopg.Connection[Any], subject: UUID) -> UUID | Non
     """The family ID of this verified subject, or None."""
     with conn.transaction():
         conn.execute(f"SET LOCAL ROLE {Role.APP.value}")
-        conn.execute("SELECT pg_advisory_xact_lock(70403, hashtext(%s::uuid::text))", (subject,))
+        # staff_reserved acquires the same identity lock as provisioning.
         reserved = conn.execute("SELECT content.staff_reserved(%s)", (subject,)).fetchone()
         if not reserved or reserved[0] is not False:
             raise ApiError("not_allowed")
