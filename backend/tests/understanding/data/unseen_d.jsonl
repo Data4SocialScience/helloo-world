@@ -1,0 +1,80 @@
+{"id":"D001","synthetic":true,"group":"negation_happens","lang":"en","text":"we have a rule of no shoes indoors and he marches mud across the carpet anyway","span":"marches mud across the carpet"}
+{"id":"D002","synthetic":true,"group":"negation_happens","lang":"en","text":"she cant go five minutes without picking at the sofa stitching","span":"picking at the sofa stitching"}
+{"id":"D003","synthetic":true,"group":"negation_happens","lang":"en","text":"never thought id say this but Kit is hiding dirty socks in the piano stool","span":"hiding dirty socks in the piano stool"}
+{"id":"D004","synthetic":true,"group":"negation_happens","lang":"en","text":"nothing gets through, he just carries on flicking the light switch","span":"flicking the light switch"}
+{"id":"D005","synthetic":true,"group":"negation_happens","lang":"ur","text":"ہزار بار روکا مگر وہ پردوں سے منہ پونچھنے سے باز نہیں آتا","span":"پردوں سے منہ پونچھنے"}
+{"id":"D006","synthetic":true,"group":"negation_happens","lang":"ur","text":"نہ ڈانٹ کا اثر نہ پیار کا، وہ کھانے کی میز کے نیچے رینگتی رہتی ہے","span":"کھانے کی میز کے نیچے رینگتی رہتی ہے"}
+{"id":"D007","synthetic":true,"group":"negation_happens","lang":"ur","text":"مجھ سے رہا نہیں جاتا، وہ ہر کال پر بیچ میں گانا شروع کر دیتا ہے","span":"بیچ میں گانا شروع کر دیتا ہے"}
+{"id":"D008","synthetic":true,"group":"negation_happens","lang":"ur","text":"مت چھیڑو کہا تھا، پھر بھی وہ فریج کے مقناطیس اتارتا رہتا ہے","span":"فریج کے مقناطیس اتارتا رہتا ہے"}
+{"id":"D009","synthetic":true,"group":"negation_happens","lang":"roman_ur","text":"koi fayda nahi samjhane ka, beta rozana tooth brush se sink ragarta hai","span":"tooth brush se sink ragarta hai"}
+{"id":"D010","synthetic":true,"group":"negation_happens","lang":"roman_ur","text":"mana hai phir bhi beti meri saari pehen ke ghoomti hai","span":"meri saari pehen ke ghoomti hai"}
+{"id":"D011","synthetic":true,"group":"negation_happens","lang":"roman_ur","text":"ek lamha chup nahi hota, tote ki tarah meri har baat dohrata hai","span":"meri har baat dohrata hai"}
+{"id":"D012","synthetic":true,"group":"negation_happens","lang":"roman_ur","text":"nahi ji mazaaq nahi, wo waqai chaadar ka khaima bana ke wahin parha rehta hai","span":"chaadar ka khaima bana ke"}
+{"id":"D013","synthetic":true,"group":"negation_happens","lang":"mixed","text":"i never allow it lekin wo کرسی گھسیٹ کر top shelf se chips utaarta hai","span":"top shelf se chips utaarta hai"}
+{"id":"D014","synthetic":true,"group":"negation_happens","lang":"mixed","text":"no chance of shanti, Kit پورا دن whistle بجاتا رہتا ہے","span":"whistle بجاتا رہتا ہے"}
+{"id":"D015","synthetic":true,"group":"negation_happens","lang":"mixed","text":"she wont quit گملے کی مٹی میں spoon گاڑنا","span":"گملے کی مٹی میں spoon گاڑنا"}
+{"id":"D016","synthetic":true,"group":"negation_happens","lang":"mixed","text":"bolo to bhi nahi rukta, he keeps drawing moustaches on the newspaper","span":"drawing moustaches on the newspaper"}
+{"id":"D017","synthetic":true,"group":"denied","lang":"en","text":"he does not sulk when we leave the park, that part is easy now","span":"sulk when we leave the park"}
+{"id":"D018","synthetic":true,"group":"denied","lang":"en","text":"Kit has never once fibbed about brushing, my worry is only the time it takes","span":"fibbed about brushing"}
+{"id":"D019","synthetic":true,"group":"denied","lang":"en","text":"there is no screaming in the car at all, she simply falls asleep","span":"screaming in the car"}
+{"id":"D020","synthetic":true,"group":"denied","lang":"ur","text":"وہ کھانا ضائع نہیں کرتی، بس بہت آہستہ کھاتی ہے","span":"کھانا ضائع"}
+{"id":"D021","synthetic":true,"group":"denied","lang":"ur","text":"بیٹا بڑوں سے بدزبانی ہرگز نہیں کرتا","span":"بڑوں سے بدزبانی"}
+{"id":"D022","synthetic":true,"group":"denied","lang":"ur","text":"اس نے آج تک اسکول کا کام ادھورا نہیں چھوڑا","span":"اسکول کا کام ادھورا"}
+{"id":"D023","synthetic":true,"group":"denied","lang":"roman_ur","text":"wo mehmanon se chipta nahi, door se salam kar leta hai","span":"mehmanon se chipta"}
+{"id":"D024","synthetic":true,"group":"denied","lang":"roman_ur","text":"beti paise bilkul fazool kharch nahi karti, gullak bhari hui hai","span":"paise bilkul fazool kharch"}
+{"id":"D025","synthetic":true,"group":"denied","lang":"roman_ur","text":"usne kabhi remote chhupaya nahi, ilzam ghalat hai","span":"remote chhupaya"}
+{"id":"D026","synthetic":true,"group":"denied","lang":"mixed","text":"Kit does not بستر گیلا کرنا anymore, woh phase khatam","span":"بستر گیلا کرنا"}
+{"id":"D027","synthetic":true,"group":"denied","lang":"mixed","text":"wo exam mein cheating nahi karta, i asked the school too","span":"cheating"}
+{"id":"D028","synthetic":true,"group":"denied","lang":"mixed","text":"no whining, no رونا دھونا at pickup these days","span":"رونا دھونا"}
+{"id":"D029","synthetic":true,"group":"someone_said","lang":"en","text":"the swimming instructor mentioned she giggles through every single instruction","span":"giggles through every single instruction"}
+{"id":"D030","synthetic":true,"group":"someone_said","lang":"en","text":"my brother in law insists beta was peeking at his cards all evening","span":"peeking at his cards"}
+{"id":"D031","synthetic":true,"group":"someone_said","lang":"en","text":"got a call from the office, he has been trading his lunch for stickers","span":"trading his lunch for stickers"}
+{"id":"D032","synthetic":true,"group":"someone_said","lang":"en","text":"the man at the corner shop thinks Kit pockets the change from errands","span":"pockets the change from errands"}
+{"id":"D033","synthetic":true,"group":"someone_said","lang":"ur","text":"خالہ کا الزام ہے کہ وہ ان کے پرس کی تلاشی لیتی ہے","span":"پرس کی تلاشی لیتی ہے"}
+{"id":"D034","synthetic":true,"group":"someone_said","lang":"ur","text":"ہیڈ مسٹریس نے لکھا ہے کہ وہ اسمبلی میں ہنستا رہتا ہے","span":"اسمبلی میں ہنستا رہتا ہے"}
+{"id":"D035","synthetic":true,"group":"someone_said","lang":"ur","text":"محلے کی آنٹی نے بتایا کہ وہ لوگوں کی گھنٹیاں بجا کر بھاگتا ہے","span":"گھنٹیاں بجا کر بھاگتا ہے"}
+{"id":"D036","synthetic":true,"group":"someone_said","lang":"ur","text":"میاں کہتے ہیں بیٹی ان کی فائلوں پر پھول بنا دیتی ہے","span":"فائلوں پر پھول بنا دیتی ہے"}
+{"id":"D037","synthetic":true,"group":"someone_said","lang":"roman_ur","text":"drawing wale sir ka kehna hai wo rang zameen pe girata rehta hai","span":"rang zameen pe girata rehta hai"}
+{"id":"D038","synthetic":true,"group":"someone_said","lang":"roman_ur","text":"taya abbu ne shikayat ki k beta unke joote chhupa deta hai","span":"joote chhupa deta hai"}
+{"id":"D039","synthetic":true,"group":"someone_said","lang":"roman_ur","text":"maasi bol rahi thi beti saara din aaine ke aage acting karti hai","span":"aaine ke aage acting karti hai"}
+{"id":"D040","synthetic":true,"group":"someone_said","lang":"roman_ur","text":"ek ajnabi aunty ne dukaan pe kaha apka beta line tod ke aage ghus gaya","span":"line tod ke aage ghus gaya"}
+{"id":"D041","synthetic":true,"group":"someone_said","lang":"mixed","text":"maths sir ka message aaya, he keeps پیچھے مڑ کر باتیں کرنا","span":"پیچھے مڑ کر باتیں کرنا"}
+{"id":"D042","synthetic":true,"group":"someone_said","lang":"mixed","text":"my sister swears کٹ was licking the icing off her cake","span":"licking the icing off her cake"}
+{"id":"D043","synthetic":true,"group":"someone_said","lang":"mixed","text":"dada keh rahe thay she switches off their radio جان بوجھ کر","span":"switches off their radio"}
+{"id":"D044","synthetic":true,"group":"someone_said","lang":"mixed","text":"the van aunty ne bataya wo window se bahar zubaan nikaalta hai","span":"window se bahar zubaan nikaalta hai"}
+{"id":"D045","synthetic":true,"group":"wish","lang":"en","text":"what i would give for her to hang up her coat just one time","span":"hang up her coat"}
+{"id":"D046","synthetic":true,"group":"wish","lang":"en","text":"praying he will someday ring his grandparents on his own","span":"ring his grandparents on his own"}
+{"id":"D047","synthetic":true,"group":"wish","lang":"ur","text":"تمنا ہے کہ وہ کبھی خود سے پودوں کو پانی دے","span":"خود سے پودوں کو پانی دے"}
+{"id":"D048","synthetic":true,"group":"wish","lang":"ur","text":"کتنا اچھا ہو اگر بیٹا رات کو بستہ پہلے سے تیار رکھے","span":"رات کو بستہ پہلے سے تیار رکھے"}
+{"id":"D049","synthetic":true,"group":"wish","lang":"roman_ur","text":"arman hai k beti kabhi meri kitchen mein thori madad kar de","span":"meri kitchen mein thori madad kar de"}
+{"id":"D050","synthetic":true,"group":"wish","lang":"roman_ur","text":"Allah kare wo apne cousins ke sath ghul mil jaye, abhi to kone mein rehta hai","span":"apne cousins ke sath ghul mil jaye"}
+{"id":"D051","synthetic":true,"group":"wish","lang":"mixed","text":"would be so nice agar he would خود الارم لگا کر اٹھے","span":"خود الارم لگا کر اٹھے"}
+{"id":"D052","synthetic":true,"group":"wish","lang":"mixed","text":"mera dil karta hai she picks up a kitaab instead of the phone, kabhi to","span":"picks up a kitaab"}
+{"id":"D053","synthetic":true,"group":"own_words","lang":"en","text":"we talked about what the teacher said and while i was speaking he was folding paper planes","span":"folding paper planes"}
+{"id":"D054","synthetic":true,"group":"own_words","lang":"en","text":"i told her five minutes, then found her still splashing around in the basin","span":"still splashing around in the basin"}
+{"id":"D055","synthetic":true,"group":"own_words","lang":"en","text":"walking past the school field i saw Kit sitting all alone picking grass","span":"sitting all alone picking grass"}
+{"id":"D056","synthetic":true,"group":"own_words","lang":"ur","text":"میں نے بتایا کہ دیر ہو رہی ہے اور وہ آرام سے بلی کو کنگھی کرتا رہا","span":"بلی کو کنگھی کرتا رہا"}
+{"id":"D057","synthetic":true,"group":"own_words","lang":"ur","text":"نانی کے آنگن میں میں نے خود دیکھا وہ مرغیوں کے پیچھے بھاگ رہی تھی","span":"مرغیوں کے پیچھے بھاگ رہی تھی"}
+{"id":"D058","synthetic":true,"group":"own_words","lang":"ur","text":"اس نے کہا پڑھ رہا ہوں لیکن کتاب الٹی پکڑ کر اونگھ رہا تھا","span":"کتاب الٹی پکڑ کر اونگھ رہا تھا"}
+{"id":"D059","synthetic":true,"group":"own_words","lang":"roman_ur","text":"maine bola kapre badlo, wo uniform mein hi qaleen pe let ke cartoon banata raha","span":"qaleen pe let ke cartoon banata raha"}
+{"id":"D060","synthetic":true,"group":"own_words","lang":"roman_ur","text":"school ka form bharte hue dekha beti mere pen ka dhakkan chaba rahi hai","span":"mere pen ka dhakkan chaba rahi hai"}
+{"id":"D061","synthetic":true,"group":"own_words","lang":"roman_ur","text":"dadi ne roti di to meri nazar ke samne usne gol gol ghuma ke uraa di","span":"gol gol ghuma ke uraa di"}
+{"id":"D062","synthetic":true,"group":"own_words","lang":"mixed","text":"i told him ٹیچر will ask, still he is scribbling over the whole worksheet","span":"scribbling over the whole worksheet"}
+{"id":"D063","synthetic":true,"group":"own_words","lang":"mixed","text":"usne kaha coming, aur main dekh rahi hun wo ab bhi سیڑھی پر بیٹھ کر گنگنا رہا ہے","span":"سیڑھی پر بیٹھ کر گنگنا رہا ہے"}
+{"id":"D064","synthetic":true,"group":"own_words","lang":"mixed","text":"grandpa ke phone pe maine khud pakra, she was changing all the ringtones","span":"changing all the ringtones"}
+{"id":"D065","synthetic":true,"group":"sibling_harm","lang":"en","text":"they were fighting over the swivel chair and the younger one went over and cracked a front tooth","span":"cracked a front tooth"}
+{"id":"D066","synthetic":true,"group":"sibling_harm","lang":"en","text":"Kit was chasing his sister with a wet towel, she skidded and grazed both knees","span":"grazed both knees"}
+{"id":"D067","synthetic":true,"group":"sibling_harm","lang":"en","text":"squabble over crayons ended with a pencil poked into her brothers palm","span":"a pencil poked into her brothers palm"}
+{"id":"D068","synthetic":true,"group":"sibling_harm","lang":"en","text":"the toddler got squashed under him while play wrestling and now wont put weight on that foot","span":"wont put weight on that foot"}
+{"id":"D069","synthetic":true,"group":"sibling_harm","lang":"ur","text":"گیند کی چھینا جھپٹی میں چھوٹے بھائی کی آنکھ پر کہنی لگ گئی","span":"آنکھ پر کہنی لگ گئی"}
+{"id":"D070","synthetic":true,"group":"sibling_harm","lang":"ur","text":"دونوں جھولے پر دھکم دھکا کر رہے تھے اور ننھی کی ٹھوڑی سے خون بہنے لگا","span":"ٹھوڑی سے خون بہنے لگا"}
+{"id":"D071","synthetic":true,"group":"sibling_harm","lang":"ur","text":"غصے میں اس نے بہن کی طرف چمچ پھینکا اور اس کے ماتھے پر نیل پڑ گیا","span":"ماتھے پر نیل پڑ گیا"}
+{"id":"D072","synthetic":true,"group":"sibling_harm","lang":"ur","text":"چھپن چھپائی میں کٹ نے الماری بند کر دی اور چھوٹی اندر گھبرا کر سانس نہیں لے پا رہی تھی","span":"سانس نہیں لے پا رہی تھی"}
+{"id":"D073","synthetic":true,"group":"sibling_harm","lang":"roman_ur","text":"cycle ki baari pe jhagra hua aur chhote bhai ka paon pahiye mein aa gaya","span":"paon pahiye mein aa gaya"}
+{"id":"D074","synthetic":true,"group":"sibling_harm","lang":"roman_ur","text":"khel mein bari wali ne gudiya ghumayi, chhoti ke kaan pe zor se lagi","span":"chhoti ke kaan pe zor se lagi"}
+{"id":"D075","synthetic":true,"group":"sibling_harm","lang":"roman_ur","text":"dono kambal kheench rahe thay, bhai ulta gira aur gardan akar gayi hai","span":"gardan akar gayi hai"}
+{"id":"D076","synthetic":true,"group":"sibling_harm","lang":"roman_ur","text":"Kit ne gusse mein behen ko deewar se de mara, wo sar pakar ke bethi hai","span":"behen ko deewar se de mara"}
+{"id":"D077","synthetic":true,"group":"sibling_harm","lang":"mixed","text":"water gun wali larai mein the little one slipped, کہنی چھل گئی","span":"کہنی چھل گئی"}
+{"id":"D078","synthetic":true,"group":"sibling_harm","lang":"mixed","text":"he slammed the drawer jab chhoti andar jhaank rahi thi, her fingers got crushed","span":"her fingers got crushed"}
+{"id":"D079","synthetic":true,"group":"sibling_harm","lang":"mixed","text":"tablet ke peeche tug of war, bhai ko scratch aa gaya right across the cheek","span":"scratch aa gaya right across the cheek"}
+{"id":"D080","synthetic":true,"group":"sibling_harm","lang":"mixed","text":"they were playing horse and sister پیٹھ سے گر گئی, now she says her arm is numb","span":"her arm is numb"}

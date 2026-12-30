@@ -7,10 +7,11 @@ from collections.abc import Callable
 
 from app.llm.tasks import Call
 
-# DECISION_PENDING: D35 - which calls may use the single retry per reply. The
-# permitted default is any call, first come. "A and D only" is this one line:
-# frozenset({Call.A, Call.D}).
-RETRY_CALLS: frozenset[Call] = frozenset(Call)
+# DECISION_PENDING: D35 - which calls may use the single retry per reply.
+# Approved by the founder for building on 29 Dec 2026: reserved for safety
+# checks (calls A and D); engineering lead confirms before launch. Switching to
+# "any call, first come" is this one line: frozenset(Call).
+RETRY_CALLS: frozenset[Call] = frozenset({Call.A, Call.D})
 
 
 class ReplyBudget:
