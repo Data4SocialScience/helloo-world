@@ -41,6 +41,12 @@ def deleted(tx: FamilyTransaction, client_message_id: UUID) -> bool:
     return row is not None
 
 
+def deletion_requested(tx: FamilyTransaction) -> bool:
+    """A family being deleted gets nothing written (SR-09 gate item 7)."""
+    row = tx.execute("SELECT 1 FROM ops.deletion_request").fetchone()
+    return row is not None
+
+
 def current_consent(tx: FamilyTransaction) -> UUID | None:
     """The choice to save, held against a concurrent switch until commit."""
     row = tx.execute(

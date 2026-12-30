@@ -22,9 +22,11 @@ class Held:
     client_message_id: UUID | None
 
 
+# Read without a row lock: a message about danger must never wait for another
+# request's commit before it learns the slot is busy.
 _HOLDER = (
     "SELECT lease_token, holder_client_message_id, lease_expires_at > clock_timestamp()"
-    " FROM family.processing_slot FOR UPDATE"
+    " FROM family.processing_slot"
 )
 
 
@@ -36,7 +38,11 @@ def take(
     if row is not None:
         if row[2]:
             return Held(row[1])
-        tx.execute("DELETE FROM family.processing_slot WHERE lease_token = %s", (row[0],))
+        tx.execute(
+            "DELETE FROM family.processing_slot WHERE lease_token = %s"
+            " AND lease_expires_at <= clock_timestamp()",
+            (row[0],),
+        )
     lease = uuid4()
     added = tx.execute(
         "INSERT INTO family.processing_slot (family_id, lease_token, holder_conversation,"

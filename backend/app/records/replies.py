@@ -21,13 +21,19 @@ _STORED = {
     "script": "script",
     "action": "action",
     "caution": "caution",
+    "rationale": "explanation",
     "question": "question",
+    "safety": "safety",
 }
 _READ = {"script": "wording"}
 
 
 class Unstorable(Exception):
     """The reply holds a part this schema cannot store."""
+
+
+class Stale(Exception):
+    """A record the reply was written from has changed since (SR-09 G4)."""
 
 
 @dataclass(frozen=True)
@@ -80,7 +86,10 @@ def add(
     )
     _depends(tx, reply, message, _version(tx, message))
     rests_on = dict(context)
-    if child is not None:
+    for record, version in rests_on.items():
+        if _version(tx, record) != version:
+            raise Stale
+    if child is not None and child not in rests_on:
         rests_on[child] = _version(tx, child)
     for record, version in rests_on.items():
         _depends(tx, reply, record, version)
@@ -164,17 +173,26 @@ def read(tx: FamilyTransaction, message: UUID) -> Reply | None:
         "SELECT card_version FROM family.reply_card WHERE reply = %s ORDER BY card_version",
         (reply,),
     ).fetchall()
-    child = tx.execute(
-        "SELECT c.id FROM family.reply_context x JOIN family.child c ON c.id = x.record"
-        " WHERE x.reply = %s",
-        (reply,),
-    ).fetchone()
+    # The moment names whom the message was about. Without one, only a single
+    # child among what the reply rests on says so.
+    subject = tx.execute(
+        "SELECT p.child FROM family.moment m JOIN family.moment_participant p"
+        " ON p.family_id = m.family_id AND p.moment = m.id"
+        " WHERE m.message = %s AND p.role = 'subject'",
+        (message,),
+    ).fetchall()
+    if not subject:
+        subject = tx.execute(
+            "SELECT c.id FROM family.reply_context x JOIN family.child c ON c.id = x.record"
+            " WHERE x.reply = %s",
+            (reply,),
+        ).fetchall()
     return Reply(
         reply,
         kind,
         parts,
         tuple(card for (card,) in cards),
-        None if child is None else child[0],
+        subject[0][0] if len(subject) == 1 else None,
         None if boot is None else (boot, epoch),
         superseded,
     )
@@ -184,6 +202,15 @@ def mark_superseded(tx: FamilyTransaction, reply: UUID) -> None:
     tx.execute(
         "UPDATE family.reply SET superseded_by_safety = true, version = version + 1"
         " WHERE id = %s AND NOT superseded_by_safety",
+        (reply,),
+    )
+
+
+def mark_delivered(tx: FamilyTransaction, reply: UUID) -> None:
+    """The answer was written to a device (DR-25). Only the first time counts."""
+    tx.execute(
+        "UPDATE family.reply SET delivery_confirmed_at = now(), version = version + 1"
+        " WHERE id = %s AND delivery_confirmed_at IS NULL",
         (reply,),
     )
 

@@ -68,10 +68,20 @@ class Checks:
 
 @dataclass(frozen=True)
 class Store:
+    """`lease_s` is P_PROCESSING_LEASE_S, which start-up checks against the
+    reply deadline and the commit budget (SR-24). The two database limits end
+    a statement or a lock wait that would outlast its request."""
+
     connect: Callable[[], AbstractContextManager[psycopg.Connection[Any]]]
     checks: Checks
     lease_s: float
     retention: timedelta
+    statement_timeout_ms: int
+    lock_timeout_ms: int
+
+    def __post_init__(self) -> None:
+        if self.statement_timeout_ms <= 0 or self.lock_timeout_ms <= 0:
+            raise ValueError("invalid database limit")
 
     async def open(self, turn: Turn, admitted: Admitted) -> Opening:
         return await asyncio.to_thread(self._open, turn)
@@ -94,18 +104,28 @@ class Store:
             self._in_family, turn, lambda tx: replies.mark_superseded(tx, reply_id)
         )
 
+    async def mark_delivered(self, turn: Turn, reply_id: UUID) -> None:
+        await asyncio.to_thread(
+            self._in_family, turn, lambda tx: replies.mark_delivered(tx, reply_id)
+        )
+
     def _in_family[T](self, turn: Turn, work: Callable[[FamilyTransaction], T]) -> T:
         expires = datetime.now(UTC) + self.retention
-        with (
-            self.connect() as conn,
-            family_transaction(conn, Role.APP, turn.family, expires) as tx,
-        ):
-            return work(tx)
+        with self.connect() as conn:
+            conn.execute(
+                "SELECT set_config('statement_timeout', %s, false),"
+                " set_config('lock_timeout', %s, false)",
+                (str(self.statement_timeout_ms), str(self.lock_timeout_ms)),
+            )
+            with family_transaction(conn, Role.APP, turn.family, expires) as tx:
+                return work(tx)
 
     def _open(self, turn: Turn) -> Opening:
         return self._in_family(turn, lambda tx: self._admit(tx, turn))
 
     def _admit(self, tx: FamilyTransaction, turn: Turn) -> Opening:
+        if messages.deletion_requested(tx):
+            return Gone()
         reason = self.checks.refusal(tx)
         if reason is not None:
             return Paused(cast(Any, reason))
@@ -178,7 +198,7 @@ class Store:
             None if reply.child is None else str(reply.child),
             reply.gated,
             reply.superseded,
-        )
+        )  # a saved question's step is derived when questions are served
 
     def _commit(
         self,
@@ -195,11 +215,13 @@ class Store:
             if not self.checks.safety_unmoved(tx, opened.conversation_id, opened.safety_version):
                 return SafetyMoved()
             message = messages.find(tx, turn.message, lock=True)
-            if message is None:
+            if message is None or messages.deletion_requested(tx):
                 return Removed()
             if not self.checks.still_current(tx, checked):
                 return Changed()
             draft = checked.draft
+            if turn.child is not None and draft.child not in (None, str(turn.child)):
+                return Changed()
             child = None if draft.child is None else UUID(draft.child)
             reply = replies.add(
                 tx,
@@ -218,4 +240,7 @@ class Store:
             slots.release(tx, opened.lease)
             return Committed(turn.message, reply, opened.conversation_id, checked)
 
-        return self._in_family(turn, work)
+        try:
+            return self._in_family(turn, work)
+        except replies.Stale:
+            return Changed()  # the transaction rolled back

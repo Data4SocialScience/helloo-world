@@ -13,6 +13,7 @@ from datetime import time as clock
 from typing import Any
 from uuid import UUID, uuid4
 
+import psycopg
 import pytest
 
 from app.records import (
@@ -76,8 +77,8 @@ def checks(**changes: Any) -> Checks:
     return Checks(**(values | changes))
 
 
-def store(lease_s: float = 30, **changes: Any) -> Store:
-    return Store(connect, checks(**changes), lease_s, timedelta(days=30))
+def store(lease_s: float = 30, lock_ms: int = 20_000, **changes: Any) -> Store:
+    return Store(connect, checks(**changes), lease_s, timedelta(days=30), 20_000, lock_ms)
 
 
 class Home:
@@ -335,3 +336,164 @@ def test_the_slot_only_frees_its_own_token() -> None:
         assert slots.fence(tx, taken.lease)
         slots.release(tx, taken.lease)
         assert not slots.fence(tx, taken.lease)
+
+
+def saved(card: tuple[str, str], home: Home, records: Store, turn: Turn, **draft: Any) -> Any:
+    opened = open_(records, turn)
+    answer = checked(turn, home, card)
+    return commit(records, turn, opened, Checked(turn.message, replace(answer.draft, **draft)))
+
+
+def test_delivery_is_recorded_once(card: tuple[str, str]) -> None:
+    home, records = Home(), store()
+    turn = home.turn()
+    reply = saved(card, home, records, turn).reply_id
+    asyncio.run(records.mark_delivered(turn, reply))
+    with scoped(home.family) as tx:
+        first = tx.execute("SELECT delivery_confirmed_at FROM family.reply").fetchone()
+    asyncio.run(records.mark_delivered(turn, reply))
+    with scoped(home.family) as tx:
+        assert tx.execute("SELECT delivery_confirmed_at FROM family.reply").fetchone() == first
+    assert first[0] is not None
+
+
+def test_every_stored_part_reads_back_as_what_it_was(card: tuple[str, str]) -> None:
+    home, records = Home(), store()
+    turn = home.turn()
+    parts = tuple(
+        Block(kind, "card", (), "PLACEHOLDER_UNREVIEWED")
+        for kind in ("explanation", "wording", "action", "caution", "acknowledgement")
+    )
+    saved(card, home, records, turn, blocks=parts)
+    assert open_(records, turn).blocks == parts
+
+
+def test_advice_written_before_a_record_changed_is_not_saved(card: tuple[str, str]) -> None:
+    home, records = Home(), store()
+    turn = home.turn()
+    opened = open_(records, turn)
+    with scoped(home.family) as tx:
+        children.correct_child(tx, children.Child(home.child, "A", 2017, 1, 1))
+    draft = replace(checked(turn, home, card).draft, context=((str(home.child), 1),))
+    assert commit(records, turn, opened, Checked(turn.message, draft)) == Changed()
+    assert home.count("reply") == 0
+
+
+def test_the_records_an_answer_rests_on_are_kept(card: tuple[str, str]) -> None:
+    home, records = Home(), store()
+    turn = home.turn()
+    saved(card, home, records, turn, context=((str(home.child), 1),))
+    assert home.count("reply_context") == 1
+    assert open_(records, turn).child == str(home.child)
+
+
+def test_an_answer_for_a_child_the_parent_did_not_choose_is_not_saved(
+    card: tuple[str, str],
+) -> None:
+    home, records = Home(), store()
+    turn = home.turn(child=uuid4())
+    opened = open_(records, turn)
+    assert commit(records, turn, opened, checked(turn, home, card)) == Changed()
+    assert home.count("reply") == 0
+
+
+def test_a_family_being_deleted_gets_nothing_written(card: tuple[str, str]) -> None:
+    home, records = Home(), store()
+    turn = home.turn()
+    opened = open_(records, turn)
+    with scoped(home.family) as tx:
+        tx.execute(
+            "INSERT INTO ops.deletion_request (id, family_id, sign_in_subject, state,"
+            " provider_step, requested_at, retain_until)"
+            " VALUES (%s, %s, %s, 'pending', 'queued', now(), now() + interval '30 days')",
+            (uuid4(), home.family, uuid4()),
+        )
+    assert commit(records, turn, opened, checked(turn, home, card)) == Removed()
+    assert open_(records, home.turn()) == Gone()
+    assert home.count("reply") == 0 and home.count("message") == 1
+
+
+def test_a_message_answered_with_help_is_never_processed_again() -> None:
+    home, records = Home(), store()
+    turn = home.turn()
+    open_(records, turn)
+    with scoped(home.family) as tx:
+        message = messages.find(tx, turn.message)
+        replies.add(
+            tx,
+            message=message.id,
+            kind="safety",
+            parts=[replies.Part("safety", "bundle", (), "PLACEHOLDER_UNREVIEWED")],
+            cards=[],
+            child=None,
+            context=[],
+            gated=(0, 0),
+            expires_at=REVISION_EXPIRY,
+        )
+    assert type(open_(records, turn)).__name__ == "StoredSafety"
+
+
+@pytest.mark.parametrize(
+    ("name", "expired"), [("find", {"text_hash": None}), ("read", {"parts": ()})]
+)
+def test_expired_words_cannot_be_compared_or_replayed(
+    card: tuple[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    expired: dict[str, Any],
+) -> None:
+    """Expiry itself is a worker job; here the records read as expired."""
+    home, records = Home(), store()
+    turn = home.turn()
+    saved(card, home, records, turn)
+    module = messages if name == "find" else replies
+    real = getattr(module, name)
+    monkeypatch.setattr(module, name, lambda *a, **k: replace(real(*a, **k), **expired))
+    assert open_(records, turn) == Gone()
+
+
+def test_the_message_is_held_while_its_answer_is_committed(card: tuple[str, str]) -> None:
+    home = Home()
+
+    def rival(tx: FamilyTransaction, answer: object) -> bool:
+        with pytest.raises(psycopg.errors.LockNotAvailable), scoped(home.family) as other:
+            other.execute("SELECT id FROM family.message FOR UPDATE NOWAIT")
+        return True
+
+    records = store(still_current=rival)
+    turn = home.turn()
+    assert isinstance(saved(card, home, records, turn), Committed)
+
+
+def test_a_busy_slot_is_learnt_without_waiting_for_its_holders_commit(
+    card: tuple[str, str],
+) -> None:
+    """A message about danger must reach the safety check at once."""
+    home = Home()
+    other: list[object] = []
+
+    def during_commit(tx: FamilyTransaction, answer: object) -> bool:
+        other.append(open_(store(lock_ms=500), home.turn()))
+        return True
+
+    turn = home.turn()
+    saved(card, home, store(still_current=during_commit), turn)
+    assert other == [Busy(False, 1)]
+
+
+def test_a_request_that_finished_while_this_one_waited_is_replayed(
+    card: tuple[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home, records = Home(), store()
+    turn = home.turn()
+    take = slots.take
+
+    def after_the_other(*args: Any) -> Any:
+        monkeypatch.setattr(slots, "take", take)
+        saved(card, home, records, turn)
+        return take(*args)
+
+    monkeypatch.setattr(slots, "take", after_the_other)
+    assert isinstance(open_(records, turn), Stored)
+    for table, rows in (("message", 1), ("reply", 1), ("processing_slot", 0)):
+        assert home.count(table) == rows, table
