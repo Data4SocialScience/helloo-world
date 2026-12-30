@@ -9,6 +9,7 @@ from uuid import uuid4
 import pytest
 
 from app.llm.budget import ReplyBudget
+from app.records import FamilyScope
 from app.talk.ports import (
     Busy,
     Changed,
@@ -20,6 +21,7 @@ from app.talk.ports import (
     LeaseLost,
     NoAnswer,
     Paused,
+    Removed,
     Reused,
     SafetyMoved,
     Stored,
@@ -30,7 +32,7 @@ from app.talk.ports import (
 from app.talk.turn import Answer, Failed, Help, Outcome, Refused, run
 from tests.talk.standins import ADVICE, CANARY, DRAFT, HELP, NOTICE, World
 
-TURN = Turn(uuid4(), uuid4(), CANARY)
+TURN = Turn(FamilyScope(uuid4()), uuid4(), CANARY)
 
 
 def go(world: World) -> Outcome:
@@ -171,6 +173,13 @@ def test_a_request_that_lost_its_slot_sends_nothing_and_leaves_the_slot() -> Non
     world.commitment = LeaseLost()
     assert go(world) == Refused(409, "in_progress", "superseded", 1)
     assert "release" not in world.calls
+
+
+def test_a_message_deleted_while_answered_is_gone() -> None:
+    world = World()
+    world.commitment = Removed()
+    assert go(world) == Refused(404, "not_found")
+    assert "release" in world.calls and "current" not in world.calls
 
 
 def test_a_late_concern_marks_the_saved_answer_as_overtaken() -> None:

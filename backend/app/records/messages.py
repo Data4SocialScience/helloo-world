@@ -1,0 +1,97 @@
+"""A parent's messages and the conversation they belong to (schema.md
+`conversation`, `message`). The database itself refuses a message without
+current consent to saving, or in a closed conversation."""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+from datetime import datetime
+from uuid import UUID, uuid4
+
+from app.records import FamilyTransaction
+
+_FIND = "SELECT id, conversation, text_hash FROM family.message WHERE client_message_id = %s"
+_LOCKED = _FIND + " FOR UPDATE"
+
+
+@dataclass(frozen=True)
+class Message:
+    id: UUID
+    conversation: UUID
+    text_hash: bytes | None  # None once the words expired
+
+
+def text_hash(text: str) -> bytes:
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).digest()
+
+
+def find(tx: FamilyTransaction, client_message_id: UUID, *, lock: bool = False) -> Message | None:
+    row = tx.execute(_LOCKED if lock else _FIND, (client_message_id,)).fetchone()
+    return (
+        None if row is None else Message(row[0], row[1], None if row[2] is None else bytes(row[2]))
+    )
+
+
+def deleted(tx: FamilyTransaction, client_message_id: UUID) -> bool:
+    """A deleted message keeps its client id, so a retry cannot recreate it."""
+    row = tx.execute(
+        "SELECT 1 FROM ops.tombstone WHERE client_message_id = %s", (client_message_id,)
+    ).fetchone()
+    return row is not None
+
+
+def current_consent(tx: FamilyTransaction) -> UUID | None:
+    """The choice to save, held against a concurrent switch until commit."""
+    row = tx.execute(
+        "SELECT id FROM family.consent WHERE superseded_at IS NULL AND storage_on FOR SHARE"
+    ).fetchone()
+    return None if row is None else row[0]
+
+
+def conversation_is_open(tx: FamilyTransaction, conversation: UUID) -> bool:
+    row = tx.execute(
+        "SELECT 1 FROM family.conversation WHERE id = %s AND closed_at IS NULL", (conversation,)
+    ).fetchone()
+    return row is not None
+
+
+def add_conversation(tx: FamilyTransaction, conversation: UUID) -> None:
+    tx.execute(
+        "INSERT INTO family.conversation (family_id, id, opened_at, version)"
+        " VALUES (%s, %s, now(), 1)",
+        (tx.scope.family_id, conversation),
+    )
+
+
+def add(
+    tx: FamilyTransaction,
+    *,
+    conversation: UUID,
+    client_message_id: UUID,
+    text: str,
+    consent: UUID,
+    safety_version: int,
+    lease: UUID,
+    expires_at: datetime,
+) -> UUID:
+    message = uuid4()
+    tx.execute(
+        "INSERT INTO family.message (family_id, id, conversation, client_message_id,"
+        " text_hash, text, received_at, expires_at, storage_mode_at_admission, consent,"
+        " safety_state_version_read, lease_token, version)"
+        " VALUES (%s, %s, %s, %s, %s, %s, now(), %s, 'on', %s, %s, %s, 1)",
+        (
+            tx.scope.family_id,
+            message,
+            conversation,
+            client_message_id,
+            text_hash(text),
+            text,
+            expires_at,
+            consent,
+            safety_version,
+            lease,
+        ),
+    )
+    return message

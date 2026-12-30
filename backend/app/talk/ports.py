@@ -14,6 +14,7 @@ from typing import Literal, Protocol
 from uuid import UUID
 
 from app.llm.budget import ReplyBudget
+from app.records import FamilyScope
 
 type Mark = tuple[int, int]
 type Label = Literal[
@@ -33,9 +34,10 @@ type Code = Literal[
 @dataclass(frozen=True, repr=False)
 class Turn:
     """One signed-in parent's message that met no safety rule at the front door.
-    `message` is the parent's own client message id."""
+    `family` comes only from the verified sign-in; `message` is the parent's own
+    client message id."""
 
-    family: UUID
+    family: FamilyScope
     message: UUID
     text: str
     conversation: UUID | None = None
@@ -206,7 +208,12 @@ class Changed:
     """A card or a record the answer rests on changed."""
 
 
-type Commitment = Committed | LeaseLost | SafetyMoved | Changed
+@dataclass(frozen=True)
+class Removed:
+    """The message was deleted while it was being answered."""
+
+
+type Commitment = Committed | LeaseLost | SafetyMoved | Changed | Removed
 
 
 class Safety(Protocol):

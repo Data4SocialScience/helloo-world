@@ -35,6 +35,7 @@ from app.talk.ports import (
     Paused,
     Pending,
     Records,
+    Removed,
     Reused,
     Safety,
     SafetyMoved,
@@ -144,7 +145,7 @@ async def _again(turn: Turn, admitted: Admitted, stored: Stored, ports: Ports) -
             label=label,
             notice=ports.guidance.notice(label),
             current=ports.safety.current,
-            detected_since=lambda mark: ports.safety.detected_since(turn.family, mark),
+            detected_since=lambda mark: ports.safety.detected_since(turn.family.family_id, mark),
         )
     except Exception as error:  # noqa: BLE001
         _log("replay", error)
@@ -196,6 +197,8 @@ async def _process(
         if isinstance(commitment, LeaseLost):
             holding = False
             return Refused(409, "in_progress", "superseded", BUSY_RETRY_S)
+        if isinstance(commitment, Removed):
+            return Refused(404, "not_found")
         if isinstance(commitment, SafetyMoved):
             return Failed("model_unavailable", superseded=True)
         if isinstance(commitment, Changed) or not isinstance(commitment, Committed):
