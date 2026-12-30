@@ -32,10 +32,10 @@ def decode(text: str) -> Any:
     return value
 
 
-async def body(request: Request) -> dict[str, Any]:
+async def body(request: Request, *, limit: int = 32 * 1024 * 1024) -> dict[str, Any]:
     data = bytearray()
     async for chunk in request.stream():
-        if len(data) + len(chunk) > 32 * 1024 * 1024:
+        if len(data) + len(chunk) > limit:
             error = ApiError("invalid_input")
             error.status = 413
             raise error
