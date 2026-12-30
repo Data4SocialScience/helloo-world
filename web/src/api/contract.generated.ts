@@ -226,7 +226,7 @@ export interface paths {
          *
          *     Largest body (`P_MAX_BODY_BYTES`): 65536 bytes. A larger body is refused with 413 before it is read further or checked by any rule. The value is chosen so that every message of 4000 characters fits however a client encodes it (at most 48000 bytes, when every character is written as two JSON escapes), and so that a longer message, for example in Urdu at about two bytes a letter, still reaches the safety rules instead of being refused unread.
          *
-         *     `client_message_id` is made once for each message the parent writes and reused by every retry. The same id with the same text returns the same answer and creates nothing new (SR-10); a different text is 409 `id_reused`. An answer to a question is typed as an ordinary message. A tapped answer is not part of this version: storing one needs a database change.
+         *     `client_message_id` is made once for each message the parent writes and reused by every retry. The safety rules run first on every request: a new rule hit gets help at once, even with an id used before, one message and one reply existing at most. Only a message that matched no rule gets 409 `id_reused` for changed text. Otherwise the same id returns the same answer and creates nothing new (SR-10), after the same serving check and safety gate as a fresh one: an answer written before a later safety concern is history, never current. An answer to a question is typed as an ordinary message. A tapped answer is not part of this version: storing one needs a database change.
          *
          *     Every response is `Cache-Control: private, no-store`.
          */
@@ -1292,15 +1292,15 @@ export interface components {
             reason?: "same_message" | "other_message" | "superseded" | "superseded_by_safety" | "session_expired" | "sign_in_method_not_allowed" | "use_email_code" | "account_required" | "consent_required" | "storage_off";
             family_safety_mark?: components["schemas"]["SafetyMark"];
         } & (unknown & unknown & unknown & unknown & unknown);
-        /** @description The order of safety detections. Compare as a pair of whole numbers, `boot` first. Strings keep 64-bit precision. */
+        /** @description The order of safety detections. Compare as a pair of whole numbers, `boot` first. Strings keep 64-bit precision. A verified family with no detection has `boot` "0" and `epoch` "0". A restart keeps the highest mark detected; only a detection raises it, so a restart alone never folds an earlier answer. */
         SafetyMark: {
             boot: string;
             epoch: string;
         };
-        /** @description A verified contact for the parent's declared country, rechecked for country, expiry and approval every time it is shown. */
+        /** @description A verified contact for the parent's declared country, rechecked for country, expiry and approval every time it is shown. Help for a family that cannot be identified has no contacts at all, since no country can be verified. */
         Contact: {
             name: string;
-            /** @description Present only where a callable number was verified. Never present when the family cannot be identified. */
+            /** @description Present only where a callable number was verified. */
             number?: string;
         };
         SafetyStep: {
@@ -1324,7 +1324,10 @@ export interface components {
             /** @constant */
             purpose: "country";
             text: string;
-            /** @constant */
+            /**
+             * @description Skip closes the question on the device and sends nothing. The question is asked once in a conversation, also after reopening.
+             * @constant
+             */
             allow_skip: true;
         };
         QuestionOption: {
@@ -1430,7 +1433,7 @@ export interface components {
             /** @description A card behind it has been withdrawn (CR-21). */
             withdrawn: boolean;
             family_safety_mark: components["schemas"]["SafetyMark"];
-            /** @description A client that has seen a higher `family_safety_mark` shows this answer only as written before a later message (CR-28). */
+            /** @description The family's latest safety detection when this answer passed the gate. A client that has seen a higher `family_safety_mark` shows it only as written before a later message (CR-28). */
             gated_at: components["schemas"]["SafetyMark"];
         } & (unknown & unknown);
         SaveObservation: {

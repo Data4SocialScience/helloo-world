@@ -82,8 +82,9 @@ def test_withdrawn_and_cardless_answers_cannot_pass_as_current_advice() -> None:
 
 def test_help_for_an_unknown_family_carries_no_number_mark_or_record() -> None:
     assert ok("SafetyReply", safety())
-    assert ok("SafetyReply", safety(contacts=[{"name": "placeholder"}]))
+    assert not ok("SafetyReply", safety(contacts=[{"name": "placeholder"}]))
     assert not ok("SafetyReply", safety(contacts=[{"name": "placeholder", "number": "000"}]))
+    assert ok("SafetyReply", safety(contacts=[{"name": "placeholder"}], family_safety_mark=MARK))
     assert not ok("SafetyReply", safety(save_status="unconfirmed"))
     assert not ok("SafetyReply", safety(conversation_id=str(uuid4())))
     assert ok(
@@ -148,3 +149,25 @@ def test_talk_operations_need_sign_in_and_are_never_cached() -> None:
         assert operation["responses"]["200"]["headers"]["Cache-Control"]["schema"]["const"] == (
             "private, no-store"
         )
+
+
+def test_a_family_with_no_concern_has_the_zero_mark_and_no_other_boot_zero() -> None:
+    assert ok("SafetyMark", {"boot": "0", "epoch": "0"})
+    assert ok("SafetyMark", {"boot": "2", "epoch": "0"})
+    assert not ok("SafetyMark", {"boot": "0", "epoch": "1"})
+    assert not ok("SafetyMark", {"boot": "01", "epoch": "0"})
+
+
+def test_no_option_is_offered_until_a_tap_can_be_sent() -> None:
+    question = {
+        "type": "question",
+        "prompt_id": str(uuid4()),
+        "question_version": str(uuid4()),
+        "text": "placeholder",
+        "options": [],
+    }
+    option = {"option_code": "yes", "label": "placeholder"}
+    assert ok("SafetyStep", question | {"allow_skip": False})
+    assert not ok("SafetyStep", question | {"allow_skip": False, "options": [option]})
+    assert ok("ReplyStep", question | {"purpose": "fact"})
+    assert not ok("ReplyStep", question | {"purpose": "fact", "options": [option]})

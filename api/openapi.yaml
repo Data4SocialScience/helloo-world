@@ -462,9 +462,14 @@ paths:
 
 
         `client_message_id` is made once for each message the parent writes
-        and reused by every retry. The same id with the same text returns the
-        same answer and creates nothing new (SR-10); a different text is 409
-        `id_reused`. An answer to a question is typed as an ordinary message.
+        and reused by every retry. The safety rules run first on every
+        request: a new rule hit gets help at once, even with an id used
+        before, one message and one reply existing at most. Only a message
+        that matched no rule gets 409 `id_reused` for changed text. Otherwise
+        the same id returns the same answer and creates nothing new (SR-10),
+        after the same serving check and safety gate as a fresh one: an answer
+        written before a later safety concern is history, never current. An
+        answer to a question is typed as an ordinary message.
         A tapped answer is not part of this version: storing one needs a
         database change.
 
@@ -2500,25 +2505,30 @@ components:
       required: [boot, epoch]
       description: >-
         The order of safety detections. Compare as a pair of whole numbers,
-        `boot` first. Strings keep 64-bit precision.
+        `boot` first. Strings keep 64-bit precision. A verified family with no
+        detection has `boot` "0" and `epoch` "0". A restart keeps the highest
+        mark detected; only a detection raises it, so a restart alone never
+        folds an earlier answer.
       properties:
-        boot: { type: string, pattern: '^[1-9][0-9]*$' }
+        boot: { type: string, pattern: '^(0|[1-9][0-9]*)$' }
         epoch: { type: string, pattern: '^(0|[1-9][0-9]*)$' }
+      if: { properties: { boot: { const: '0' } } }
+      then: { properties: { epoch: { const: '0' } } }
     Contact:
       type: object
       additionalProperties: false
       required: [name]
       description: >-
         A verified contact for the parent's declared country, rechecked for
-        country, expiry and approval every time it is shown.
+        country, expiry and approval every time it is shown. Help for a family
+        that cannot be identified has no contacts at all, since no country can
+        be verified.
       properties:
         name: { type: string, minLength: 1 }
         number:
           type: string
           minLength: 1
-          description: >-
-            Present only where a callable number was verified. Never present
-            when the family cannot be identified.
+          description: Present only where a callable number was verified.
     SafetyStep:
       oneOf:
         - type: object
@@ -2537,6 +2547,7 @@ components:
             allow_skip: { type: boolean, const: false }
             options:
               type: array
+              maxItems: 0
               description: Empty until a tapped answer can be sent. The parent types.
               items:
                 $ref: '#/components/schemas/QuestionOption'
@@ -2547,7 +2558,12 @@ components:
             type: { type: string, const: question }
             purpose: { type: string, const: country }
             text: { type: string, minLength: 1 }
-            allow_skip: { type: boolean, const: true }
+            allow_skip:
+              type: boolean
+              const: true
+              description: >-
+                Skip closes the question on the device and sends nothing. The
+                question is asked once in a conversation, also after reopening.
     QuestionOption:
       type: object
       additionalProperties: false
@@ -2600,7 +2616,7 @@ components:
               next_step: { properties: { type: { const: none } } }
               conversation_id: false
               reply_id: false
-              contacts: { items: { properties: { number: false } } }
+              contacts: false
         - if:
             properties: { save_status: { const: saved } }
           then:
@@ -2675,6 +2691,7 @@ components:
             text: { type: string, minLength: 1 }
             options:
               type: array
+              maxItems: 0
               description: Empty until a tapped answer or Skip can be sent.
               items:
                 $ref: '#/components/schemas/QuestionOption'
@@ -2733,8 +2750,9 @@ components:
         gated_at:
           $ref: '#/components/schemas/SafetyMark'
           description: >-
-            A client that has seen a higher `family_safety_mark` shows this
-            answer only as written before a later message (CR-28).
+            The family's latest safety detection when this answer passed the
+            gate. A client that has seen a higher `family_safety_mark` shows it
+            only as written before a later message (CR-28).
       allOf:
         - if: { properties: { withdrawn: { const: true } } }
           then: { properties: { label: { const: withdrawn } } }
