@@ -25,7 +25,7 @@ class Option:
     value: Scalar
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class QuestionCandidate:
     version_id: UUID
     wording: str
@@ -66,7 +66,7 @@ class Variant:
     conditions: tuple[int, ...]
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class CardCandidate:
     version_id: UUID
     card_id: UUID
@@ -143,7 +143,9 @@ def read_question(
         or not key.strip()
         or not definition.strip()
         or len(options) < 2
-        or sum(o.value == "unknown" for o in options) != 1
+        # Older approved questions may have distinct labels for uncertainty.
+        or not any(o.value == "unknown" for o in options)
+        or not any(o.value != "unknown" for o in options)
         or len({o.label.strip().casefold() for o in options}) != len(options)
         or len({o.code for o in options}) != len(options)
         or any(o.value == "declined" or o.code == "declined" for o in options)
@@ -241,6 +243,9 @@ def _valid_card(card: CardCandidate) -> bool:
     variants = {v.variant for v in card.variants}
     numbers = {c.number for c in card.conditions}
     cautions = {c.number for c in card.claims if c.locked and c.kind in ("caution", "exclusion")}
+    general_cautions = {
+        c.number for c in card.claims if c.variant == "general" and c.number in cautions
+    }
     return (
         60 <= card.age_min_months <= card.age_max_months <= 191
         and 1 <= card.content_class <= 5
@@ -264,6 +269,11 @@ def _valid_card(card: CardCandidate) -> bool:
             and _valid_operand(c)
             and c.plain_words.strip()
             and (not c.exclusion or c.caution_claim in cautions)
+            and (
+                not c.exclusion
+                or c.kind == "safety_critical"
+                or c.caution_claim in general_cautions
+            )
             and (c.caution_claim is None or c.caution_claim in cautions)
             for c in card.conditions
         )
