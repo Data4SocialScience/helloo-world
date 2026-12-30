@@ -120,15 +120,10 @@ def _bindings(state: Snapshot, reader: Reader) -> GateResult:
     return GateResult("eligible", Selection(state))
 
 
-def prepare(
-    request: Request, version: str, digest: bytes, reader: Reader, variant: str = "general"
-) -> GateResult:
-    """One version at a time from a scoped, possibly batched reader."""
-    if (
+def valid_scope(request: Request) -> bool:
+    return not (
         not isinstance(request, Request)
-        or not all(
-            map(_id, (request.family, request.child, request.incident, request.turn, version))
-        )
+        or not all(map(_id, (request.family, request.child, request.incident, request.turn)))
         or type(request.context_version) is not int
         or request.context_version < 1
         or type(request.age_months) is not int
@@ -136,6 +131,16 @@ def prepare(
         or request.band_open is not True
         or request.ordinary_allowed is not True
         or type(request.allow_placeholders) is not bool
+    )
+
+
+def prepare(
+    request: Request, version: str, digest: bytes, reader: Reader, variant: str = "general"
+) -> GateResult:
+    """One version at a time from a scoped, possibly batched reader."""
+    if (
+        not valid_scope(request)
+        or not _id(version)
         or not isinstance(digest, bytes)
         or len(digest) != 32
     ):

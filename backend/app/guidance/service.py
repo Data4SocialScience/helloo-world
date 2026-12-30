@@ -12,7 +12,7 @@ from app.llm.tasks import Call, Task
 from app.safety.assessment import Limits, Stage, assess
 
 from .checks import check_blocks
-from .gate import prepare, recheck
+from .gate import prepare, recheck, valid_scope
 from .ports import Reader
 from .types import Block, Request, Selection
 
@@ -62,17 +62,20 @@ class Unavailable:
 type Outcome = Draft | SafetyHandoff | Unavailable
 
 
+class FirstAnswer:
+    """T9 may inject this implementation of Guidance during the synthetic path."""
+
+    async def answer(self, request: AnswerRequest) -> Outcome:
+        return await answer(request)
+
+
 class Guidance(Protocol):
     async def answer(self, request: AnswerRequest) -> Outcome: ...
 
 
 def _draft(req: AnswerRequest) -> Draft | Unavailable:
     scope = req.scope
-    if (
-        scope.allow_placeholders is not True
-        or scope.ordinary_allowed is not True
-        or scope.band_open is not True
-    ):
+    if not valid_scope(scope) or not scope.allow_placeholders:
         return Unavailable("scope")
     if req.candidate is not None:
         version, digest = req.candidate
@@ -113,7 +116,7 @@ async def answer(request: AnswerRequest) -> Outcome:
         draft = _draft(request)
         if isinstance(draft, Unavailable):
             return draft
-        ids = frozenset(b.claim for b in draft.blocks if b.claim and b.kind != "disclosure")
+        ids = frozenset(claim for b in draft.blocks for claim in b.claim_ids)
         lists = replace(request.lists, claim_ids=ids, card_ids=frozenset(v for v, _ in draft.cards))
         data = {
             "message": request.message,
@@ -123,7 +126,7 @@ async def answer(request: AnswerRequest) -> Outcome:
                     "kind": b.kind,
                     "text": b.text,
                     "version": b.version,
-                    "claim_ids": [b.claim] if b.claim in ids else [],
+                    "claim_ids": list(b.claim_ids),
                 }
                 for b in draft.blocks
             ],

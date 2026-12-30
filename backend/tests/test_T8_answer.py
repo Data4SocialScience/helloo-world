@@ -27,7 +27,15 @@ def example(tier="clear", passed=True):
         Task.SAFETY_ASSESS,
         dict(tier=tier, rule_ids=[], triggers=[], needs_context=False, resolution=None),
     )
-    fake.script(Task.VERIFY_REPLY, dict(passed=passed, findings=[]))
+    fake.script(
+        Task.VERIFY_REPLY,
+        dict(
+            passed=passed,
+            findings=[]
+            if passed
+            else [dict(code="unsupported_sentence", basis="generated_text", span=None)],
+        ),
+    )
     client = LLMClient(fake, load_prompts(DEFAULT_PROMPTS_DIR, allow_placeholders=True))
     reader = Reader()
     scope = replace(request, allow_placeholders=True)
@@ -144,3 +152,47 @@ def test_database_card():
             selection = prepare(scope, str(version), current.reviewed_hash, reader).selected
             assert selection is not None
             assert recheck(selection, scope, reader) == "current"
+
+        from contextlib import contextmanager
+
+        @contextmanager
+        def fresh():
+            with family_transaction(db, Role.APP, family, REVISION_EXPIRY) as scoped:
+                yield ContentReader(
+                    scoped, Understanding(frozenset()), (True, True, True), frozenset()
+                )
+
+        req = replace(
+            example(),
+            scope=replace(scope, allow_placeholders=True),
+            reader=fresh,
+            candidate=(str(version), current.reviewed_hash),
+        )
+        draft = asyncio.run(answer(req))
+        assert isinstance(draft, Draft)
+        assert draft.blocks[0].claim_ids == (str(current.claims[0].claim_id),)
+        assert draft.blocks[0].text == current.claims[0].wording
+
+
+def test_fallback_cannot_bypass_scope_or_use_arbitrary_copy():
+    req = replace(example(), candidate=None)
+    for change in (dict(child=""), dict(age_months=192), dict(allow_placeholders=False)):
+        result = asyncio.run(answer(replace(req, scope=replace(req.scope, **change))))
+        assert result == Unavailable("scope")
+    assert asyncio.run(answer(replace(req, general="other"))) == Unavailable("general_asset")
+
+
+def test_source_links_and_typed_port():
+    from app.guidance.service import FirstAnswer
+
+    req = example()
+    draft = asyncio.run(FirstAnswer().answer(req))
+    assert draft.blocks[0].claim_ids == ("a",)
+    assert draft.blocks[0].source == "card"
+    fallback = asyncio.run(answer(replace(req, candidate=None)))
+    assert fallback.blocks[0].source == "bundle"
+    assert fallback.blocks[0].claim_ids == ()
+
+
+def test_rejected_finding():
+    assert asyncio.run(answer(example(passed=False))) == Unavailable("output_rejected")
