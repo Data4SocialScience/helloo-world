@@ -5,9 +5,14 @@ word rules. This module owns no table and writes no wording. A routine answer
 leaves only as a `Releasable`; every other way out is a fixed code or safety's
 own reply.
 
-Safety help is never made to wait for storage: a `Help` outcome carries the
-housekeeping the caller runs after writing it. A caller must not cancel `run`
-because the parent disconnected; the answer is then found on the next read.
+One rule stands over the rest: whatever breaks, the safety check still runs and
+help still appears. Words that get no routine answer are checked before they
+are refused, no step is waited for beyond its time, and help never waits for
+storage.
+
+The caller writes the outcome with no `await` after `run`, then awaits
+`sent()`. It must not cancel `run` because the parent disconnected; the answer
+is then found on the next read.
 """
 
 from __future__ import annotations
@@ -15,6 +20,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from math import isfinite
 from uuid import UUID
 
 from app.core.log import log_event
@@ -32,6 +38,7 @@ from app.talk.ports import (
     Guidance,
     LeaseLost,
     Opened,
+    Opening,
     Paused,
     Pending,
     Records,
@@ -58,6 +65,24 @@ class Ports:
     records: Records
 
 
+@dataclass(frozen=True)
+class TurnLimits:
+    """Waits that do not come out of the reply's own budget (SR-22). No value
+    has a default: each is a setting of the deployment."""
+
+    admit_s: float
+    open_s: float
+    lane_s: float  # the safety check alone, even when the budget is spent
+    commit_s: float
+
+    def __post_init__(self) -> None:
+        if not all(isfinite(value) and value > 0 for value in vars(self).values()):
+            raise ValueError("invalid limit")
+
+
+type After = Callable[[], Awaitable[None]]
+
+
 async def _nothing() -> None:
     return None
 
@@ -65,12 +90,21 @@ async def _nothing() -> None:
 @dataclass(frozen=True)
 class Answer:
     answer: Releasable
+    sent: After = field(default=_nothing, compare=False)
 
 
 @dataclass(frozen=True)
 class Help:
     reply: object = field(repr=False)
-    sent: Callable[[], Awaitable[None]] = field(default=_nothing, compare=False)
+    sent: After = field(default=_nothing, compare=False)
+
+
+@dataclass(frozen=True)
+class Concern:
+    """A concern was found and safety's reply could not be built. The caller
+    sends the bundled urgent help; this is never an ordinary failure."""
+
+    sent: After = field(default=_nothing, compare=False)
 
 
 @dataclass(frozen=True)
@@ -87,7 +121,10 @@ class Failed:
     superseded: bool = False
 
 
-type Outcome = Answer | Help | Refused | Failed
+type Outcome = Answer | Help | Concern | Refused | Failed
+
+# Releases that outlive the request that started them.
+_late: set[asyncio.Task[None]] = set()
 
 
 def _log(stage: str, error: Exception) -> None:
@@ -95,49 +132,106 @@ def _log(stage: str, error: Exception) -> None:
     log_event("talk_failed", "error", stage=stage, exception=type(error).__name__)
 
 
-async def run(turn: Turn, ports: Ports, budget: ReplyBudget) -> Outcome:
+async def _bounded(stage: str, work: Awaitable[None], seconds: float) -> None:
+    """Housekeeping: a failure is logged and never changes what was sent."""
     try:
-        admitted = await ports.safety.admit(turn)
-        if admitted is None:
-            return Failed("storage_unavailable")
-        opening = await ports.records.open(turn, admitted)
-    except Exception as error:  # noqa: BLE001 - nothing may leave this boundary
-        _log("open", error)
-        return Failed("storage_unavailable")
-    match opening:
-        case Paused(reason):
-            return Refused(403, "not_allowed", reason)
-        case Reused():
-            return Refused(409, "id_reused")
-        case Gone():
-            return Refused(404, "not_found")
-        case Busy(True, wait):
-            return Refused(409, "in_progress", "same_message", wait)
-        case Busy(False, wait):
-            return await _second(turn, ports, wait)
-        case StoredSafety(value):
-            return Help(await ports.safety.help(Finding(turn.message, value)))
-        case Stored():
-            return await _again(turn, admitted, opening, ports)
-        case Opened():
-            return await _process(turn, admitted, opening, ports, budget)
-    return Failed("storage_unavailable")
+        await asyncio.wait_for(work, seconds)
+    except Exception as error:  # noqa: BLE001
+        _log(stage, error)
 
 
-async def _second(turn: Turn, ports: Ports, wait: int) -> Outcome:
-    """Another message holds the slot: safety only, never a routine answer."""
+def _help(ports: Ports, finding: Finding, then: After = _nothing) -> Help | Concern:
     try:
-        finding = await ports.safety.lane(turn)
-        if finding is not None:
-            return Help(await ports.safety.help(finding))
+        made = ports.safety.help(finding)
+    except Exception as error:  # noqa: BLE001 - the concern must still be shown
+        _log("help", error)
+        return Concern(then)
+
+    async def sent() -> None:
+        try:
+            made.delivered()
+        except Exception as error:  # noqa: BLE001
+            _log("help_delivered", error)
+        await then()
+
+    return Help(made.reply, sent)
+
+
+async def _unassessed(
+    turn: Turn, ports: Ports, limits: TurnLimits, otherwise: Refused | Failed
+) -> Outcome:
+    """Words that will get no routine answer are still checked for safety."""
+    try:
+        finding = await asyncio.wait_for(ports.safety.lane(turn), limits.lane_s)
     except Exception as error:  # noqa: BLE001 - not assessed, so it is resent
         _log("lane", error)
-    return Refused(409, "in_progress", "other_message", wait)
+        return otherwise
+    return otherwise if finding is None else _help(ports, finding)
 
 
-async def _again(turn: Turn, admitted: Admitted, stored: Stored, ports: Ports) -> Outcome:
+def _free_when_opened(
+    opening: asyncio.Future[Opening], turn: Turn, ports: Ports, limits: TurnLimits
+) -> None:
+    """The wait ended but the save went on: free the slot it may still take."""
+
+    def done(task: asyncio.Future[Opening]) -> None:
+        if task.cancelled() or task.exception() is not None:
+            return
+        opened = task.result()
+        if isinstance(opened, Opened):
+            freeing = asyncio.ensure_future(
+                _bounded("release", ports.records.release(turn, opened), limits.commit_s)
+            )
+            _late.add(freeing)
+            freeing.add_done_callback(_late.discard)
+
+    opening.add_done_callback(done)
+
+
+async def run(turn: Turn, ports: Ports, budget: ReplyBudget, limits: TurnLimits) -> Outcome:
+    admitted: Admitted | None = None
     try:
-        label = await ports.guidance.label(stored.cards, turn)
+        admitted = await asyncio.wait_for(ports.safety.admit(turn), limits.admit_s)
+    except Exception as error:  # noqa: BLE001 - nothing may leave this boundary
+        _log("admit", error)
+    if admitted is None:
+        return await _unassessed(turn, ports, limits, Failed("storage_unavailable"))
+    opening_task = asyncio.ensure_future(ports.records.open(turn, admitted))
+    try:
+        opening = await asyncio.wait_for(asyncio.shield(opening_task), limits.open_s)
+    except asyncio.CancelledError:
+        _free_when_opened(opening_task, turn, ports, limits)
+        raise
+    except Exception as error:  # noqa: BLE001
+        _log("open", error)
+        _free_when_opened(opening_task, turn, ports, limits)
+        return await _unassessed(turn, ports, limits, Failed("storage_unavailable"))
+    match opening:
+        case Opened():
+            return await _process(turn, admitted, opening, ports, budget, limits)
+        case Stored():
+            return await _again(turn, admitted, opening, ports, limits)
+        case StoredSafety(value):
+            return _help(ports, Finding(turn.message, value))
+        case Busy(True, wait):
+            # The request holding the slot is checking these same words.
+            return Refused(409, "in_progress", "same_message", wait)
+        case Busy(False, wait):
+            refusal = Refused(409, "in_progress", "other_message", wait)
+        case Paused(reason):
+            refusal = Refused(403, "not_allowed", reason)
+        case Reused():
+            refusal = Refused(409, "id_reused")
+        case Gone():
+            refusal = Refused(404, "not_found")
+    return await _unassessed(turn, ports, limits, refusal)
+
+
+async def _again(
+    turn: Turn, admitted: Admitted, stored: Stored, ports: Ports, limits: TurnLimits
+) -> Outcome:
+    try:
+        label = await asyncio.wait_for(ports.guidance.label(stored.cards, turn), limits.commit_s)
         answer = release_stored(
             turn.message,
             admitted=admitted,
@@ -145,22 +239,44 @@ async def _again(turn: Turn, admitted: Admitted, stored: Stored, ports: Ports) -
             label=label,
             notice=ports.guidance.notice(label),
             current=ports.safety.current,
-            detected_since=lambda mark: ports.safety.detected_since(turn.family.family_id, mark),
+            selected=None if turn.child is None else str(turn.child),
         )
     except Exception as error:  # noqa: BLE001
         _log("replay", error)
         return Failed("model_unavailable")
     if isinstance(answer, Releasable):
-        return Answer(answer)
+        return _answer(turn, ports, limits, answer)
     if answer.reason != "superseded_by_safety":
         return Failed("model_unavailable")
     if not stored.superseded:
-        await _mark(turn, ports, stored.reply_id)
+        await _mark(turn, ports, limits, stored.reply_id)
     return Failed("model_unavailable", superseded=True)
 
 
+def _answer(turn: Turn, ports: Ports, limits: TurnLimits, answer: Releasable) -> Answer:
+    async def sent() -> None:
+        await _bounded(
+            "mark_delivered",
+            ports.records.mark_delivered(turn, answer.reply_id),
+            limits.commit_s,
+        )
+
+    return Answer(answer, sent)
+
+
+async def _mark(turn: Turn, ports: Ports, limits: TurnLimits, reply_id: UUID) -> None:
+    await _bounded(
+        "mark_superseded", ports.records.mark_superseded(turn, reply_id), limits.commit_s
+    )
+
+
 async def _process(
-    turn: Turn, admitted: Admitted, opened: Opened, ports: Ports, budget: ReplyBudget
+    turn: Turn,
+    admitted: Admitted,
+    opened: Opened,
+    ports: Ports,
+    budget: ReplyBudget,
+    limits: TurnLimits,
 ) -> Outcome:
     """This request holds the slot. It is freed on every way out that did not
     commit, except when another request took it over."""
@@ -169,31 +285,37 @@ async def _process(
     stage = "model_unavailable"
 
     async def free() -> None:
-        try:
-            await ports.records.release(turn, opened)
-        except Exception as error:  # noqa: BLE001 - the lease expires by itself
-            _log("release", error)
+        await _bounded("release", ports.records.release(turn, opened), limits.commit_s)
 
     try:
-        pending = ports.understanding.start(turn)
-        assessment = await ports.safety.assess(turn)
+        try:
+            pending = ports.understanding.start(turn)
+        except Exception as error:  # noqa: BLE001 - the safety check goes on
+            _log("understanding", error)
+        assessment = await asyncio.wait_for(ports.safety.assess(turn), budget.time_left())
         if isinstance(assessment, Finding):
-            reply = await ports.safety.help(assessment)
             holding = False
-            return Help(reply, free)
+            return _help(ports, assessment, free)
         if type(assessment) is not Cleared or assessment.turn != turn.message:
             return Failed("model_unavailable")
-        understood = await pending.finish(assessment)
+        if pending is None:
+            return Failed("model_unavailable")
+        understood = await asyncio.wait_for(pending.finish(assessment), budget.time_left())
         pending = None
-        checked = await ports.guidance.answer(turn, understood, assessment, budget)
+        checked = await asyncio.wait_for(
+            ports.guidance.answer(turn, understood, assessment, budget), budget.time_left()
+        )
         if isinstance(checked, Finding):
-            reply = await ports.safety.help(checked)
             holding = False
-            return Help(reply, free)
+            return _help(ports, checked, free)
         if type(checked) is not Checked or checked.turn != turn.message:
             return Failed("model_unavailable")
+        if budget.time_left() <= 0:
+            return Failed("model_unavailable")
         stage = "storage_unavailable"
-        commitment = await ports.records.commit(turn, opened, checked, understood, admitted)
+        commitment = await asyncio.wait_for(
+            ports.records.commit(turn, opened, checked, understood, admitted), limits.commit_s
+        )
         if isinstance(commitment, LeaseLost):
             holding = False
             return Refused(409, "in_progress", "superseded", BUSY_RETRY_S)
@@ -205,7 +327,9 @@ async def _process(
             return Failed("model_unavailable")
         holding = False  # the commit released the slot
         stage = "model_unavailable"
-        label = await ports.guidance.label(checked.draft.cards, turn)
+        label = await asyncio.wait_for(
+            ports.guidance.label(checked.draft.cards, turn), limits.commit_s
+        )
         answer = release(
             turn.message,
             admitted=admitted,
@@ -215,12 +339,13 @@ async def _process(
             label=label,
             notice=ports.guidance.notice(label),
             current=ports.safety.current,
+            selected=None if turn.child is None else str(turn.child),
         )
         if isinstance(answer, Releasable):
-            return Answer(answer)
+            return _answer(turn, ports, limits, answer)
         if answer.reason != "superseded_by_safety":
             return Failed("model_unavailable")
-        await _mark(turn, ports, commitment.reply_id)
+        await _mark(turn, ports, limits, commitment.reply_id)
         return Failed("model_unavailable", superseded=True)
     except Exception as error:  # noqa: BLE001 - nothing may leave this boundary
         _log("process", error)
@@ -229,13 +354,9 @@ async def _process(
         )
     finally:
         if pending is not None:
-            pending.cancel()
+            try:
+                pending.cancel()
+            except Exception as error:  # noqa: BLE001 - never replaces the outcome
+                _log("cancel", error)
         if holding:
             await asyncio.shield(free())
-
-
-async def _mark(turn: Turn, ports: Ports, reply_id: UUID) -> None:
-    try:
-        await ports.records.mark_superseded(turn, reply_id)
-    except Exception as error:  # noqa: BLE001 - the gate already withheld it
-        _log("mark_superseded", error)

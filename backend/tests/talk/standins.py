@@ -22,9 +22,10 @@ from app.talk.ports import (
     NoAnswer,
     Opened,
     Opening,
+    SafetyHelp,
     Turn,
 )
-from app.talk.turn import Ports
+from app.talk.turn import Ports, TurnLimits
 
 CANARY = "ZZ-CANARY-WORDS"
 ADVICE = Block("action", "card", ("claim",), "PLACEHOLDER_UNREVIEWED")
@@ -32,6 +33,7 @@ NOTICE = Block("notice", "bundle", (), "PLACEHOLDER_UNREVIEWED")
 DRAFT = Draft("guidance", (ADVICE,), (("version", 1),), "child", None, (), False)
 HELP = object()
 OPENED = Opened(uuid4(), uuid4(), 0)
+LIMITS = TurnLimits(admit_s=0.2, open_s=0.2, lane_s=0.2, commit_s=0.2)
 
 
 class World:
@@ -48,10 +50,13 @@ class World:
         self.answering: object = None
         self.commitment: Commitment | None = None
         self.is_current = True
-        self.since = False
+        self.mark: Mark = (1, 0)
         self.labelled: Label = "current"
         self.cancelled = 0
+        self.hangs: set[str] = set()
         self.wait: asyncio.Event | None = None
+        self.given: dict[str, object] = {}
+        self.delivered = 0
 
     def ports(self) -> Ports:
         return Ports(safety=self, understanding=self, guidance=self, records=self)
@@ -61,32 +66,37 @@ class World:
         if name in self.broken:
             raise RuntimeError(CANARY)
 
+    async def _step(self, name: str) -> None:
+        self._call(name)
+        if name in self.hangs:
+            await asyncio.Event().wait()
+
     # safety
     async def admit(self, turn: Turn) -> Admitted | None:
-        self._call("admit")
-        return Admitted(turn.message, (1, 0), object()) if self.admits else None
+        await self._step("admit")
+        return Admitted(turn.message, self.mark, object()) if self.admits else None
 
     async def assess(self, turn: Turn) -> Assessment:
-        self._call("assess")
+        await self._step("assess")
         if self.wait is not None:
             await self.wait.wait()
         return self.assessment or Cleared(turn.message, "none")
 
     async def lane(self, turn: Turn) -> Finding | None:
-        self._call("lane")
+        await self._step("lane")
         return Finding(turn.message, "lane") if self.lane_finds else None
 
-    async def help(self, finding: Finding) -> object:
+    def help(self, finding: Finding) -> SafetyHelp:
         self._call("help")
-        return HELP
+        return SafetyHelp(HELP, self._delivered)
+
+    def _delivered(self) -> None:
+        self._call("help_delivered")
+        self.delivered += 1
 
     def current(self, admitted: Admitted) -> bool:
         self._call("current")
         return self.is_current
-
-    def detected_since(self, family: UUID, gated: Mark) -> bool:
-        self._call("detected_since")
-        return self.since
 
     # understanding
     def start(self, turn: Turn) -> World:
@@ -94,7 +104,7 @@ class World:
         return self
 
     async def finish(self, cleared: Cleared) -> object:
-        self._call("finish")
+        await self._step("finish")
         return "understood"
 
     def cancel(self) -> None:
@@ -104,13 +114,14 @@ class World:
     async def answer(
         self, turn: Turn, understood: object, cleared: Cleared, budget: ReplyBudget
     ) -> Checked | Finding | NoAnswer:
-        self._call("answer")
+        await self._step("answer")
         if self.answering is None:
             return Checked(turn.message, DRAFT)
         return self.answering  # type: ignore[return-value]
 
     async def label(self, cards: tuple[tuple[str, int], ...], turn: Turn) -> Label:
-        self._call("label")
+        await self._step("label")
+        self.given["label"] = cards
         return self.labelled
 
     def notice(self, label: Label) -> Block:
@@ -118,7 +129,7 @@ class World:
 
     # records
     async def open(self, turn: Turn, admitted: Admitted) -> Opening:
-        self._call("open")
+        await self._step("open")
         return self.opening
 
     async def commit(
@@ -129,11 +140,15 @@ class World:
         understood: object,
         admitted: Admitted,
     ) -> Commitment:
-        self._call("commit")
+        await self._step("commit")
         return self.commitment or Committed(turn.message, uuid4(), opened.conversation_id, checked)
 
     async def release(self, turn: Turn, opened: Opened) -> None:
-        self._call("release")
+        await self._step("release")
 
     async def mark_superseded(self, turn: Turn, reply_id: UUID) -> None:
-        self._call("mark_superseded")
+        await self._step("mark_superseded")
+
+    async def mark_delivered(self, turn: Turn, reply_id: UUID) -> None:
+        await self._step("mark_delivered")
+        self.given["delivered"] = reply_id

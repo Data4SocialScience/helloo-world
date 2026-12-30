@@ -13,7 +13,8 @@ write.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
+from typing import final
 from uuid import UUID
 
 from app.talk.ports import (
@@ -25,14 +26,19 @@ from app.talk.ports import (
     Kind,
     Label,
     Mark,
+    Step,
     Stored,
 )
 
 _SEAL = object()
 
 
+@final
 @dataclass(frozen=True)
 class Releasable:
+    """`turn` is the parent's client message id; the answer is saved, and
+    `gated` is both its `gated_at` and the family's mark at the gate."""
+
     turn: UUID
     reply_id: UUID
     conversation_id: UUID
@@ -40,13 +46,18 @@ class Releasable:
     blocks: tuple[Block, ...] = field(repr=False)
     cards: tuple[tuple[str, int], ...]
     child: str | None
+    step: Step | None
     label: Label
     gated: Mark
-    seal: object = field(repr=False, compare=False)
+    # Not a field, so a copy with other words cannot be made from an answer.
+    seal: InitVar[object]
 
-    def __post_init__(self) -> None:
-        if self.seal is not _SEAL:
+    def __post_init__(self, seal: object) -> None:
+        if seal is not _SEAL:
             raise TypeError("an answer is built only by the release functions")
+
+    def __init_subclass__(cls) -> None:
+        raise TypeError("an answer is not subclassed")
 
 
 @dataclass(frozen=True)
@@ -66,8 +77,10 @@ def release(
     label: Label,
     notice: Block,
     current: Callable[[Admitted], bool],
+    selected: str | None = None,
 ) -> Releasable | Withheld:
-    """A fresh answer, immediately before it is written."""
+    """A fresh answer, immediately before it is written. `selected` is the
+    child the parent chose, if any."""
     if type(admitted) is not Admitted or admitted.turn != turn:
         return Withheld("admission")
     if type(cleared) is not Cleared or cleared.turn != turn:
@@ -85,10 +98,12 @@ def release(
         draft.blocks,
         draft.cards,
         draft.child,
+        draft.step,
         label,
         notice,
         admitted,
         current,
+        selected,
     )
 
 
@@ -100,7 +115,7 @@ def release_stored(
     label: Label,
     notice: Block,
     current: Callable[[Admitted], bool],
-    detected_since: Callable[[Mark], bool],
+    selected: str | None = None,
 ) -> Releasable | Withheld:
     """A saved answer sent again for the same message."""
     if type(admitted) is not Admitted or admitted.turn != turn:
@@ -108,8 +123,8 @@ def release_stored(
     if type(stored) is not Stored or stored.turn != turn:
         return Withheld("commit")
     # A retry is admitted after any earlier concern, so the gate alone would
-    # pass advice written before it.
-    if stored.superseded or detected_since(stored.gated) is not False:
+    # pass advice written before it. A detection since raises the mark.
+    if stored.superseded or admitted.mark > stored.gated:
         return Withheld("superseded_by_safety")
     return _gate(
         turn,
@@ -119,10 +134,12 @@ def release_stored(
         stored.blocks,
         stored.cards,
         stored.child,
+        stored.step,
         label,
         notice,
         admitted,
         current,
+        selected,
     )
 
 
@@ -134,14 +151,18 @@ def _gate(
     blocks: tuple[Block, ...],
     cards: tuple[tuple[str, int], ...],
     child: str | None,
+    step: Step | None,
     label: Label,
     notice: Block,
     admitted: Admitted,
     current: Callable[[Admitted], bool],
+    selected: str | None,
 ) -> Releasable | Withheld:
+    if selected is not None and child is not None and child != selected:
+        return Withheld("another_child")
     if label != "current":
         # G2: advice that no longer holds is withheld; the notice is sent.
-        blocks, cards = (notice,), ()
+        blocks, cards, step = (notice,), (), None
     if current(admitted) is not True:
         return Withheld("superseded_by_safety")
     return Releasable(
@@ -152,6 +173,7 @@ def _gate(
         blocks,
         cards,
         child,
+        step,
         label,
         admitted.mark,
         _SEAL,

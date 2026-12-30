@@ -111,7 +111,6 @@ def again(record: object, **changes: Any) -> Releasable | Withheld:
         "admitted": Admitted(TURN, (1, 0), object()),
         "label": "current",
         "current": lambda admitted: True,
-        "detected_since": lambda mark: False,
         **changes,
     }
     return release_stored(TURN, stored=record, notice=WITHDRAWN, **values)
@@ -126,12 +125,14 @@ def test_a_saved_answer_is_replayed_only_through_the_same_gate() -> None:
 
 
 @pytest.mark.parametrize(
-    ("record", "since"),
-    [(stored(superseded=True), False), (stored(), True)],
-    ids=["marked", "detected_since"],
+    ("record", "latest"),
+    [(stored(superseded=True), (1, 0)), (stored(), (1, 1)), (stored(), (2, 0))],
+    ids=["marked", "detected_since", "detected_in_a_later_run"],
 )
-def test_advice_from_before_a_safety_concern_is_never_replayed(record: Stored, since: bool) -> None:
-    result = again(record, detected_since=lambda mark: since)
+def test_advice_from_before_a_safety_concern_is_never_replayed(
+    record: Stored, latest: tuple[int, int]
+) -> None:
+    result = again(record, admitted=Admitted(TURN, latest, object()))
     assert result == Withheld("superseded_by_safety")
 
 
@@ -150,3 +151,19 @@ def test_only_the_release_module_can_build_an_answer() -> None:
             gated=(1, 0),
             seal=object(),
         )
+
+
+def test_an_answer_cannot_be_copied_with_other_words_or_subclassed() -> None:
+    answer = fresh()
+    assert isinstance(answer, Releasable)
+    with pytest.raises((TypeError, ValueError)):
+        replace(answer, blocks=(replace(ADVICE, text="unchecked"),))
+    with pytest.raises(TypeError):
+        type("Forged", (Releasable,), {})
+
+
+def test_an_answer_for_a_child_the_parent_did_not_choose_is_withheld() -> None:
+    assert isinstance(fresh(selected="child"), Releasable)
+    assert fresh(selected="other") == Withheld("another_child")
+    assert again(stored(), selected="other") == Withheld("another_child")
+    assert isinstance(again(stored(), selected="child"), Releasable)

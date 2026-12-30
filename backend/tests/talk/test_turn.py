@@ -29,14 +29,14 @@ from app.talk.ports import (
     Turn,
     Unassessed,
 )
-from app.talk.turn import Answer, Failed, Help, Outcome, Refused, run
-from tests.talk.standins import ADVICE, CANARY, DRAFT, HELP, NOTICE, World
+from app.talk.turn import Answer, Concern, Failed, Help, Outcome, Refused, run
+from tests.talk.standins import ADVICE, CANARY, DRAFT, HELP, LIMITS, NOTICE, OPENED, World
 
 TURN = Turn(FamilyScope(uuid4()), uuid4(), CANARY)
 
 
-def go(world: World) -> Outcome:
-    return asyncio.run(run(TURN, world.ports(), ReplyBudget(10)))
+def go(world: World, budget: float = 10, turn: Turn = TURN) -> Outcome:
+    return asyncio.run(run(turn, world.ports(), ReplyBudget(budget), LIMITS))
 
 
 def test_one_message_in_order_ends_with_the_gate() -> None:
@@ -117,7 +117,7 @@ def test_a_concern_in_the_message_gets_help_with_no_storage_in_front_of_it() -> 
     world.assessment = Finding(TURN.message, "hit")
 
     async def scenario() -> None:
-        outcome = await run(TURN, world.ports(), ReplyBudget(10))
+        outcome = await run(TURN, world.ports(), ReplyBudget(10), LIMITS)
         assert isinstance(outcome, Help) and outcome.reply is HELP
         assert world.cancelled == 1
         assert world.calls == ["admit", "open", "start", "assess", "help"]
@@ -152,11 +152,19 @@ def test_a_finding_for_another_message_is_not_a_clearance() -> None:
         (Busy(True, 3), Refused(409, "in_progress", "same_message", 3)),
     ],
 )
-def test_refusals_call_no_model(opening: Any, expected: Refused) -> None:
+def test_words_nobody_assessed_are_safety_checked_before_a_refusal(
+    opening: Any, expected: Refused
+) -> None:
     world = World()
     world.opening = opening
     assert go(world) == expected
-    assert world.calls == ["admit", "open"]
+    assessed = [] if opening == Busy(True, 3) else ["lane"]
+    assert world.calls == ["admit", "open", *assessed]
+
+    urgent = World()
+    urgent.opening, urgent.lane_finds = opening, True
+    if opening != Busy(True, 3):
+        assert isinstance(go(urgent), Help)
 
 
 def test_a_second_message_is_safety_checked_while_the_first_is_busy() -> None:
@@ -228,22 +236,33 @@ def test_a_retry_replays_the_saved_answer_without_calling_a_model() -> None:
     world.opening = stored()
     outcome = go(world)
     assert isinstance(outcome, Answer)
-    assert world.calls == ["admit", "open", "label", "detected_since", "current"]
+    assert world.calls == ["admit", "open", "label", "current"]
+    assert world.given["label"] == DRAFT.cards
 
 
 @pytest.mark.parametrize(
-    ("since", "marked", "writes"),
-    [(True, False, 1), (False, True, 0)],
-    ids=["found_since", "already_marked"],
+    ("latest", "gated", "marked", "writes"),
+    [((1, 2), (1, 1), False, 1), ((2, 0), (1, 1), False, 1), ((1, 1), (1, 1), True, 0)],
+    ids=["found_since", "found_in_a_later_run", "already_marked"],
 )
 def test_a_retry_never_replays_advice_from_before_a_concern(
-    since: bool, marked: bool, writes: int
+    latest: tuple[int, int], gated: tuple[int, int], marked: bool, writes: int
 ) -> None:
     world = World()
-    world.opening = stored(superseded=marked)
-    world.since = since
+    world.mark = latest
+    world.opening = stored(gated=gated, superseded=marked)
     assert go(world) == Failed("model_unavailable", superseded=True)
     assert world.calls.count("mark_superseded") == writes
+
+
+@pytest.mark.parametrize(
+    "latest", [(0, 0), (1, 1)], ids=["no_concern_ever", "the_same_concern_after_a_restart"]
+)
+def test_a_restart_with_no_new_concern_replays_the_answer(latest: tuple[int, int]) -> None:
+    world = World()
+    world.mark = latest
+    world.opening = stored(gated=latest)
+    assert isinstance(go(world), Answer)
 
 
 def test_a_retry_of_a_message_that_got_help_gets_help_again() -> None:
@@ -278,6 +297,10 @@ def test_a_failing_port_gives_no_advice_and_logs_no_words(
     assert CANARY not in capsys.readouterr().err
     if port in ("start", "assess", "finish", "answer", "commit"):
         assert "release" in world.calls
+    if port in ("admit", "open"):
+        assert "lane" in world.calls
+    if port == "start":
+        assert "assess" in world.calls
 
 
 def test_a_cancelled_request_frees_the_slot() -> None:
@@ -285,7 +308,7 @@ def test_a_cancelled_request_frees_the_slot() -> None:
 
     async def scenario() -> None:
         world.wait = asyncio.Event()
-        task = asyncio.create_task(run(TURN, world.ports(), ReplyBudget(10)))
+        task = asyncio.create_task(run(TURN, world.ports(), ReplyBudget(10), LIMITS))
         while "assess" not in world.calls:
             await asyncio.sleep(0)
         task.cancel()
@@ -298,3 +321,163 @@ def test_a_cancelled_request_frees_the_slot() -> None:
 
 def test_the_words_never_appear_in_a_turns_description() -> None:
     assert CANARY not in repr(TURN)
+
+
+@pytest.mark.parametrize("broken", [{"admit"}, {"open"}, set()], ids=["admit", "open", "pending"])
+def test_F02_AC47_a_concern_gets_help_when_storage_cannot_be_used(broken: set[str]) -> None:
+    world = World()
+    world.broken, world.admits, world.lane_finds = broken, bool(broken), True
+    outcome = go(world)
+    assert isinstance(outcome, Help) and outcome.reply is HELP
+    assert "commit" not in world.calls
+
+
+def test_a_broken_understanding_part_never_stops_the_safety_check() -> None:
+    world = World()
+    world.broken = {"start"}
+    world.assessment = Finding(TURN.message, "hit")
+    assert isinstance(go(world), Help)
+
+
+@pytest.mark.parametrize("where", ["assessment", "draft", "lane", "stored"], ids=str)
+def test_a_concern_survives_a_failing_help_step(
+    where: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    world = World()
+    world.broken = {"help"}
+    if where == "assessment":
+        world.assessment = Finding(TURN.message, "hit")
+    elif where == "draft":
+        world.answering = Finding(TURN.message, "output")
+    elif where == "lane":
+        world.opening, world.lane_finds = Busy(False, 1), True
+    else:
+        world.opening = StoredSafety("recorded")
+
+    async def scenario() -> None:
+        outcome = await run(TURN, world.ports(), ReplyBudget(10), LIMITS)
+        assert isinstance(outcome, Concern)
+        await outcome.sent()
+
+    asyncio.run(scenario())
+    assert CANARY not in capsys.readouterr().err
+    assert ("release" in world.calls) == (where in ("assessment", "draft"))
+
+
+def test_a_failing_cancel_never_replaces_help() -> None:
+    world = World()
+    world.assessment = Finding(TURN.message, "hit")
+    world.cancel = lambda: (_ for _ in ()).throw(RuntimeError(CANARY))  # type: ignore[method-assign]
+    assert isinstance(go(world), Help)
+
+
+@pytest.mark.parametrize("where", ["assessment", "draft"])
+def test_help_is_written_before_anything_is_saved_or_freed(where: str) -> None:
+    world = World()
+    if where == "assessment":
+        world.assessment = Finding(TURN.message, "hit")
+    else:
+        world.answering = Finding(TURN.message, "output")
+
+    async def scenario() -> None:
+        outcome = await run(TURN, world.ports(), ReplyBudget(10), LIMITS)
+        assert isinstance(outcome, Help)
+        assert "release" not in world.calls and world.delivered == 0
+        await outcome.sent()
+        assert world.calls[-2:] == ["help_delivered", "release"]
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("slow", "expected"),
+    [
+        ("admit", Failed("storage_unavailable")),
+        ("open", Failed("storage_unavailable")),
+        ("assess", Failed("model_unavailable")),
+        ("finish", Failed("model_unavailable")),
+        ("answer", Failed("model_unavailable")),
+        ("commit", Failed("storage_unavailable")),
+        ("label", Failed("model_unavailable")),
+    ],
+)
+def test_no_step_is_waited_for_beyond_its_time(slow: str, expected: Failed) -> None:
+    world = World()
+    world.hangs = {slow}
+
+    async def scenario() -> Outcome:
+        return await asyncio.wait_for(run(TURN, world.ports(), ReplyBudget(0.3), LIMITS), 5)
+
+    assert asyncio.run(scenario()) == expected
+    if slow in ("admit", "open"):
+        assert "lane" in world.calls
+
+
+def test_a_slow_save_cannot_hold_up_a_message_about_danger() -> None:
+    world = World()
+    world.hangs, world.lane_finds = {"open"}, True
+    assert isinstance(go(world), Help)
+
+
+def test_a_slot_taken_after_the_wait_ended_is_freed() -> None:
+    world = World()
+
+    async def slow(turn: Turn, admitted: object) -> object:
+        await asyncio.sleep(0.3)
+        return OPENED
+
+    world.open = slow  # type: ignore[method-assign, assignment]
+
+    async def scenario() -> None:
+        assert await run(TURN, world.ports(), ReplyBudget(10), LIMITS) == Failed(
+            "storage_unavailable"
+        )
+        for _ in range(100):
+            if "release" in world.calls:
+                return
+            await asyncio.sleep(0.02)
+        raise AssertionError("the late slot was never freed")
+
+    asyncio.run(scenario())
+
+
+def test_a_spent_deadline_sends_and_saves_nothing() -> None:
+    world = World()
+    assert go(world, budget=0) == Failed("model_unavailable")
+    assert "commit" not in world.calls
+
+
+@pytest.mark.parametrize("path", ["fresh", "replay"])
+def test_delivery_is_recorded_only_after_the_answer_is_written(path: str) -> None:
+    world = World()
+    if path == "replay":
+        world.opening = stored()
+
+    async def scenario() -> None:
+        outcome = await run(TURN, world.ports(), ReplyBudget(10), LIMITS)
+        assert isinstance(outcome, Answer)
+        assert "mark_delivered" not in world.calls
+        await outcome.sent()
+        assert world.given["delivered"] == outcome.answer.reply_id
+
+    asyncio.run(scenario())
+
+
+def test_an_answer_for_another_child_is_not_sent() -> None:
+    chosen = Turn(TURN.family, TURN.message, CANARY, child=uuid4())
+    for opening in (OPENED, stored(child=str(uuid4()))):
+        world = World()
+        world.opening = opening
+        assert go(world, turn=chosen) == Failed("model_unavailable")
+
+
+@pytest.mark.parametrize(
+    "label",
+    ["withdrawn", "being_reviewed", "did_not_help", "no_longer_fits", "superseded"],
+)
+def test_only_current_advice_is_ever_sent(label: Label) -> None:
+    for opening in (OPENED, stored()):
+        world = World()
+        world.opening, world.labelled = opening, label
+        outcome = go(world)
+        assert isinstance(outcome, Answer) and outcome.answer.blocks == (NOTICE,)

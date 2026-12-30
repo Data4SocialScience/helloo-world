@@ -9,6 +9,7 @@ message's clearance can never release another's reply.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 from uuid import UUID
@@ -46,8 +47,10 @@ class Turn:
 
 @dataclass(frozen=True)
 class Admitted:
-    """Safety has no unsettled concern for the family. `mark` is the family's
-    latest detection at that moment; `token` is safety's own."""
+    """Safety has no unsettled concern for the family. `mark` is the order of
+    the family's latest safety detection at that moment, (0, 0) if there has
+    never been one; it survives restarts, and only a detection raises it.
+    `token` is safety's own."""
 
     turn: UUID
     mark: Mark
@@ -76,6 +79,25 @@ class Unassessed:
     reason: str
 
 
+@dataclass(frozen=True)
+class SafetyHelp:
+    """Safety's reply, and how to tell it the reply was written. Safety owns
+    saving: it starts it itself, bounded, and it survives a disconnect."""
+
+    reply: object = field(repr=False)
+    delivered: Callable[[], None]
+
+
+@dataclass(frozen=True)
+class Step:
+    """The one question an answer may ask (SR-01)."""
+
+    purpose: Literal["which_child", "add_child", "fact"]
+    text: str = field(repr=False)
+    prompt_id: UUID | None = None
+    question_version: UUID | None = None
+
+
 type Assessment = Cleared | Finding | Unassessed
 
 
@@ -100,6 +122,7 @@ class Draft:
     selection: object | None
     context: tuple[tuple[str, int], ...]
     gap: bool
+    step: Step | None = None
 
 
 @dataclass(frozen=True)
@@ -133,6 +156,7 @@ class Stored:
     child: str | None
     gated: Mark
     superseded: bool
+    step: Step | None = None
 
 
 @dataclass(frozen=True)
@@ -224,19 +248,17 @@ class Safety(Protocol):
     async def assess(self, turn: Turn) -> Assessment: ...
 
     async def lane(self, turn: Turn) -> Finding | None:
-        """Safety only, while another message holds the slot."""
+        """The safety check alone, for words that get no routine answer. It
+        needs no storage and uses context only where it can be read."""
         ...
 
-    async def help(self, finding: Finding) -> object:
-        """Safety's own reply to send. It records it through records."""
+    def help(self, finding: Finding) -> SafetyHelp:
+        """Raise the concern and build the reply from resident wording. No
+        waiting and no I/O: help is never held back by a save."""
         ...
 
     def current(self, admitted: Admitted) -> bool:
         """No concern since this message was admitted. No waiting, no I/O."""
-        ...
-
-    def detected_since(self, family: UUID, gated: Mark) -> bool:
-        """A concern was found after an answer gated at `gated`. No I/O."""
         ...
 
 
@@ -281,3 +303,7 @@ class Records(Protocol):
     async def release(self, turn: Turn, opened: Opened) -> None: ...
 
     async def mark_superseded(self, turn: Turn, reply_id: UUID) -> None: ...
+
+    async def mark_delivered(self, turn: Turn, reply_id: UUID) -> None:
+        """The answer was written to the parent's device (DR-25)."""
+        ...
