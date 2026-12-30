@@ -112,6 +112,7 @@ def _turn(
         codebook=synthetic_codebook_v1,
         open_prompt=open_prompt,
         tap=tap,
+        previous_words_at=NOW - timedelta(hours=1),
     )
 
 
@@ -249,6 +250,7 @@ def test_F02_A10_button_tap_succeeds_without_llm_even_when_model_unavailable(
         question_version_id=QUESTION_VER_SETTING,
         options=(PromptOption("opt_home", "home"),),
         expires_at=NOW + timedelta(minutes=15),
+        asked_at=NOW,
     )
 
     async def go() -> Any:
@@ -352,6 +354,7 @@ def test_SR21_F02_AC39_F02_A24_canary_never_appears_in_logs_or_repr(
                 bands=OPEN_YOUNGER_BANDS,
                 fact_registry=synthetic_fact_registry,
                 codebook=synthetic_codebook_v1,
+                previous_words_at=NOW - timedelta(hours=1),
             ),
             budget=ReplyBudget(10.0),
         )

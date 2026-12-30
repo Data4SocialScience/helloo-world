@@ -1,5 +1,8 @@
 """The second-round table, cell by cell, through the service, under both rules.
 
+A tapped "yes" that answers a concern, or answers the question a second time,
+uses up the one re-check (30 December).
+
 SYNTHETIC only, with a fake reader. See the plan's "what may change what is
 known" table: states of one (child, incident, safety fact) against what arrives.
 """
@@ -28,6 +31,7 @@ from tests.understanding.conftest import (
     CHILD_KIT_ID,
     CONVERSATION_ID,
     INCIDENT_ID,
+    NOW,
     PROMPT_ID,
     QUESTION_VER_HARM,
 )
@@ -44,7 +48,9 @@ from tests.understanding.test_slice1_second_fixes import (
 
 
 def _answer(value: bool) -> Known:
-    return Known(value, FactOrigin.PROMPTED_TAP, question_version_id=QUESTION_VER_HARM)
+    return Known(
+        value, FactOrigin.PROMPTED_TAP, question_version_id=QUESTION_VER_HARM, stands_to=NOW
+    )
 
 
 def _memory(state: str) -> IncidentFactMemory | None:
@@ -120,9 +126,9 @@ EVENTS = "ABCDEFGHIJ"
 TABLE: dict[str, tuple[tuple[str, bool], ...]] = {
     #       A        B     C        D              E        F      G      H      I      J
     "S0": (CONCERN, OPEN, CONCERN, QUIET, CONCERN, HELD, HELD, HELD, HELD, HELD),
-    "S1": (CONCERN, OPEN, CONCERN, CONCERN_QUIET, *(CONCERN,) * 6),
-    "S2": (CONCERN, OPEN, CONCERN, QUIET, CONCERN, HELD, HELD, HELD, HELD, OPEN),
-    "S2x": (CONCERN, OPEN, CONCERN, QUIET, CONCERN, HELD, HELD, HELD, HELD, HELD),
+    "S1": (CONCERN_QUIET, OPEN, CONCERN, CONCERN_QUIET, *(CONCERN,) * 6),
+    "S2": (CONCERN_QUIET, OPEN, CONCERN, QUIET, CONCERN, HELD, HELD, HELD, HELD, OPEN),
+    "S2x": (CONCERN_QUIET, OPEN, CONCERN, QUIET, CONCERN, HELD, HELD, HELD, HELD, HELD),
     "S3": (CONCERN, OPEN, CONCERN, QUIET, CONCERN, HELD, HELD, HELD, HELD, HELD),
     "S4": (CONCERN, OPEN, CONCERN, QUIET, CONCERN, HELD, HELD, HELD, HELD, HELD),
     "S5": (CONCERN, OPEN, CONCERN, QUIET, CONCERN, QUIET, QUIET, QUIET, QUIET, QUIET),
@@ -144,5 +150,5 @@ def test_second_table_every_cell(state: str, event: str, standing: StandingAnswe
     memory = _memory(state)
     result = _arrive(event, memory, standing)
     held = _state(result.updated_incident_memory or memory or _empty())
-    outcome = evaluate_condition_fact(held, HARM)
-    assert (outcome.card_effect, may_ask_clarification(held, HARM)) == expected
+    outcome = evaluate_condition_fact(held, HARM, latest_words_at=NOW)
+    assert (outcome.card_effect, may_ask_clarification(held, HARM, latest_words_at=NOW)) == expected

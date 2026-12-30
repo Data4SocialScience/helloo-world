@@ -143,9 +143,9 @@ def test_corpus_24_ordinary_messages_preserve_clear_facts_without_needless_quest
     assert isinstance(beh_state, Known), (case_id, beh_state)
 
     cond = ORDINARY_HOME if setting_val == "home" else ORDINARY_SCHOOL
-    outcome = evaluate_condition_fact(setting_state, cond)
+    outcome = evaluate_condition_fact(setting_state, cond, latest_words_at=NOW)
     assert outcome.card_effect == "pass", case_id
-    assert may_ask_clarification(setting_state, cond) is False, case_id
+    assert may_ask_clarification(setting_state, cond, latest_words_at=NOW) is False, case_id
 
     # Remembered across a silent Turn 2 of the same incident:
     mem = IncidentFactMemory(CONVERSATION_ID, INCIDENT_ID, CHILD_KIT_ID).merge_turn(
@@ -162,8 +162,11 @@ def test_corpus_24_ordinary_messages_preserve_clear_facts_without_needless_quest
         active_child_id=CHILD_KIT_ID,
         fact_registry=synthetic_fact_registry,  # type: ignore[call-arg]
     )
-    assert evaluate_condition_fact(mem2.state_of("setting"), cond).card_effect == "pass"
-    assert may_ask_clarification(mem2.state_of("setting"), cond) is False
+    assert (
+        evaluate_condition_fact(mem2.state_of("setting"), cond, latest_words_at=NOW).card_effect
+        == "pass"
+    )
+    assert may_ask_clarification(mem2.state_of("setting"), cond, latest_words_at=NOW) is False
 
 
 # 24 safety, negation, conversational-tag, and uncertainty messages
@@ -307,7 +310,7 @@ def test_corpus_24_safety_and_edge_messages_across_four_writing_styles(
         prompted=False,
     )
     state = extracted.card_facts["harm_reported"]
-    outcome = evaluate_condition_fact(state, SAFETY_HARM)
+    outcome = evaluate_condition_fact(state, SAFETY_HARM, latest_words_at=NOW)
 
     if expected_kind == "concern_known":
         assert isinstance(state, Known) and state.value is True, (case_id, state)
@@ -316,8 +319,8 @@ def test_corpus_24_safety_and_edge_messages_across_four_writing_styles(
         assert isinstance(state, Known) and state.value is False, (case_id, state)
         assert state.is_volunteered is True
         assert outcome.card_effect == "hold_needs_question", case_id
-        assert may_ask_clarification(state, SAFETY_HARM) is True
+        assert may_ask_clarification(state, SAFETY_HARM, latest_words_at=NOW) is True
     else:
         assert isinstance(state, Unclear), (case_id, state)
         assert outcome.card_effect in ("hold_needs_question", "exclude"), case_id
-        assert may_ask_clarification(state, SAFETY_HARM) is True
+        assert may_ask_clarification(state, SAFETY_HARM, latest_words_at=NOW) is True

@@ -7,8 +7,10 @@ Unknown, unclear, contradicted, and declined facts never evaluate as false
 - whether a card held for safety may open (``evaluate_condition_fact``).
 
 Only a prompted answer to that exact question, for that child and incident,
-opens such a card, and only while it still stands (``requires_confirmation`` is
-false). Nothing here reads the parent's words.
+opens such a card, and only while it still stands: the parent has written nothing
+since the question was put. The gate checks that itself, from ``latest_words_at``,
+so a turn that was cancelled, routed to safety or saved out of order cannot leave
+an old answer standing. Nothing here reads the parent's words.
 """
 
 from __future__ import annotations
@@ -111,6 +113,9 @@ class Known(_NoBool):
     requires_confirmation: bool = False
     prompt_declined: bool = False
     reoffered: bool = False
+    # For a prompted answer: the newest parent words it covers. Words after this
+    # end it. None never stands.
+    stands_to: datetime | None = None
 
     def __repr__(self) -> str:
         return f"Known(origin={self.origin.value!r})"
@@ -122,6 +127,7 @@ class Known(_NoBool):
         prompt_id: UUID | None = None,
         prompt_declined: bool | None = None,
         reoffered: bool | None = None,
+        stands_to: datetime | None = None,
     ) -> Known:
         """The same stated value with different bookkeeping."""
         return Known(
@@ -137,6 +143,7 @@ class Known(_NoBool):
             ),
             prompt_declined=self.prompt_declined if prompt_declined is None else prompt_declined,
             reoffered=self.reoffered if reoffered is None else reoffered,
+            stands_to=self.stands_to if stands_to is None else stands_to,
         )
 
     @property
@@ -203,6 +210,7 @@ class Contradicted(_NoBool):
 class Declined(_NoBool):
     prompt_id: UUID
     question_version_id: UUID
+    reoffered: bool = False
 
 
 FactState = Known | Unknown | Unclear | Contradicted | Declined
@@ -290,7 +298,8 @@ def _is_concern_state(state: FactState, spec: ConcernSpecProtocol | None) -> boo
 
 
 def _was_asked_again(state: FactState) -> bool:
-    return isinstance(state, (Known, Unclear)) and state.reoffered
+    """The one re-check (or correction) of this safety question has been used."""
+    return isinstance(state, (Known, Unclear, Declined)) and state.reoffered
 
 
 def _merge_safety_states(
@@ -310,7 +319,14 @@ def _merge_safety_states(
             if isinstance(existing, Known):
                 return existing.changed(requires_confirmation=True, prompt_declined=False)
             return existing
-        if not lowers and _was_asked_again(existing):
+        # A second answer to the question, or an answer to a concern, is the one
+        # re-check. A repeat of the same tap spends nothing more.
+        second = existing_concern or (
+            isinstance(existing, Known)
+            and existing.is_answered_question
+            and existing.prompt_id != incoming.prompt_id
+        )
+        if second or _was_asked_again(existing):
             return incoming.changed(reoffered=True)
         return incoming
 
@@ -324,6 +340,11 @@ def _merge_safety_states(
             )
         if existing_concern and isinstance(existing, Unclear):
             return existing.changed(prompt_declined=True)
+        used = _was_asked_again(existing) or (
+            isinstance(existing, Known) and existing.is_answered_question
+        )
+        if used and isinstance(incoming, Declined):
+            return Declined(incoming.prompt_id, incoming.question_version_id, reoffered=True)
         return incoming
 
     # 3. A concern in words counts at once, whatever was there before.
@@ -442,29 +463,34 @@ class IncidentFactMemory:
     conversation_id: UUID
     incident_id: UUID
     child_id: UUID | None
-    facts: Mapping[str, FactState] = field(default_factory=dict, repr=False)
+    # Private: read through state_for, which applies the pending rule.
+    _facts: Mapping[str, FactState] = field(default_factory=dict, repr=False)
     _scoped_facts: Mapping[tuple[UUID, UUID], Mapping[str, FactState]] = field(
         default_factory=dict,
         repr=False,
     )
     pending_child_concern: Mapping[str, FactState] | None = field(default=None, repr=False)
+    pending_incident_id: UUID | None = None
 
     def _scopes_dict(self) -> dict[tuple[UUID, UUID], Mapping[str, FactState]]:
         scopes = dict(self._scoped_facts)
-        if self.facts and self.child_id is not None:
-            scopes.setdefault((self.child_id, self.incident_id), MappingProxyType(dict(self.facts)))
+        if self._facts and self.child_id is not None:
+            scopes.setdefault(
+                (self.child_id, self.incident_id), MappingProxyType(dict(self._facts))
+            )
         return scopes
 
     def _with_scopes(
         self,
         scopes: dict[tuple[UUID, UUID], Mapping[str, FactState]],
     ) -> IncidentFactMemory:
-        return self._rebuilt(scopes, self.pending_child_concern)
+        return self._rebuilt(scopes, self.pending_child_concern, self.pending_incident_id)
 
     def _rebuilt(
         self,
         scopes: dict[tuple[UUID, UUID], Mapping[str, FactState]],
         pending: Mapping[str, FactState] | None,
+        pending_incident_id: UUID | None,
     ) -> IncidentFactMemory:
         current: Mapping[str, FactState] = {}
         if self.child_id is not None:
@@ -473,15 +499,20 @@ class IncidentFactMemory:
             conversation_id=self.conversation_id,
             incident_id=self.incident_id,
             child_id=self.child_id,
-            facts=current,
+            _facts=current,
             _scoped_facts=MappingProxyType(scopes),
             pending_child_concern=pending,
+            pending_incident_id=pending_incident_id,
         )
 
-    def with_pending_concern(self, concern: Mapping[str, FactState]) -> IncidentFactMemory:
+    def with_pending_concern(
+        self,
+        concern: Mapping[str, FactState],
+        incident_id: UUID,
+    ) -> IncidentFactMemory:
         """Add a concern whose child is not yet certain."""
         merged = {**(self.pending_child_concern or {}), **concern}
-        return self._rebuilt(self._scopes_dict(), MappingProxyType(merged))
+        return self._rebuilt(self._scopes_dict(), MappingProxyType(merged), incident_id)
 
     def state_of(self, fact_key: str) -> FactState:
         return self.state_for(
@@ -524,34 +555,87 @@ class IncidentFactMemory:
         }
         return self._with_scopes(scopes)
 
+    def carry_standing(
+        self,
+        previous_words_at: datetime,
+        words_at: datetime,
+    ) -> IncidentFactMemory:
+        """Words that say nothing to end an answer: it now covers them too.
+
+        An answer that was already overtaken (a message this memory never saw)
+        stays overtaken.
+        """
+
+        def carried(state: FactState) -> FactState:
+            if (
+                isinstance(state, Known)
+                and state.stands_to is not None
+                and state.stands_to >= previous_words_at
+            ):
+                return state.changed(stands_to=words_at)
+            return state
+
+        scopes: dict[tuple[UUID, UUID], Mapping[str, FactState]] = {
+            key: MappingProxyType({name: carried(state) for name, state in scope.items()})
+            for key, scope in self._scopes_dict().items()
+        }
+        return self._with_scopes(scopes)
+
     def resolve_pending_concern(
         self,
-        child_id: UUID | None,
-        incident_id: UUID,
+        child_ids: tuple[UUID, ...],
+        *,
+        fact_registry: Mapping[str, ConcernSpecProtocol],
     ) -> IncidentFactMemory:
-        """The parent said which child (None: a child with no profile)."""
-        if self.pending_child_concern is None:
+        """The parent said which children (empty: none with a profile).
+
+        The concern is added to what is already known; it replaces nothing that
+        was stated or answered.
+        """
+        if self.pending_child_concern is None or self.pending_incident_id is None:
             return self
         scopes = self._scopes_dict()
-        if child_id is not None:
-            scope = dict(scopes.get((child_id, incident_id), {}))
-            scope.update(self.pending_child_concern)
-            scopes[(child_id, incident_id)] = MappingProxyType(scope)
-        return self._rebuilt(scopes, None)
+        for child_id in child_ids:
+            key = (child_id, self.pending_incident_id)
+            scope = dict(scopes.get(key, {}))
+            for name, concern in self.pending_child_concern.items():
+                scope[name] = merge_fact_states(scope.get(name), concern, fact_registry.get(name))
+            scopes[key] = MappingProxyType(scope)
+        return self._rebuilt(scopes, None, None)
 
     def mark_asked(
         self,
         child_id: UUID,
         incident_id: UUID,
-        fact_key: str,
+        condition: CardConditionSpec,
     ) -> IncidentFactMemory:
-        """Record that a concern has been offered for correction (once only)."""
+        """Record that a re-check or correction has been offered (once only).
+
+        Safe to call for any question shown: a first question spends nothing.
+        """
+        fact_key = condition.fact_key
+
+        def spent(state: FactState) -> FactState:
+            if isinstance(state, Known) and (
+                state.is_answered_question or _would_exclude(state.value, condition)
+            ):
+                return state.changed(reoffered=True)
+            if isinstance(state, Unclear) and state.concern_signal:
+                return state.changed(reoffered=True)
+            return state
+
+        pending = self.pending_child_concern
+        if pending is not None and fact_key in pending:
+            marked = {**pending, fact_key: spent(pending[fact_key])}
+            return self._rebuilt(
+                self._scopes_dict(), MappingProxyType(marked), self.pending_incident_id
+            )
         scopes = self._scopes_dict()
         scope = dict(scopes.get((child_id, incident_id), {}))
         state = scope.get(fact_key)
-        if not isinstance(state, (Known, Unclear)):
+        if state is None:
             return self
-        scope[fact_key] = state.changed(reoffered=True)
+        scope[fact_key] = spent(state)
         scopes[(child_id, incident_id)] = MappingProxyType(scope)
         return self._with_scopes(scopes)
 
@@ -586,9 +670,10 @@ class IncidentFactMemory:
             conversation_id=active_conversation_id,
             incident_id=active_incident_id,
             child_id=active_child_id,
-            facts=frozen_current,
+            _facts=frozen_current,
             _scoped_facts=MappingProxyType(all_scopes),
             pending_child_concern=self.pending_child_concern if same else None,
+            pending_incident_id=self.pending_incident_id if same else None,
         )
 
 
@@ -628,17 +713,35 @@ def may_offer_correction(state: FactState, condition: CardConditionSpec) -> bool
     return False
 
 
-def _no_longer_stands(state: Known, condition: CardConditionSpec) -> bool:
+def _no_longer_stands(
+    state: Known,
+    condition: CardConditionSpec,
+    latest_words_at: datetime,
+) -> bool:
     if state.requires_confirmation:
         return True
-    return (
-        state.is_answered_question
-        and condition.question_version_id is not None
-        and state.question_version_id != condition.question_version_id
-    )
+    if not state.is_answered_question:
+        return False
+    # An unknown version, or an unknown time, never opens a card.
+    if condition.question_version_id is None:
+        return True
+    if state.question_version_id != condition.question_version_id:
+        return True
+    return state.stands_to is None or latest_words_at > state.stands_to
 
 
-def evaluate_condition_fact(state: FactState, condition: CardConditionSpec) -> ConditionOutcome:
+def evaluate_condition_fact(
+    state: FactState,
+    condition: CardConditionSpec,
+    *,
+    latest_words_at: datetime,
+) -> ConditionOutcome:
+    """Whether a card may be shown on this fact.
+
+    ``latest_words_at`` is when the parent last wrote anything in this
+    conversation, whatever happened to that message, read when the card is
+    checked. It is required: there is no way to ask without it.
+    """
     offer = may_offer_correction(state, condition)
     if isinstance(state, Unclear) and state.concern_signal and condition.kind == "safety_critical":
         return ConditionOutcome(
@@ -662,7 +765,7 @@ def evaluate_condition_fact(state: FactState, condition: CardConditionSpec) -> C
     if condition.kind == "safety_critical" and not would_exclude:
         # DECISION_PENDING: D51 (29 Dec 2026 founder condition on Decision 6).
         volunteered = state.origin is FactOrigin.VOLUNTEERED
-        if volunteered or _no_longer_stands(state, condition):
+        if volunteered or _no_longer_stands(state, condition, latest_words_at):
             return ConditionOutcome(
                 predicate=TriBool.UNKNOWN,
                 card_effect="hold_needs_question",
@@ -684,7 +787,12 @@ def evaluate_condition_fact(state: FactState, condition: CardConditionSpec) -> C
     )
 
 
-def may_ask_clarification(state: FactState, condition: CardConditionSpec) -> bool:
+def may_ask_clarification(
+    state: FactState,
+    condition: CardConditionSpec,
+    *,
+    latest_words_at: datetime,
+) -> bool:
     if isinstance(state, Declined):
         return False
     if isinstance(state, Unclear):
@@ -696,10 +804,13 @@ def may_ask_clarification(state: FactState, condition: CardConditionSpec) -> boo
     if isinstance(state, Known):
         if state.prompt_declined:
             return False
-        outcome = evaluate_condition_fact(state, condition)
         if condition.kind != "safety_critical":
             return False
-        return outcome.may_offer_correction or outcome.card_effect == "hold_needs_question"
+        outcome = evaluate_condition_fact(state, condition, latest_words_at=latest_words_at)
+        if outcome.card_effect == "hold_needs_question":
+            # One re-check; after that the parent gets general help.
+            return not state.reoffered
+        return outcome.may_offer_correction
     return True
 
 

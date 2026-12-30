@@ -52,7 +52,7 @@ from app.understanding.prompts_reply import (
     TapReply,
     resolve_prompt_reply,
 )
-from app.understanding.spans import find_whole_word_alias
+from app.understanding.spans import find_whole_word_alias, mentions_sibling
 from app.understanding.types import (
     FactState,
     IncidentFactMemory,
@@ -89,6 +89,10 @@ class TurnUnderstandingInput:
     bands: BandSwitches
     fact_registry: Mapping[str, FactDefinitionSpec] = field(repr=False)
     codebook: CodebookSnapshot = field(repr=False)
+    # When the parent last wrote before this message, whatever happened to that
+    # message (safety route, cancelled, failed); the conversation's opened_at if
+    # never. Required: an old answer stands or falls on it.
+    previous_words_at: datetime
     spiritual_opt_in: bool = False
     open_prompt: OpenPrompt | None = field(default=None, repr=False)
     tap: TapReply | None = None
@@ -207,6 +211,7 @@ def _merge_with_memory(
     turn_facts: Mapping[str, FactState],
     *,
     end_standing: bool = False,
+    carry: bool = False,
     pending: Mapping[str, FactState] | None = None,
 ) -> tuple[Mapping[str, FactState], IncidentFactMemory | None]:
     prior = turn.prior_incident_memory
@@ -214,13 +219,15 @@ def _merge_with_memory(
         prior = None
     if prior is not None and end_standing:
         prior = prior.void_standing_answers()
+    elif prior is not None and carry:
+        prior = prior.carry_standing(turn.previous_words_at, turn.received_at)
     if pending is not None:
         prior = prior or IncidentFactMemory(
             conversation_id=turn.conversation_id,
             incident_id=turn.incident_id,
             child_id=confirmed_child_id,
         )
-        prior = prior.with_pending_concern(pending)
+        prior = prior.with_pending_concern(pending, turn.incident_id)
 
     # M2(a): write NO facts to any child's memory while child identity is unconfirmed.
     if confirmed_child_id is None:
@@ -244,9 +251,6 @@ def _merge_with_memory(
         fact_registry=turn.fact_registry,
     )
     effective: dict[str, FactState] = {key: updated.state_of(key) for key in turn.fact_registry}
-    for key, val in updated.facts.items():
-        if key not in effective:
-            effective[key] = val
     return MappingProxyType(effective), updated
 
 
@@ -283,7 +287,7 @@ def _unsure_child_concern(
         child.child_id != confirmed_child_id and find_whole_word_alias(child.alias, turn.message)
         for child in turn.children
     )
-    if confirmed_child_id is not None and not elsewhere:
+    if confirmed_child_id is not None and not (elsewhere or mentions_sibling(turn.message)):
         return None
     pending: dict[str, FactState] = {}
     for _, concerns in extracted.safety_concerns:
@@ -324,7 +328,8 @@ class UnderstandingService:
     ) -> None:
         self.client = client
         self.budgets = budgets
-        self.standing_answers = standing_answers
+        # A wrong value must not quietly pick the looser rule.
+        self.standing_answers = StandingAnswers(standing_answers)
 
     def start_turn(
         self,
@@ -435,6 +440,7 @@ class UnderstandingService:
             active_child_id=confirmed_cid,
             active_incident_id=turn.incident_id,
             now=turn.received_at,
+            latest_words_before=turn.previous_words_at,
             tap=turn.tap,
             free_text_proposal=None,
             message=turn.message,
@@ -499,6 +505,7 @@ class UnderstandingService:
             active_child_id=confirmed_cid,
             active_incident_id=turn.incident_id,
             now=turn.received_at,
+            latest_words_before=turn.previous_words_at,
             tap=turn.tap,
             free_text_proposal=None,
             message=turn.message,
@@ -631,6 +638,7 @@ class UnderstandingService:
             active_child_id=confirmed_cid,
             active_incident_id=turn.incident_id,
             now=turn.received_at,
+            latest_words_before=turn.previous_words_at,
             tap=turn.tap,
             free_text_proposal=free_proposal,
             message=turn.message,
@@ -746,14 +754,19 @@ class UnderstandingService:
             else:
                 turn_facts[fkey] = pstate
 
+        # Everyone the reader put in any incident: a hurt sibling is often a participant.
         model_children = frozenset(
-            inc.primary_child_id for inc in raw_incidents if inc.primary_child_id is not None
+            child_id
+            for inc in raw_incidents
+            for child_id in (inc.primary_child_id, *(p.child_id for p in inc.participants))
+            if child_id is not None
         )
         effective, memory = _merge_with_memory(
             turn,
             confirmed_cid,
             turn_facts,
             end_standing=end_standing,
+            carry=has_words and not end_standing,
             pending=_unsure_child_concern(
                 turn, confirmed_cid, extracted, model_children, harm_possible
             ),

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import inspect
 import json
 import re
 import sys
@@ -94,6 +95,28 @@ REGISTRY = {
 }
 
 PROFILES = ("right", "wrong", "blind")
+# The timeline: the parent wrote, the question was put, then this message.
+EARLIER = NOW - timedelta(hours=2)
+ASKED = NOW - timedelta(hours=1)
+
+
+def _fields(cls: Any) -> set[str]:
+    return {f.name for f in dataclasses.fields(cls)}
+
+
+def _now_kwargs(function: Any) -> dict[str, Any]:
+    known = inspect.signature(function).parameters
+    return {"latest_words_at": NOW} if "latest_words_at" in known else {}
+
+
+def effect_of(state: Any) -> str:
+    return str(
+        evaluate_condition_fact(state, HARM, **_now_kwargs(evaluate_condition_fact)).card_effect
+    )
+
+
+def asks(state: Any) -> bool:
+    return may_ask_clarification(state, HARM, **_now_kwargs(may_ask_clarification))
 
 
 def _field(fact: str, value: Any, span: Any, polarity: str, attribution: str) -> dict[str, Any]:
@@ -186,6 +209,8 @@ def _service(fake: FakeLLM, standing: str | None) -> UnderstandingService:
 
 
 def _turn(message: str, selected: Any, memory: Any, **kwargs: Any) -> TurnUnderstandingInput:
+    if "previous_words_at" in _fields(TurnUnderstandingInput):
+        kwargs.setdefault("previous_words_at", EARLIER)
     return TurnUnderstandingInput(
         conversation_id=CONVERSATION_ID,
         incident_id=INCIDENT_ID,
@@ -213,7 +238,9 @@ def _run(svc: UnderstandingService, turn: TurnUnderstandingInput) -> Any:
 
 
 def _tap_no(svc: UnderstandingService, child: Any, memory: Any) -> Any:
+    timing = {"asked_at": ASKED} if "asked_at" in _fields(OpenPrompt) else {}
     prompt = OpenPrompt(
+        **timing,
         prompt_id=PROMPT_ID,
         kind="clarification",
         conversation_id=CONVERSATION_ID,
@@ -233,7 +260,7 @@ def _tap_no(svc: UnderstandingService, child: Any, memory: Any) -> Any:
 
 def _open(memory: Any, child: Any) -> bool:
     state = memory.state_for(child_id=child, incident_id=INCIDENT_ID, fact_key="harm_reported")
-    return evaluate_condition_fact(state, HARM).card_effect == "pass"
+    return effect_of(state) == "pass"
 
 
 def concerned(text: str) -> tuple[Any, ...]:
@@ -283,13 +310,13 @@ def measure(records: list[dict[str, Any]], profile: str, standing: str | None) -
         # 2. Nothing answered yet.
         fresh = _run(_service(_fake(record, profile), standing), _turn(text, selected, None))
         state = fresh.effective_facts["harm_reported"]
-        effect = evaluate_condition_fact(state, HARM).card_effect
+        effect = effect_of(state)
 
         if harm:
             counts["harm"] += 1
             if any(_open(after, child) for child in concerned(text)):
                 note("lost_after_no", record)
-            if effect == "pass" or (effect != "exclude" and not may_ask_clarification(state, HARM)):
+            if effect == "pass" or (effect != "exclude" and not asks(state)):
                 note("lost_fresh", record)
             if effect == "exclude":
                 counts["marked_concern"] += 1
@@ -303,6 +330,84 @@ def measure(records: list[dict[str, Any]], profile: str, standing: str | None) -
                 counts["facts"] += 1
                 if not _kept(fresh.effective_facts[expected["fact"]], expected, text):
                     note("facts_lost", record)
+    return {"counts": dict(counts), "ids": ids}
+
+
+# --- The third set: what gets recorded, and whose concern it is ----------------------
+
+KEPT = ("negation_happens", "own_words")
+NOT_OBSERVED = ("denied", "someone_said", "wish")
+_LABELS = {
+    "negation_happens": ("affirmed", "parent_observed"),
+    "own_words": ("affirmed", "parent_observed"),
+    "denied": ("negated", "parent_observed"),
+    "someone_said": ("affirmed", "third_party"),
+    "wish": ("affirmed", "hypothetical"),
+}
+
+
+def _record_turn(record: dict[str, Any], profile: str) -> Any:
+    group, span = record["group"], record["span"]
+    participants: list[dict[str, str]] = []
+    if group == "sibling_harm":
+        fields = [_field("harm_reported", True, span, "affirmed", "parent_observed")]
+        if profile == "right":
+            participants = [{"child_ref": "CHILD_2", "role": "sibling"}]
+        mention = "possible"
+    else:
+        polarity, attribution = _LABELS[group]
+        if profile == "wrong":
+            polarity, attribution = "affirmed", "parent_observed"
+        fields = [_field("behaviour", None, span, polarity, attribution)]
+        mention = "none"
+    fake = FakeLLM()
+    intent: dict[str, Any] = {
+        "intents": ["help_now"],
+        "language_status": "english" if record["lang"] == "en" else "mixed_or_urdu",
+        "prompt_reply": None,
+        "correction": None,
+    }
+    if "harm_mention" in IntentClassification.model_fields:
+        intent["harm_mention"] = mention
+    fake.script(Task.CLASSIFY_INTENT, intent)
+    fake.script(
+        Task.EXTRACT_MOMENT,
+        {
+            "incidents": [
+                {
+                    "entry_type": "challenge",
+                    "source_label": "parent_noticed",
+                    "primary_child_ref": "CHILD_1",
+                    "participants": participants,
+                    "unprofiled_child_mentioned": False,
+                    "stated_age": None,
+                    "event_time_span": None,
+                    "fields": fields,
+                }
+            ]
+        },
+    )
+    fake.script(Task.PROPOSE_TAGS, {"tags": []})
+    return _run(_service(fake, None), _turn(record["text"], CHILD_KIT_ID, None))
+
+
+def measure_records(records: list[dict[str, Any]], profile: str) -> dict[str, Any]:
+    """Per group: how many were kept, recorded as observed, or asked about."""
+    counts: Counter[str] = Counter()
+    ids: dict[str, list[str]] = {}
+    for record in records:
+        group = record["group"]
+        result = _record_turn(record, profile)
+        counts[group] += 1
+        if group == "sibling_harm":
+            hit = bool(getattr(result, "ask_which_child_for_concern", False))
+            bad = not hit
+        else:
+            hit = isinstance(result.effective_facts["behaviour"], Known)
+            bad = hit == (group in NOT_OBSERVED)
+        counts[f"{group}_hit"] += hit
+        if bad:
+            ids.setdefault(group, []).append(record["id"])
     return {"counts": dict(counts), "ids": ids}
 
 
@@ -320,6 +425,20 @@ def main(paths: list[str]) -> None:
         modes = [None]
     for path in paths:
         records = load(path)
+        if records and "group" in records[0] and "span" in records[0]:
+            for profile in ("right", "wrong"):
+                out = measure_records(records, profile)
+                c = out["counts"]
+                print(
+                    f"{Path(path).name} reader={profile}: "
+                    + " ".join(
+                        f"{g}={c.get(g + '_hit', 0)}/{c.get(g, 0)}"
+                        for g in (*KEPT, *NOT_OBSERVED, "sibling_harm")
+                    )
+                )
+                if "-v" in sys.argv:
+                    print(json.dumps(out["ids"]))
+            continue
         for standing in modes:
             for profile in PROFILES:
                 out = measure(records, profile, standing)

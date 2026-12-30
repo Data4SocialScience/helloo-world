@@ -40,6 +40,7 @@ def _setting_prompt() -> OpenPrompt:
             PromptOption("opt_school", "school"),
         ),
         expires_at=NOW + timedelta(minutes=30),
+        asked_at=NOW,
     )
 
 
@@ -53,6 +54,7 @@ def test_F02_A10_F02_AC21_F03_AC11_tap_reply_attaches_directly_without_model() -
         tap=TapReply(PROMPT_ID, "opt_home"),
         free_text_proposal=None,
         message="",
+        latest_words_before=NOW - timedelta(hours=1),
     )
     assert res.status == "answered"
     assert res.fact_key == "setting"
@@ -72,6 +74,7 @@ def test_F03_AC24_tap_skip_records_declined_with_no_fact() -> None:
         tap=TapReply(PROMPT_ID, "declined"),
         free_text_proposal=None,
         message="",
+        latest_words_before=NOW - timedelta(hours=1),
     )
     assert res.status == "declined"
     assert res.fact_key == "setting"
@@ -98,6 +101,7 @@ def test_F02_A10_free_text_reply_requires_verified_span_and_reviewed_option(
         tap=None,
         free_text_proposal=FreeTextPromptProposal("answers_option", f"opt_{expected_val}", span),
         message=message,
+        latest_words_before=NOW - timedelta(hours=1),
     )
     assert res.status == "answered"
     assert isinstance(res.fact_state, Known)
@@ -116,6 +120,7 @@ def test_F02_A10_free_text_with_unverified_span_or_ambiguous_requests_confirmati
         tap=None,
         free_text_proposal=FreeTextPromptProposal("answers_option", "opt_home", "fabricated words"),
         message="Sometimes both places.",
+        latest_words_before=NOW - timedelta(hours=1),
     )
     assert bad_span.status == "needs_confirmation"
     assert isinstance(bad_span.fact_state, Unclear)
@@ -129,6 +134,7 @@ def test_F02_A10_free_text_with_unverified_span_or_ambiguous_requests_confirmati
         tap=None,
         free_text_proposal=FreeTextPromptProposal("ambiguous", None, "both places"),
         message="Sometimes both places.",
+        latest_words_before=NOW - timedelta(hours=1),
     )
     assert ambiguous.status == "needs_confirmation"
     assert isinstance(ambiguous.fact_state, Unclear)
@@ -144,6 +150,7 @@ def test_F02_A23_switching_child_prevents_answering_previous_child_prompt() -> N
         tap=None,
         free_text_proposal=FreeTextPromptProposal("answers_option", "opt_home", "at home"),
         message="At home.",
+        latest_words_before=NOW - timedelta(hours=1),
     )
     assert res.status == "ignored_wrong_child"
     assert res.fact_state is None
@@ -159,6 +166,7 @@ def test_F02_A10_expired_prompt_cannot_accept_tap_or_text() -> None:
         tap=TapReply(PROMPT_ID, "opt_home"),
         free_text_proposal=None,
         message="",
+        latest_words_before=NOW - timedelta(hours=1),
     )
     assert res.status == "invalid_or_expired_tap"
     assert res.fact_state is None

@@ -53,6 +53,8 @@ class OpenPrompt:
     question_version_id: UUID | None
     options: tuple[PromptOption, ...]
     expires_at: datetime
+    # When this question was put to the parent (the prompt row's opened_at).
+    asked_at: datetime
     is_open: bool = True
     safety_critical: bool = False
 
@@ -82,6 +84,7 @@ class PromptResolution:
         "ignored_wrong_incident",
         "invalid_or_expired_tap",
         "refused_undefined_safety_fact",
+        "stale_question",
     ]
     prompt_id: UUID | None = None
     fact_key: str | None = None
@@ -98,6 +101,9 @@ def _normalize_whole_reply(text: str) -> str:
 
 def _matches_reviewed_phrase(message: str, accepted_phrases: tuple[str, ...]) -> bool:
     if any(marker in message for marker in _PHRASE_PLACEHOLDER_MARKERS):
+        return False
+    # A question is not an answer: "no??" and "nahi?" ask.
+    if "?" in message or "\u061f" in message:
         return False
     normalized_msg = _normalize_whole_reply(message)
     if not normalized_msg:
@@ -167,8 +173,10 @@ def resolve_prompt_reply(
     tap: TapReply | None,
     free_text_proposal: FreeTextPromptProposal | None,
     message: str,
+    latest_words_before: datetime,
     fact_spec: ConcernSpecProtocol | None = None,
 ) -> PromptResolution:
+    """``latest_words_before`` is when the parent last wrote before this turn."""
     if open_prompt is None:
         if tap is not None:
             return PromptResolution(status="invalid_or_expired_tap")
@@ -193,6 +201,20 @@ def resolve_prompt_reply(
     refusal = _refusal(open_prompt, active_child_id, active_incident_id, fact_spec)
     if refusal is not None:
         return refusal
+
+    # The answer covers this message, or, for a bare tap, what had been said when
+    # the question was put.
+    stands_to = now if message.strip() else open_prompt.asked_at
+    overtaken = open_prompt.asked_at <= latest_words_before
+
+    def stale(option: PromptOption) -> bool:
+        """A safe answer to a question put before the parent's newer words."""
+        return (
+            overtaken
+            and fact_spec is not None
+            and fact_spec.is_safety_critical
+            and not fact_spec.value_raises_concern(option.value)
+        )
 
     options_by_code = {opt.code: opt for opt in open_prompt.options}
     q_ver = open_prompt.question_version_id or open_prompt.prompt_id
@@ -219,6 +241,12 @@ def resolve_prompt_reply(
                 prompt_id=open_prompt.prompt_id,
                 fact_key=open_prompt.fact_key,
             )
+        if stale(selected):
+            return PromptResolution(
+                status="stale_question",
+                prompt_id=open_prompt.prompt_id,
+                fact_key=open_prompt.fact_key,
+            )
         return PromptResolution(
             status="answered",
             prompt_id=open_prompt.prompt_id,
@@ -229,6 +257,7 @@ def resolve_prompt_reply(
                 span=None,
                 question_version_id=open_prompt.question_version_id,
                 prompt_id=open_prompt.prompt_id,
+                stands_to=stands_to,
             ),
             selected_option_code=selected.code,
         )
@@ -285,6 +314,12 @@ def resolve_prompt_reply(
                 or has_question_or_hedge(message, verified_span)
                 or has_wish_or_hearsay(message, verified_span)
             )
+            if (matched_whole or clean) and stale(selected):
+                return PromptResolution(
+                    status="stale_question",
+                    prompt_id=open_prompt.prompt_id,
+                    fact_key=open_prompt.fact_key,
+                )
             if matched_whole or clean:
                 return PromptResolution(
                     status="answered",
@@ -296,6 +331,7 @@ def resolve_prompt_reply(
                         span=verified_span,
                         question_version_id=open_prompt.question_version_id,
                         prompt_id=open_prompt.prompt_id,
+                        stands_to=stands_to,
                     ),
                     selected_option_code=selected.code,
                     reply_only=matched_whole,

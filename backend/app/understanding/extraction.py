@@ -15,11 +15,15 @@ from app.understanding.spans import (
     has_adjacent_hedge_or_wish,
     has_adjacent_place_negation,
     has_clipped_negation,
+    has_degree_word,
     has_double_negation_in_span,
     has_negation_in_span,
     has_question_or_hedge,
+    has_touching_negation,
     has_wish_or_hearsay,
+    is_someone_elses_account,
     is_unanchored_single_token,
+    is_wished_for,
     locate_span,
 )
 from app.understanding.types import (
@@ -148,6 +152,8 @@ def require_safety_definitions(
         spec = fact_registry.get(condition.fact_key)
         if spec is None or not spec.is_safety_critical:
             raise UndefinedSafetyFact(condition.fact_key, "condition_without_definition")
+        if condition.question_version_id is None or spec.question_version_id is None:
+            raise UndefinedSafetyFact(condition.fact_key, "question_version_missing")
 
 
 @dataclass(frozen=True)
@@ -293,6 +299,8 @@ def _verify_safety_field(
         return concern("negation_clipped")
     if has_double_negation_in_span(quoted) or has_clipped_negation(message, span):
         return concern("negation_clipped")
+    if typed is False and span_has_neg and has_degree_word(message, span):
+        return concern("model_uncertain")
 
     return Known(value=typed, origin=FactOrigin.VOLUNTEERED, span=span), signature
 
@@ -300,8 +308,9 @@ def _verify_safety_field(
 def _verify_ordinary_field(
     raw: RawExtractedField, spec: FactDefinitionSpec, message: str
 ) -> _Verified:
-    """An ordinary fact keeps what the message plainly says: losing it is the
-    costly mistake. A question or a report does not take it away."""
+    """An ordinary fact keeps what the message plainly says. A question does not
+    take it away. What someone else said, or a wish, is not the parent's
+    observation; the record cannot yet mark it, so it stays unclear."""
     if raw.span is None:
         if raw.value is None:
             return Unknown("not_stated"), None
@@ -321,7 +330,12 @@ def _verify_ordinary_field(
         return Unknown("single_word_unanchored"), None
     if raw.polarity == "uncertain":
         return Unclear("model_uncertain", span=span), signature
-    if raw.attribution == "hypothetical" or has_adjacent_hedge_or_wish(message, span):
+    if (
+        raw.attribution in ("third_party", "hypothetical")
+        or has_adjacent_hedge_or_wish(message, span)
+        or is_wished_for(message, span)
+        or is_someone_elses_account(message, span)
+    ):
         return Unclear("hypothetical_or_hearsay", span=span), signature
 
     span_has_neg = has_negation_in_span(quoted)
@@ -336,7 +350,9 @@ def _verify_ordinary_field(
         )
         negated = negated or has_double_negation_in_span(quoted)
     elif spec.value_type == "span_only":
-        negated = has_clipped_negation(message, span)
+        negated = (raw.polarity == "negated" and not span_has_neg) or has_touching_negation(
+            message, span
+        )
     else:
         negated = (
             raw.polarity == "negated" or span_has_neg or has_adjacent_place_negation(message, span)

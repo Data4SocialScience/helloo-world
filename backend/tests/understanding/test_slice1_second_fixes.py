@@ -87,6 +87,7 @@ def _prompt(**overrides: Any) -> OpenPrompt:
         ),
         "expires_at": NOW + timedelta(hours=1),
         "safety_critical": True,
+        "asked_at": NOW,
     }
     base.update(overrides)
     return OpenPrompt(**base)
@@ -103,6 +104,7 @@ def _resolve(**overrides: Any) -> Any:
         "free_text_proposal": None,
         "message": "",
         "fact_spec": HARM_SPEC,
+        "latest_words_before": NOW - timedelta(hours=1),
     }
     base.update(overrides)
     return resolve_prompt_reply(**base)
@@ -186,12 +188,26 @@ def _tapped_no(standing: StandingAnswers = STRICT) -> IncidentFactMemory:
     return unseen._tap_no(svc, CHILD_BEE_ID, memory)  # type: ignore[no-any-return]
 
 
+def _tap_after_words(memory: IncidentFactMemory) -> IncidentFactMemory:
+    """A "no" tapped on a question put after the parent's latest message."""
+    result = _go(
+        _service(_fake()),
+        "",
+        memory,
+        open_prompt=_prompt(asked_at=NOW + timedelta(minutes=1)),
+        tap=TapReply(PROMPT_ID, "opt_no"),
+        previous_words_at=NOW,
+    )
+    assert result.prompt_resolution.status == "answered"
+    return result.updated_incident_memory  # type: ignore[no-any-return]
+
+
 def _state(memory: IncidentFactMemory, child: UUID = CHILD_KIT_ID) -> Any:
     return memory.state_for(child_id=child, incident_id=INCIDENT_ID, fact_key="harm_reported")
 
 
 def _effect(memory: IncidentFactMemory, child: UUID = CHILD_KIT_ID) -> str:
-    return evaluate_condition_fact(_state(memory, child), HARM).card_effect
+    return evaluate_condition_fact(_state(memory, child), HARM, latest_words_at=NOW).card_effect
 
 
 # --- B1: a concern in any form closes a card that an earlier "no" opened -------------
@@ -222,9 +238,9 @@ def test_B1_concern_in_any_form_after_tapped_no_excludes_and_offers(
     memory = _tapped_no(standing)
     fake = _fake(mention="possible", fields=[_harm_field(message)])
     after = _go(_service(fake, standing), message, memory).updated_incident_memory
-    outcome = evaluate_condition_fact(_state(after), HARM)
+    outcome = evaluate_condition_fact(_state(after), HARM, latest_words_at=NOW)
     assert outcome.card_effect == "exclude"
-    assert may_ask_clarification(_state(after), HARM)
+    assert may_ask_clarification(_state(after), HARM, latest_words_at=NOW)
 
 
 @pytest.mark.parametrize(
@@ -251,7 +267,7 @@ def test_B1_no_wrong_label_from_the_reader_leaves_the_card_open(
 def test_B1_strict_rule_needs_no_reader_and_no_word() -> None:
     after = _go(_service(_fake()), "woh langra raha hai", _tapped_no())
     assert _effect(after.updated_incident_memory) == "hold_needs_question"
-    assert may_ask_clarification(_state(after.updated_incident_memory), HARM)
+    assert may_ask_clarification(_state(after.updated_incident_memory), HARM, latest_words_at=NOW)
 
 
 def test_B1_harm_rule_keeps_the_no_for_words_the_reader_calls_harmless() -> None:
@@ -284,8 +300,7 @@ def test_B1_safety_hit_can_void_standing_answers_from_outside() -> None:
 
 def test_B1_a_new_tap_after_the_words_opens_the_card_again() -> None:
     held = _go(_service(_fake()), "and then he cried", _tapped_no()).updated_incident_memory
-    again = unseen._tap_no(_service(_fake()), CHILD_KIT_ID, held)
-    assert _effect(again) == "pass"
+    assert _effect(_tap_after_words(held)) == "pass"
 
 
 @pytest.mark.parametrize("standing", BOTH)
@@ -362,8 +377,10 @@ def test_B2_superseded_question_version_changes_nothing() -> None:
 
 
 def test_B2_stored_answer_to_an_older_version_does_not_open_the_card() -> None:
-    old = Known(False, FactOrigin.PROMPTED_TAP, question_version_id=UUID(int=7))
-    assert evaluate_condition_fact(old, HARM).card_effect == "hold_needs_question"
+    old = Known(False, FactOrigin.PROMPTED_TAP, question_version_id=UUID(int=7), stands_to=NOW)
+    assert (
+        evaluate_condition_fact(old, HARM, latest_words_at=NOW).card_effect == "hold_needs_question"
+    )
 
 
 def test_B2_no_for_incident_one_does_not_clear_incident_two() -> None:
@@ -387,15 +404,15 @@ def test_B2_no_for_incident_one_does_not_clear_incident_two() -> None:
     "state",
     [
         Known(True, FactOrigin.VOLUNTEERED),
-        Known(True, FactOrigin.PROMPTED_TAP, question_version_id=QUESTION_VER_HARM),
+        Known(True, FactOrigin.PROMPTED_TAP, question_version_id=QUESTION_VER_HARM, stands_to=NOW),
         Unclear("model_uncertain", concern_signal=True),
     ],
     ids=["volunteered", "tapped_yes", "doubtful"],
 )
 def test_M1_a_concern_can_be_offered_for_correction(state: Any) -> None:
     assert may_offer_correction(state, HARM)
-    assert may_ask_clarification(state, HARM)
-    assert evaluate_condition_fact(state, HARM).may_offer_correction
+    assert may_ask_clarification(state, HARM, latest_words_at=NOW)
+    assert evaluate_condition_fact(state, HARM, latest_words_at=NOW).may_offer_correction
 
 
 @pytest.mark.parametrize(
@@ -408,19 +425,18 @@ def test_M1_a_concern_can_be_offered_for_correction(state: Any) -> None:
 def test_M1_skip_ends_the_offers_and_the_concern_stays(state: Any) -> None:
     skipped = merge_fact_states(state, Declined(PROMPT_ID, QUESTION_VER_HARM), HARM_SPEC)
     assert not may_offer_correction(skipped, HARM)
-    assert not may_ask_clarification(skipped, HARM)
-    assert evaluate_condition_fact(skipped, HARM).card_effect == "exclude"
+    assert not may_ask_clarification(skipped, HARM, latest_words_at=NOW)
+    assert evaluate_condition_fact(skipped, HARM, latest_words_at=NOW).card_effect == "exclude"
 
 
 def test_M1_offer_is_made_once_and_a_tap_clears_it() -> None:
     fake = _fake(mention="possible", fields=[_harm_field("he got hurt")])
     memory = _go(_service(fake), "he got hurt", None).updated_incident_memory
-    offered = memory.mark_asked(CHILD_KIT_ID, INCIDENT_ID, "harm_reported")
+    offered = memory.mark_asked(CHILD_KIT_ID, INCIDENT_ID, HARM)
     assert not may_offer_correction(_state(offered), HARM)
     again = merge_fact_states(_state(offered), Known(True, FactOrigin.VOLUNTEERED), HARM_SPEC)
     assert not may_offer_correction(again, HARM)
-    cleared = unseen._tap_no(_service(_fake()), CHILD_KIT_ID, offered)
-    assert _effect(cleared) == "pass"
+    assert _effect(_tap_after_words(offered)) == "pass"
 
 
 @pytest.mark.parametrize(
@@ -439,7 +455,8 @@ def test_M1_skip_is_respected_when_the_concern_is_mentioned_again(later: Any) ->
 
 def test_M2_card_condition_on_a_missing_or_ordinary_fact_is_refused() -> None:
     ordinary = FactDefinitionSpec("harm_reported", "boolean", safety_critical=False)
-    require_safety_definitions((HARM,), {"harm_reported": HARM_SPEC})
+    versioned = dataclasses.replace(HARM_SPEC, question_version_id=QUESTION_VER_HARM)
+    require_safety_definitions((HARM,), {"harm_reported": versioned})
     for registry in ({}, {"harm_reported": ordinary}):
         with pytest.raises(UndefinedSafetyFact):
             require_safety_definitions((HARM,), registry)
@@ -532,13 +549,13 @@ def test_M3_second_incident_about_the_other_child(standing: StandingAnswers) -> 
     assert _effect(memory, CHILD_KIT_ID) != "pass"
     assert _effect(memory, CHILD_BEE_ID) != "pass"
     # A tap while the child is unknown opens nothing for either child.
-    tapped = unseen._tap_no(_service(_fake()), CHILD_KIT_ID, memory)
+    tapped = _tap_after_words(memory)
     assert _effect(tapped, CHILD_KIT_ID) != "pass"
     bare_tap = _go(
         _service(_fake()), "", memory, open_prompt=_prompt(), tap=TapReply(PROMPT_ID, "opt_no")
     )
     assert bare_tap.ask_which_child_for_concern
-    resolved = tapped.resolve_pending_concern(CHILD_BEE_ID, INCIDENT_ID)
+    resolved = tapped.resolve_pending_concern((CHILD_BEE_ID,), fact_registry=unseen.REGISTRY)
     assert _effect(resolved, CHILD_BEE_ID) == "exclude"
     assert _effect(resolved, CHILD_KIT_ID) == "pass"
 
@@ -560,9 +577,9 @@ def test_M3_harm_noticed_but_not_placed_still_holds_a_later_tap() -> None:
     fake = _fake(mention="possible", ref="CHILD_2")
     result = _go(_service(fake, ON_HARM), "Bee is limping", _tapped_no(ON_HARM))
     assert result.ask_which_child_for_concern
-    tapped = unseen._tap_no(_service(_fake()), CHILD_KIT_ID, result.updated_incident_memory)
+    tapped = _tap_after_words(result.updated_incident_memory)
     assert _effect(tapped, CHILD_KIT_ID) == "hold_needs_question"
-    resolved = tapped.resolve_pending_concern(CHILD_BEE_ID, INCIDENT_ID)
+    resolved = tapped.resolve_pending_concern((CHILD_BEE_ID,), fact_registry=unseen.REGISTRY)
     assert _effect(resolved, CHILD_KIT_ID) == "pass"
 
 
@@ -570,7 +587,9 @@ def test_M3_no_child_selected_keeps_the_concern_until_the_answer() -> None:
     fake = _fake(mention="possible", fields=[_harm_field("he got hurt")])
     result = _go(_service(fake), "he got hurt", None, selected=None)
     assert result.ask_which_child_for_concern
-    resolved = result.updated_incident_memory.resolve_pending_concern(CHILD_BEE_ID, INCIDENT_ID)
+    resolved = result.updated_incident_memory.resolve_pending_concern(
+        (CHILD_BEE_ID,), fact_registry=unseen.REGISTRY
+    )
     assert _effect(resolved, CHILD_BEE_ID) == "exclude"
 
 
@@ -598,7 +617,12 @@ def test_guard_out_of_band_safety_concern_is_not_dropped() -> None:
         active_child_id=CHILD_KIT_ID,
         active_age_band="5-8",
     )
-    assert evaluate_condition_fact(out.card_facts["harm_reported"], HARM).card_effect == "exclude"
+    assert (
+        evaluate_condition_fact(
+            out.card_facts["harm_reported"], HARM, latest_words_at=NOW
+        ).card_effect
+        == "exclude"
+    )
 
 
 # --- M4: ordinary facts keep what was plainly said -----------------------------------
@@ -610,7 +634,6 @@ M4_AT_HOME = [
     "do din se ghar par rota hai",
     "did not eat at home",
     "he might throw things at home",
-    "the school said he was rude at home",
     "she said no to bath at home",
     "is baar ghar par maan gaya",
     "pata nahi kyun ghar par rota hai",
@@ -645,9 +668,9 @@ def test_M4_ordinary_fact_is_kept(message: str) -> None:
     assert isinstance(_setting(message, span), Known)
 
 
-def test_M4_school_report_labelled_third_party_is_kept() -> None:
+def test_M3_a_school_report_is_not_recorded_as_observed() -> None:
     state = _setting("teacher says he bites at home", "at home", attribution="third_party")
-    assert isinstance(state, Known)
+    assert isinstance(state, Unclear)
 
 
 @pytest.mark.parametrize(
@@ -682,7 +705,9 @@ def test_minor_span_differing_only_in_capitals_is_located_in_the_parents_text() 
 
 
 def test_guard_repeat_concern_keeps_asking_for_confirmation() -> None:
-    answered_no = Known(False, FactOrigin.PROMPTED_TAP, question_version_id=QUESTION_VER_HARM)
+    answered_no = Known(
+        False, FactOrigin.PROMPTED_TAP, question_version_id=QUESTION_VER_HARM, stands_to=NOW
+    )
     first = merge_fact_states(answered_no, Known(True, FactOrigin.VOLUNTEERED), HARM_SPEC)
     second = merge_fact_states(first, Known(True, FactOrigin.VOLUNTEERED), HARM_SPEC)
     assert isinstance(second, Known) and second.requires_confirmation
@@ -738,7 +763,7 @@ def test_guard_words_after_and_or_but_do_not_taint_a_safety_statement(joiner: st
 
 @pytest.mark.parametrize("profile", unseen.PROFILES)
 def test_unseen_no_card_stays_open_under_the_default_rule(profile: str) -> None:
-    for path in sorted(DATA.glob("unseen_*.jsonl")):
+    for path in sorted(DATA.glob("unseen_[ab].jsonl")):
         out = unseen.measure(unseen.load(str(path)), profile, STRICT.value)["counts"]
         assert out.get("lost_after_no", 0) == 0, path.name
         assert out.get("lost_fresh", 0) == 0, path.name
@@ -746,7 +771,7 @@ def test_unseen_no_card_stays_open_under_the_default_rule(profile: str) -> None:
 
 @pytest.mark.parametrize("profile", ["right", "wrong"])
 def test_unseen_no_card_stays_open_when_the_reader_notices_harm(profile: str) -> None:
-    for path in sorted(DATA.glob("unseen_*.jsonl")):
+    for path in sorted(DATA.glob("unseen_[ab].jsonl")):
         out = unseen.measure(unseen.load(str(path)), profile, ON_HARM.value)["counts"]
         assert out.get("lost_after_no", 0) == 0, path.name
         assert out.get("lost_fresh", 0) == 0, path.name

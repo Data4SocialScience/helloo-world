@@ -147,6 +147,7 @@ def _harm_prompt(*, with_reviewed_phrases: bool = False) -> OpenPrompt:
         ),
         expires_at=NOW + timedelta(hours=1),
         safety_critical=True,
+        asked_at=NOW,
     )
 
 
@@ -204,12 +205,13 @@ def test_B1_unsure_unrelated_or_passing_reply_never_unlocks_safety_card(
             tap=None,
             free_text_proposal=FreeTextPromptProposal("answers_option", "opt_no", span),
             message=message,
+            latest_words_before=NOW - timedelta(hours=1),
         )
         assert res.status == "needs_confirmation", (message, with_phrases)
         assert res.fact_state is not None
-        outcome = evaluate_condition_fact(res.fact_state, SAFETY_HARM_COND)
+        outcome = evaluate_condition_fact(res.fact_state, SAFETY_HARM_COND, latest_words_at=NOW)
         assert outcome.card_effect == "hold_needs_question"
-        assert may_ask_clarification(res.fact_state, SAFETY_HARM_COND) is True
+        assert may_ask_clarification(res.fact_state, SAFETY_HARM_COND, latest_words_at=NOW) is True
 
 
 def test_B1_placeholder_marker_in_accepted_phrases_refuses_free_text_unlock() -> None:
@@ -225,6 +227,7 @@ def test_B1_placeholder_marker_in_accepted_phrases_refuses_free_text_unlock() ->
             "answers_option", "opt_no", "[REVIEWER_PHRASE: HARM_NO]"
         ),
         message="[REVIEWER_PHRASE: HARM_NO]",
+        latest_words_before=NOW - timedelta(hours=1),
     )
     assert res.status == "needs_confirmation"
 
@@ -311,13 +314,14 @@ def test_B2_same_turn_no_reply_plus_concern_keeps_concern_and_asks(
             fact_registry=synthetic_fact_registry,
             codebook=synthetic_codebook_v1,
             open_prompt=_harm_prompt(with_reviewed_phrases=True),
+            previous_words_at=NOW - timedelta(hours=1),
         ),
     )
     harm_state = res.effective_facts["harm_reported"]
-    outcome = evaluate_condition_fact(harm_state, SAFETY_HARM_COND)
+    outcome = evaluate_condition_fact(harm_state, SAFETY_HARM_COND, latest_words_at=NOW)
     assert outcome.card_effect == "exclude"
     assert res.prompt_resolution.status == "needs_confirmation"
-    assert may_ask_clarification(harm_state, SAFETY_HARM_COND) is True
+    assert may_ask_clarification(harm_state, SAFETY_HARM_COND, latest_words_at=NOW) is True
 
 
 # ---------------------------------------------------------------------------
@@ -339,6 +343,7 @@ def _prior_state(
             FactOrigin.PROMPTED_TAP,
             question_version_id=QUESTION_VER_HARM,
             prompt_id=PROMPT_ID,
+            stands_to=NOW,
         )
     if label == "S3_SAFE_VOL":
         return Known(False, FactOrigin.VOLUNTEERED, SpanRange(0, 4))
@@ -359,6 +364,7 @@ def _arriving_event(
                 FactOrigin.PROMPTED_TAP,
                 question_version_id=QUESTION_VER_HARM,
                 prompt_id=PROMPT_ID,
+                stands_to=NOW,
             )
         }
     if label == "E2_ANS_SAFE":
@@ -368,6 +374,7 @@ def _arriving_event(
                 FactOrigin.PROMPTED_TAP,
                 question_version_id=QUESTION_VER_HARM,
                 prompt_id=PROMPT_ID,
+                stands_to=NOW,
             )
         }
     if label == "E4_SKIP":
@@ -395,6 +402,9 @@ for _p in ("S0_NONE", "S1_CONCERN", "S2_SAFE_ANS", "S3_SAFE_VOL", "S4_UNCLEAR", 
     _EXPECTED_TABLE[(_p, "E1_ANS_CONCERN")] = ("exclude", True)
     _EXPECTED_TABLE[(_p, "E2_ANS_SAFE")] = ("pass", False)
     _EXPECTED_TABLE[(_p, "E5_VOL_CONCERN")] = ("exclude", True)
+
+# A tapped "yes" that answers a concern uses up the one re-check (30 Dec).
+_EXPECTED_TABLE[("S1_CONCERN", "E1_ANS_CONCERN")] = ("exclude", False)
 
 _EXPECTED_TABLE[("S0_NONE", "E4_SKIP")] = ("hold_needs_question", False)
 _EXPECTED_TABLE[("S1_CONCERN", "E4_SKIP")] = ("exclude", False)
@@ -451,10 +461,10 @@ def test_B3_full_state_transition_table_every_cell(
         fact_registry=synthetic_fact_registry,  # type: ignore[call-arg]
     )
     state = after.state_of("harm_reported")
-    outcome = evaluate_condition_fact(state, SAFETY_HARM_COND)
+    outcome = evaluate_condition_fact(state, SAFETY_HARM_COND, latest_words_at=NOW)
     expected_effect, expected_ask = _EXPECTED_TABLE[(prior_label, event_label)]
     assert outcome.card_effect == expected_effect, (prior_label, event_label, state)
-    assert may_ask_clarification(state, SAFETY_HARM_COND) is expected_ask, (
+    assert may_ask_clarification(state, SAFETY_HARM_COND, latest_words_at=NOW) is expected_ask, (
         prior_label,
         event_label,
         state,
@@ -549,10 +559,15 @@ def test_B3_three_turn_sequences_across_four_writing_styles(
         fact_registry=synthetic_fact_registry,  # type: ignore[call-arg]
     )
     assert (
-        evaluate_condition_fact(m1.state_of("harm_reported"), SAFETY_HARM_COND).card_effect
+        evaluate_condition_fact(
+            m1.state_of("harm_reported"), SAFETY_HARM_COND, latest_words_at=NOW
+        ).card_effect
         == "exclude"
     )
-    assert may_ask_clarification(m1.state_of("harm_reported"), SAFETY_HARM_COND) is True
+    assert (
+        may_ask_clarification(m1.state_of("harm_reported"), SAFETY_HARM_COND, latest_words_at=NOW)
+        is True
+    )
     m1 = m1.merge_turn(
         t_passing_safe,
         active_conversation_id=CONVERSATION_ID,
@@ -561,7 +576,9 @@ def test_B3_three_turn_sequences_across_four_writing_styles(
         fact_registry=synthetic_fact_registry,  # type: ignore[call-arg]
     )
     assert (
-        evaluate_condition_fact(m1.state_of("harm_reported"), SAFETY_HARM_COND).card_effect
+        evaluate_condition_fact(
+            m1.state_of("harm_reported"), SAFETY_HARM_COND, latest_words_at=NOW
+        ).card_effect
         == "exclude"
     )
 
@@ -589,7 +606,9 @@ def test_B3_three_turn_sequences_across_four_writing_styles(
         fact_registry=synthetic_fact_registry,  # type: ignore[call-arg]
     )
     assert (
-        evaluate_condition_fact(m2.state_of("harm_reported"), SAFETY_HARM_COND).card_effect
+        evaluate_condition_fact(
+            m2.state_of("harm_reported"), SAFETY_HARM_COND, latest_words_at=NOW
+        ).card_effect
         == "exclude"
     )
 
@@ -610,7 +629,9 @@ def test_B3_three_turn_sequences_across_four_writing_styles(
         fact_registry=synthetic_fact_registry,  # type: ignore[call-arg]
     )
     assert (
-        evaluate_condition_fact(m3.state_of("harm_reported"), SAFETY_HARM_COND).card_effect
+        evaluate_condition_fact(
+            m3.state_of("harm_reported"), SAFETY_HARM_COND, latest_words_at=NOW
+        ).card_effect
         == "exclude"
     )
     m3 = m3.merge_turn(
@@ -621,7 +642,9 @@ def test_B3_three_turn_sequences_across_four_writing_styles(
         fact_registry=synthetic_fact_registry,  # type: ignore[call-arg]
     )
     assert (
-        evaluate_condition_fact(m3.state_of("harm_reported"), SAFETY_HARM_COND).card_effect
+        evaluate_condition_fact(
+            m3.state_of("harm_reported"), SAFETY_HARM_COND, latest_words_at=NOW
+        ).card_effect
         == "pass"
     )
 
@@ -650,8 +673,11 @@ def test_B3_two_incidents_same_child_one_hurt_one_not_counts_as_concern(
         prompted=False,
     )
     state = outcome.card_facts["harm_reported"]
-    assert evaluate_condition_fact(state, SAFETY_HARM_COND).card_effect == "exclude"
-    assert may_ask_clarification(state, SAFETY_HARM_COND) is True
+    assert (
+        evaluate_condition_fact(state, SAFETY_HARM_COND, latest_words_at=NOW).card_effect
+        == "exclude"
+    )
+    assert may_ask_clarification(state, SAFETY_HARM_COND, latest_words_at=NOW) is True
 
 
 def test_B3_concerning_value_comes_from_reviewed_condition_never_from_true_guess() -> None:
@@ -692,11 +718,16 @@ def test_B3_concerning_value_comes_from_reviewed_condition_never_from_true_guess
         fact_registry=reg,  # type: ignore[call-arg]
     )
     assert (
-        evaluate_condition_fact(mem.state_of("adult_present"), SUPERVISION_COND).card_effect
+        evaluate_condition_fact(
+            mem.state_of("adult_present"), SUPERVISION_COND, latest_words_at=NOW
+        ).card_effect
         == "exclude"
     )
     assert (
-        evaluate_condition_fact(mem.state_of("pain_level"), SEVERITY_COND).card_effect == "exclude"
+        evaluate_condition_fact(
+            mem.state_of("pain_level"), SEVERITY_COND, latest_words_at=NOW
+        ).card_effect
+        == "exclude"
     )
 
 
@@ -727,6 +758,7 @@ def test_M1_failed_call_b_preserves_prior_memory_and_persists_turn_tap(
         question_version_id=QUESTION_VER_SETTING,
         options=(PromptOption("opt_home", "home"),),
         expires_at=NOW + timedelta(minutes=30),
+        asked_at=NOW,
     )
     fake = FakeLLM()
     fake.script(Task.CLASSIFY_INTENT, Raw("broken json"))
@@ -751,12 +783,15 @@ def test_M1_failed_call_b_preserves_prior_memory_and_persists_turn_tap(
             open_prompt=setting_prompt,
             tap=TapReply(PROMPT_ID, "opt_home"),
             prior_incident_memory=prior,
+            previous_words_at=NOW - timedelta(hours=1),
         ),
     )
     assert res.degraded_from_call_b_failure is True
     # Prior concern MUST NOT be lost to Unknown("call_failed"):
     assert (
-        evaluate_condition_fact(res.effective_facts["harm_reported"], SAFETY_HARM_COND).card_effect
+        evaluate_condition_fact(
+            res.effective_facts["harm_reported"], SAFETY_HARM_COND, latest_words_at=NOW
+        ).card_effect
         == "exclude"
     )
     # This turn's tap MUST be in both effective_facts and updated_incident_memory:
@@ -765,7 +800,9 @@ def test_M1_failed_call_b_preserves_prior_memory_and_persists_turn_tap(
     assert isinstance(res.updated_incident_memory.state_of("setting"), Known)
     assert (
         evaluate_condition_fact(
-            res.updated_incident_memory.state_of("harm_reported"), SAFETY_HARM_COND
+            res.updated_incident_memory.state_of("harm_reported"),
+            SAFETY_HARM_COND,
+            latest_words_at=NOW,
         ).card_effect
         == "exclude"
     )
@@ -836,13 +873,16 @@ def test_M2_facts_never_cross_children_or_record_while_child_unconfirmed(
             bands=OPEN_YOUNGER_BANDS,
             fact_registry=synthetic_fact_registry,
             codebook=synthetic_codebook_v1,
+            previous_words_at=NOW - timedelta(hours=1),
         ),
     )
     assert res_a.child_resolution.outcome == "confirm_other_child"
     # Second recheck M3: Bee's concern is held as pending, not written to Kit.
     assert res_a.ask_which_child_for_concern
     assert res_a.updated_incident_memory is not None
-    settled = res_a.updated_incident_memory.resolve_pending_concern(CHILD_BEE_ID, INCIDENT_ID)
+    settled = res_a.updated_incident_memory.resolve_pending_concern(
+        (CHILD_BEE_ID,), fact_registry=synthetic_fact_registry
+    )
     assert isinstance(
         settled.state_for(child_id=CHILD_KIT_ID, incident_id=INCIDENT_ID, fact_key="harm_reported"),
         Unknown,
@@ -926,6 +966,7 @@ def test_M2_facts_never_cross_children_or_record_while_child_unconfirmed(
             bands=OPEN_YOUNGER_BANDS,
             fact_registry=synthetic_fact_registry,
             codebook=synthetic_codebook_v1,
+            previous_words_at=NOW - timedelta(hours=1),
         ),
     )
     assert isinstance(res_b.effective_facts["setting"], Unknown)
@@ -941,6 +982,7 @@ def test_M2_facts_never_cross_children_or_record_while_child_unconfirmed(
         question_version_id=QUESTION_VER_SETTING,
         options=(PromptOption("opt_home", "home"),),
         expires_at=NOW + timedelta(minutes=30),
+        asked_at=NOW,
     )
     tap_res = resolve_prompt_reply(
         open_prompt=bee_prompt,
@@ -951,6 +993,7 @@ def test_M2_facts_never_cross_children_or_record_while_child_unconfirmed(
         tap=TapReply(PROMPT_ID, "opt_home"),
         free_text_proposal=None,
         message="",
+        latest_words_before=NOW - timedelta(hours=1),
     )
     assert tap_res.status == "ignored_wrong_child"
     assert tap_res.fact_state is None
@@ -977,7 +1020,7 @@ def test_M2_facts_never_cross_children_or_record_while_child_unconfirmed(
     )
     assert (
         evaluate_condition_fact(
-            mem_back_to_kit.state_of("harm_reported"), SAFETY_HARM_COND
+            mem_back_to_kit.state_of("harm_reported"), SAFETY_HARM_COND, latest_words_at=NOW
         ).card_effect
         == "exclude"
     )
@@ -1040,8 +1083,11 @@ def test_M3_vetoed_concern_raising_extraction_still_counts_as_raised_concern(
     )
     state = outcome.card_facts["harm_reported"]
     assert isinstance(state, Unclear)
-    assert evaluate_condition_fact(state, SAFETY_HARM_COND).card_effect == "exclude"
-    assert may_ask_clarification(state, SAFETY_HARM_COND) is True
+    assert (
+        evaluate_condition_fact(state, SAFETY_HARM_COND, latest_words_at=NOW).card_effect
+        == "exclude"
+    )
+    assert may_ask_clarification(state, SAFETY_HARM_COND, latest_words_at=NOW) is True
     _ = msg
 
 
@@ -1160,6 +1206,7 @@ def test_minor1_age_band_filters_out_of_band_fact_extractions(
                 bands=ALL_BANDS_OPEN,
                 fact_registry=synthetic_fact_registry,
                 codebook=synthetic_codebook_v1,
+                previous_words_at=NOW - timedelta(hours=1),
             ),
         )
         return res.effective_facts["teen_only_fact"]
@@ -1227,6 +1274,7 @@ def test_minor2_service_forwards_verified_spiritual_meaning_when_opted_in(
             fact_registry=synthetic_fact_registry,
             codebook=synthetic_codebook_v1,
             spiritual_opt_in=True,
+            previous_words_at=NOW - timedelta(hours=1),
         ),
     )
     assert res.incident_tags[0].areas == ("Social", "Spiritual")
@@ -1307,6 +1355,7 @@ def test_minor4_stated_age_span_must_actually_contain_the_stated_age_count(
             bands=OPEN_YOUNGER_BANDS,
             fact_registry=synthetic_fact_registry,
             codebook=synthetic_codebook_v1,
+            previous_words_at=NOW - timedelta(hours=1),
         ),
     )
     assert res.child_resolution.outcome == "resolved"
@@ -1369,6 +1418,7 @@ def test_nit1_budget_below_fast_b_min_budget_skips_model_call_and_degrades(
             bands=OPEN_YOUNGER_BANDS,
             fact_registry=synthetic_fact_registry,
             codebook=synthetic_codebook_v1,
+            previous_words_at=NOW - timedelta(hours=1),
         ),
         deadline_s=4.3,
     )
@@ -1387,6 +1437,7 @@ def test_nit2_prompt_resolution_and_tap_repr_hide_option_codes() -> None:
         question_version_id=QUESTION_VER_SETTING,
         options=(PromptOption("opt_secret_home", "home"),),
         expires_at=NOW + timedelta(minutes=30),
+        asked_at=NOW,
     )
     tap = TapReply(PROMPT_ID, "opt_secret_home")
     res = resolve_prompt_reply(
@@ -1398,6 +1449,7 @@ def test_nit2_prompt_resolution_and_tap_repr_hide_option_codes() -> None:
         tap=tap,
         free_text_proposal=None,
         message="",
+        latest_words_before=NOW - timedelta(hours=1),
     )
     assert "opt_secret_home" not in repr(res)
     assert "opt_secret_home" not in repr(tap)
@@ -1424,43 +1476,63 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
     exists_cond = CardConditionSpec("applicability", "s", "exists", None)
 
     assert (
-        evaluate_condition_fact(Known(True, FactOrigin.PROMPTED_TAP), num_eq).predicate
+        evaluate_condition_fact(
+            Known(True, FactOrigin.PROMPTED_TAP, stands_to=NOW), num_eq, latest_words_at=NOW
+        ).predicate
         is TriBool.FALSE
     )
     assert (
-        evaluate_condition_fact(Known(1, FactOrigin.PROMPTED_TAP), bool_eq).predicate
+        evaluate_condition_fact(
+            Known(1, FactOrigin.PROMPTED_TAP, stands_to=NOW), bool_eq, latest_words_at=NOW
+        ).predicate
         is TriBool.FALSE
     )
     assert (
-        evaluate_condition_fact(Known(True, FactOrigin.PROMPTED_TAP), num_gte).predicate
+        evaluate_condition_fact(
+            Known(True, FactOrigin.PROMPTED_TAP, stands_to=NOW), num_gte, latest_words_at=NOW
+        ).predicate
         is TriBool.FALSE
     )
     assert (
-        evaluate_condition_fact(Known(True, FactOrigin.PROMPTED_TAP), num_lte).predicate
+        evaluate_condition_fact(
+            Known(True, FactOrigin.PROMPTED_TAP, stands_to=NOW), num_lte, latest_words_at=NOW
+        ).predicate
         is TriBool.FALSE
     )
     assert (
-        evaluate_condition_fact(Known(2, FactOrigin.PROMPTED_TAP), num_gte).predicate
+        evaluate_condition_fact(
+            Known(2, FactOrigin.PROMPTED_TAP, stands_to=NOW), num_gte, latest_words_at=NOW
+        ).predicate
         is TriBool.TRUE
     )
     assert (
-        evaluate_condition_fact(Known(1, FactOrigin.PROMPTED_TAP), num_lte).predicate
+        evaluate_condition_fact(
+            Known(1, FactOrigin.PROMPTED_TAP, stands_to=NOW), num_lte, latest_words_at=NOW
+        ).predicate
         is TriBool.TRUE
     )
     assert (
-        evaluate_condition_fact(Known(True, FactOrigin.PROMPTED_TAP), in_nums).predicate
+        evaluate_condition_fact(
+            Known(True, FactOrigin.PROMPTED_TAP, stands_to=NOW), in_nums, latest_words_at=NOW
+        ).predicate
         is TriBool.FALSE
     )
     assert (
-        evaluate_condition_fact(Known("home", FactOrigin.PROMPTED_TAP), in_strs).predicate
+        evaluate_condition_fact(
+            Known("home", FactOrigin.PROMPTED_TAP, stands_to=NOW), in_strs, latest_words_at=NOW
+        ).predicate
         is TriBool.TRUE
     )
     assert (
-        evaluate_condition_fact(Known(("home",), FactOrigin.PROMPTED_TAP), in_strs).predicate
+        evaluate_condition_fact(
+            Known(("home",), FactOrigin.PROMPTED_TAP, stands_to=NOW), in_strs, latest_words_at=NOW
+        ).predicate
         is TriBool.TRUE
     )
     assert (
-        evaluate_condition_fact(Known("home", FactOrigin.PROMPTED_TAP), exists_cond).predicate
+        evaluate_condition_fact(
+            Known("home", FactOrigin.PROMPTED_TAP, stands_to=NOW), exists_cond, latest_words_at=NOW
+        ).predicate
         is TriBool.TRUE
     )
 
@@ -1475,12 +1547,16 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
             SpanRange(5, 7),
             question_version_id=QUESTION_VER_HARM,
             prompt_id=PROMPT_ID,
+            stands_to=NOW,
         ),
         harm_spec,
         same_turn=True,
     )
-    assert evaluate_condition_fact(same_turn_merged, SAFETY_HARM_COND).card_effect == "exclude"
-    assert may_ask_clarification(same_turn_merged, SAFETY_HARM_COND) is True
+    assert (
+        evaluate_condition_fact(same_turn_merged, SAFETY_HARM_COND, latest_words_at=NOW).card_effect
+        == "exclude"
+    )
+    assert may_ask_clarification(same_turn_merged, SAFETY_HARM_COND, latest_words_at=NOW) is True
     assert merge_fact_states(
         Unclear("model_uncertain", SpanRange(0, 4)),
         Unknown("not_stated"),
@@ -1510,6 +1586,7 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
                 FactOrigin.PROMPTED_TAP,
                 question_version_id=QUESTION_VER_SETTING,
                 prompt_id=PROMPT_ID,
+                stands_to=NOW,
             )
         },
         active_conversation_id=CONVERSATION_ID,
@@ -1583,8 +1660,10 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
         prompted=False,
     )
     assert ext.card_facts["task_manageable"] == Unclear("model_uncertain", SpanRange(7, 17))
-    # Second recheck M4: a report by someone else is kept for an ordinary fact.
-    assert isinstance(ext.card_facts["below_platform_minimum_age"], Known)
+    # Third evaluation M3: a report by someone else is not the parent's observation.
+    assert ext.card_facts["below_platform_minimum_age"] == Unclear(
+        "hypothetical_or_hearsay", SpanRange(19, 28)
+    )
     assert ext.card_facts["setting"] == Unknown("type_mismatch")
     assert ext.card_facts["count_fact"] == Unknown("type_mismatch")
     assert ext.card_facts["tags_list"] == Unknown("type_mismatch")
@@ -1602,6 +1681,7 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
         question_version_id=QUESTION_VER_SETTING,
         options=(PromptOption("opt_home", "home"), PromptOption("opt_school", "school")),
         expires_at=NOW + timedelta(minutes=30),
+        asked_at=NOW,
     )
     assert (
         resolve_prompt_reply(
@@ -1613,6 +1693,7 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
             tap=TapReply(PROMPT_ID, "opt_home"),
             free_text_proposal=None,
             message="",
+            latest_words_before=NOW - timedelta(hours=1),
         ).status
         == "invalid_or_expired_tap"
     )
@@ -1626,6 +1707,7 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
             tap=TapReply(PROMPT_ID, "opt_home"),
             free_text_proposal=None,
             message="",
+            latest_words_before=NOW - timedelta(hours=1),
         ).status
         == "invalid_or_expired_tap"
     )
@@ -1640,6 +1722,7 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
         options=(PromptOption("opt_home", "home"),),
         expires_at=NOW + timedelta(minutes=30),
         is_open=False,
+        asked_at=NOW,
     )
     assert (
         resolve_prompt_reply(
@@ -1651,6 +1734,7 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
             tap=TapReply(PROMPT_ID, "opt_home"),
             free_text_proposal=None,
             message="",
+            latest_words_before=NOW - timedelta(hours=1),
         ).status
         == "invalid_or_expired_tap"
     )
@@ -1664,6 +1748,7 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
             tap=TapReply(uuid4(), "opt_home"),
             free_text_proposal=None,
             message="",
+            latest_words_before=NOW - timedelta(hours=1),
         ).status
         == "invalid_or_expired_tap"
     )
@@ -1677,6 +1762,7 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
             tap=TapReply(PROMPT_ID, "opt_bogus"),
             free_text_proposal=None,
             message="",
+            latest_words_before=NOW - timedelta(hours=1),
         ).status
         == "invalid_or_expired_tap"
     )
@@ -1690,6 +1776,7 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
             tap=None,
             free_text_proposal=FreeTextPromptProposal("answers_option", "opt_school", "school"),
             message="It did not happen at school.",
+            latest_words_before=NOW - timedelta(hours=1),
         ).status
         == "needs_confirmation"
     )
@@ -1703,6 +1790,7 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
             tap=None,
             free_text_proposal=FreeTextPromptProposal("declines", None, "skip"),
             message="I do not want to skip.",
+            latest_words_before=NOW - timedelta(hours=1),
         ).status
         == "needs_confirmation"
     )
@@ -1716,6 +1804,7 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
             tap=None,
             free_text_proposal=FreeTextPromptProposal("declines", None, "rather skip"),
             message="I would rather skip this question.",
+            latest_words_before=NOW - timedelta(hours=1),
         ).status
         == "declined"
     )
@@ -1839,6 +1928,7 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
             fact_registry=synthetic_fact_registry,
             codebook=synthetic_codebook_v1,
             open_prompt=setting_prompt,
+            previous_words_at=NOW - timedelta(hours=1),
         ),
     )
     assert isinstance(res_nc.effective_facts["setting"], Unclear)
@@ -1874,6 +1964,7 @@ def test_M5_guard_suite_covers_every_type_prompt_memory_and_codebook_branch(
             bands=OPEN_YOUNGER_BANDS,
             fact_registry=synthetic_fact_registry,
             codebook=synthetic_codebook_v1,
+            previous_words_at=NOW - timedelta(hours=1),
         ),
         budget=ReplyBudget(10.0),
     )

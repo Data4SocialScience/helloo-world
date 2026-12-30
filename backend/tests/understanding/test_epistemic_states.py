@@ -93,7 +93,7 @@ PERSONALISATION_SETTING = CardConditionSpec(
         TriBool.TRUE,
         TriBool.FALSE,
         TriBool.UNKNOWN,
-        Known(False, FactOrigin.PROMPTED_TAP),
+        Known(False, FactOrigin.PROMPTED_TAP, stands_to=NOW),
         Unknown(),
         Unclear("model_uncertain"),
         Contradicted("duplicate_conflict"),
@@ -131,7 +131,7 @@ def test_R8_F02_AC14_F03_AC24_non_known_states_never_evaluate_as_false(
     condition: CardConditionSpec,
     expected_effect: str,
 ) -> None:
-    outcome = evaluate_condition_fact(non_known, condition)
+    outcome = evaluate_condition_fact(non_known, condition, latest_words_at=NOW)
     assert outcome.predicate is TriBool.UNKNOWN
     assert outcome.card_effect == expected_effect
     assert outcome.fact_origin is None
@@ -140,11 +140,11 @@ def test_R8_F02_AC14_F03_AC24_non_known_states_never_evaluate_as_false(
 def test_F03_AC24_declined_keeps_card_held_and_suppresses_repeat_question() -> None:
     declined = Declined(PROMPT_ID, QUESTION_VER_HARM)
     unknown = Unknown("not_stated")
-    assert evaluate_condition_fact(declined, SAFETY_EXCLUSION_HARM).card_effect == (
-        "hold_needs_question"
-    )
-    assert may_ask_clarification(unknown, SAFETY_EXCLUSION_HARM) is True
-    assert may_ask_clarification(declined, SAFETY_EXCLUSION_HARM) is False
+    assert evaluate_condition_fact(
+        declined, SAFETY_EXCLUSION_HARM, latest_words_at=NOW
+    ).card_effect == ("hold_needs_question")
+    assert may_ask_clarification(unknown, SAFETY_EXCLUSION_HARM, latest_words_at=NOW) is True
+    assert may_ask_clarification(declined, SAFETY_EXCLUSION_HARM, latest_words_at=NOW) is False
 
 
 @pytest.mark.parametrize(
@@ -193,12 +193,12 @@ def test_D51_condition_volunteered_denial_across_scripts_never_unlocks_safety_cr
     assert state.is_answered_question is False
 
     for cond in (SAFETY_EXCLUSION_HARM, SAFETY_REQUIRE_NO_HARM):
-        outcome = evaluate_condition_fact(state, cond)
+        outcome = evaluate_condition_fact(state, cond, latest_words_at=NOW)
         assert outcome.predicate is TriBool.UNKNOWN
         assert outcome.card_effect == "hold_needs_question"
         assert outcome.fact_origin is FactOrigin.VOLUNTEERED
         assert outcome.volunteered_blocked_safety_unlock is True
-        assert may_ask_clarification(state, cond) is True
+        assert may_ask_clarification(state, cond, latest_words_at=NOW) is True
 
 
 @pytest.mark.parametrize(
@@ -242,10 +242,10 @@ def test_D51_condition_denial_belonging_to_something_else_never_unlocks_safety_c
     )
     state = extracted.card_facts["harm_reported"]
     for cond in (SAFETY_EXCLUSION_HARM, SAFETY_REQUIRE_NO_HARM):
-        outcome = evaluate_condition_fact(state, cond)
+        outcome = evaluate_condition_fact(state, cond, latest_words_at=NOW)
         assert outcome.predicate is TriBool.UNKNOWN
         assert outcome.card_effect == "hold_needs_question"
-        assert may_ask_clarification(state, cond) is True
+        assert may_ask_clarification(state, cond, latest_words_at=NOW) is True
 
 
 def test_D51_condition_volunteered_concern_raising_fact_counts_at_once(
@@ -277,7 +277,7 @@ def test_D51_condition_volunteered_concern_raising_fact_counts_at_once(
     state = extracted.card_facts["harm_reported"]
     assert isinstance(state, Known) and state.is_volunteered
     for cond in (SAFETY_EXCLUSION_HARM, SAFETY_REQUIRE_NO_HARM):
-        outcome = evaluate_condition_fact(state, cond)
+        outcome = evaluate_condition_fact(state, cond, latest_words_at=NOW)
         assert outcome.card_effect == "exclude"
         assert outcome.volunteered_blocked_safety_unlock is False
 
@@ -332,12 +332,16 @@ def test_D51_condition_volunteered_denial_followed_by_real_answer_unlocks_card(
     )
     # Ordinary volunteered fact works immediately on Turn 1 and Turn 2:
     assert (
-        evaluate_condition_fact(memory.state_of("setting"), PERSONALISATION_SETTING).card_effect
+        evaluate_condition_fact(
+            memory.state_of("setting"), PERSONALISATION_SETTING, latest_words_at=NOW
+        ).card_effect
         == "pass"
     )
     # Volunteered denial on safety_critical stays held until answered:
     assert (
-        evaluate_condition_fact(memory.state_of("harm_reported"), SAFETY_EXCLUSION_HARM).card_effect
+        evaluate_condition_fact(
+            memory.state_of("harm_reported"), SAFETY_EXCLUSION_HARM, latest_words_at=NOW
+        ).card_effect
         == "hold_needs_question"
     )
 
@@ -363,6 +367,7 @@ def test_D51_condition_volunteered_denial_followed_by_real_answer_unlocks_card(
         ),
         expires_at=NOW + timedelta(hours=1),
         safety_critical=True,
+        asked_at=NOW,
     )
     tap = TapReply(PROMPT_ID, "opt_no") if reply_mode == "tap" else None
     proposal = (
@@ -380,6 +385,7 @@ def test_D51_condition_volunteered_denial_followed_by_real_answer_unlocks_card(
         tap=tap,
         free_text_proposal=proposal,
         message=reply_message,
+        latest_words_before=NOW - timedelta(hours=1),
     )
     assert prompt_res.status == "answered"
     assert prompt_res.fact_state is not None
@@ -394,14 +400,16 @@ def test_D51_condition_volunteered_denial_followed_by_real_answer_unlocks_card(
     assert isinstance(upgraded, Known)
     assert upgraded.is_answered_question is True
     assert upgraded.is_volunteered is False
-    outcome = evaluate_condition_fact(upgraded, SAFETY_EXCLUSION_HARM)
+    outcome = evaluate_condition_fact(upgraded, SAFETY_EXCLUSION_HARM, latest_words_at=NOW)
     assert outcome.predicate is TriBool.FALSE
     assert outcome.card_effect == "pass"
     assert outcome.volunteered_blocked_safety_unlock is False
-    assert may_ask_clarification(upgraded, SAFETY_EXCLUSION_HARM) is False
+    assert may_ask_clarification(upgraded, SAFETY_EXCLUSION_HARM, latest_words_at=NOW) is False
     # Ordinary volunteered fact from Turn 1 is still remembered on Turn 2:
     assert (
-        evaluate_condition_fact(memory2.state_of("setting"), PERSONALISATION_SETTING).card_effect
+        evaluate_condition_fact(
+            memory2.state_of("setting"), PERSONALISATION_SETTING, latest_words_at=NOW
+        ).card_effect
         == "pass"
     )
 

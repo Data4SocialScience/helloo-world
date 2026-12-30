@@ -9,12 +9,10 @@ from typing import Any
 
 from app.llm.tasks import Provenance
 from app.understanding.types import (
-    CardConditionSpec,
     ConditionOperator,
     FactState,
     Known,
-    TriBool,
-    evaluate_condition_fact,
+    evaluate_known_predicate,
 )
 
 
@@ -166,13 +164,8 @@ def derive_tags(
         state = verified_facts.get(rule.fact_key)
         if not isinstance(state, Known):
             continue
-        cond = CardConditionSpec(
-            kind="applicability",
-            fact_key=rule.fact_key,
-            operator=rule.operator,
-            value=rule.value,
-        )
-        if evaluate_condition_fact(state, cond).predicate is TriBool.TRUE:
+        # Tagging reads the value only; it is not the gate that opens a card.
+        if evaluate_known_predicate(state.value, rule.operator, rule.value):
             if rule.remove_facets:
                 remove_set = frozenset(rule.remove_facets)
                 active_facets = [fid for fid in active_facets if fid not in remove_set]

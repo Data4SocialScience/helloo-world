@@ -40,6 +40,14 @@ _ENGLISH_PRE_NEGATIONS = frozenset(
         "don't",
         "don\u2019t",
         "didnt",
+        "doesnt",
+        "arent",
+        "werent",
+        "havent",
+        "hasnt",
+        "couldnt",
+        "wouldnt",
+        "shouldnt",
         "didn't",
         "didn\u2019t",
         "wasnt",
@@ -562,6 +570,199 @@ def has_adjacent_place_negation(message: str, span: SpanRange) -> bool:
         and after[0] in _POST_NEGATION_TOKENS
         and (len(after) == 1 or after[1] in _AFTER_NEGATED_PLACE)
     )
+
+
+_PRONOUNS_BEFORE = frozenset(
+    {"he", "she", "they", "it", "him", "her", "them", "to", "a", "the", "be", "even", "ever", "at"}
+)
+_SAY_WORDS = frozenset({"say", "says", "said", "saying"})
+_STOP_WORDS = frozenset({"stop", "stops", "stopped", "stopping", "quit", "quits"})
+
+
+_INTENSIFIERS = frozenset(
+    "bilkul bhi hi \u0628\u0627\u0644\u06a9\u0644 \u0628\u06be\u06cc \u06c1\u06cc".split()
+)
+# "nahi chhorta", "nahi rukta": he does not stop, so it happens.
+_DOES_NOT_STOP = frozenset(
+    """chhorta chhorti chhorte chorta chorti chorte rukta rukti rukte band
+    \u0686\u06be\u0648\u0691\u062a\u0627 \u0686\u06be\u0648\u0691\u062a\u06cc
+    \u0686\u06be\u0648\u0691\u062a\u06d2 \u0631\u06a9\u062a\u0627 \u0631\u06a9\u062a\u06cc
+    \u0628\u0646\u062f""".split()
+)
+
+
+def has_touching_negation(message: str, span: SpanRange) -> bool:
+    """For a quoted behaviour: a negation that touches the quoted words.
+
+    "he won't stop shouting" keeps "shouting" and "when I say no he screams" keeps
+    "screams"; "he won't sit still" does not record "sit still".
+    """
+    clause_start, clause_end = _clause_bounds(message, span)
+    before = _trim_before_at_subclause(_tokens(message[clause_start : span.start]))
+    inside = _tokens(message[span.start : span.end])
+    after = _trim_after_at_subclause(_tokens(message[span.end : clause_end]))
+
+    after = [tok for tok in after if tok not in _INTENSIFIERS]
+    if after and after[0] in _POST_NEGATION_TOKENS:
+        return not (len(after) > 1 and after[1] in _DOES_NOT_STOP)
+    if len(before) >= 2 and before[-2] in _URDU_PRE_NEGATIONS and before[-1] in _COMPLEMENTIZERS:
+        return True
+    while before and (before[-1] in _PRONOUNS_BEFORE or before[-1] in _INTENSIFIERS):
+        before.pop()
+    if not before:
+        return False
+    last = before[-1]
+    if last == "no" and len(before) >= 2 and before[-2] in _SAY_WORDS:
+        return False
+    if not (_is_any_negation(last) or last in _URDU_PRE_NEGATIONS):
+        return False
+    # "won't stop shouting" quoted with its "stop" still says the shouting.
+    return not (inside and inside[0] in _STOP_WORDS)
+
+
+_SPEAKERS = frozenset(
+    """teacher teachers tutor tuition sir miss madam maam ma'am school class coach driver maid
+    neighbour neighbor neighbours neighbors grandma grandpa grandmother grandfather granny nani
+    dadi nana dada mum mom mother father dad husband wife aunt aunty auntie uncle phupo phuppo
+    khala mamu chacha qari ustad log people everyone everybody walon wale wali abbu ammi mama papa
+    lady man woman parent librarian shopkeeper dukandar saas sasur padosi padosan sister behen
+    brother bhai \u062f\u06a9\u0627\u0646\u062f\u0627\u0631
+    \u0679\u06cc\u0686\u0631 \u0627\u0633\u062a\u0627\u0646\u06cc \u062f\u0627\u062f\u06cc
+    \u0646\u0627\u0646\u06cc \u062f\u0627\u062f\u0627 \u0646\u0627\u0646\u0627 \u0627\u0645\u06cc
+    \u0627\u0628\u0648 \u062e\u0627\u0644\u06c1 \u067e\u06be\u0648\u067e\u06be\u0648
+    \u0645\u0627\u0645\u0648\u06ba \u0686\u0686\u0627 \u067e\u0691\u0648\u0633\u06cc
+    \u067e\u0691\u0648\u0633\u0646 \u0627\u0633\u06a9\u0648\u0644 \u0633\u06a9\u0648\u0644
+    \u0642\u0627\u0631\u06cc \u0633\u0631 \u0645\u0633 \u0644\u0648\u06af
+    \u0648\u0627\u0644\u0648\u06ba \u0648\u0627\u0644\u06d2 \u0634\u0648\u06c1\u0631
+    \u0633\u0627\u0633 \u0633\u0633\u0631""".split()
+)
+_REPORT_VERBS = frozenset(
+    """says said tells told complains complained complain reckons reckoned claims claimed thinks
+    rang phoned messaged wrote called calls kehta kehti kehte keh kaha kahta kahti bataya batata
+    batati shikayat complaint emailed texted mentioned accused accuses ilzam kehna bol likha bheja
+    mutabiq \u06a9\u06c1\u0646\u0627 \u0645\u0637\u0627\u0628\u0642
+    \u06a9\u06c1\u062a\u0627 \u06a9\u06c1\u062a\u06cc \u06a9\u06c1\u062a\u06d2 \u06a9\u06c1\u06c1
+    \u06a9\u06c1\u0627 \u0628\u062a\u0627\u06cc\u0627 \u0628\u062a\u0627\u062a\u0627
+    \u0628\u062a\u0627\u062a\u06cc \u0634\u06a9\u0627\u06cc\u062a""".split()
+)
+# Skipped when looking for who is speaking.
+_AUXILIARIES = frozenset(
+    "have has had also just keeps kept is was ne bhi hi ko k "
+    "\u0646\u06d2 \u0628\u06be\u06cc".split()
+)
+# The parent or the child speaking is not someone else's account.
+_OWN_SPEAKERS = frozenset(
+    "i we main mai maine hum he she wo woh beta beti "
+    "\u0645\u06cc\u06ba \u06c1\u0645 \u0648\u06c1".split()
+)
+# A speaker counts only near the reporting word, not anywhere in a long sentence.
+_SPEAKER_REACH = 5
+_SENTENCE_END = frozenset(".!?\u061f\u06d4\n")
+_WISH_PHRASES = (
+    "if only",
+    "i wish",
+    "wish he",
+    "wish she",
+    "wish they",
+    "i hope",
+    "hopefully",
+    "hoping",
+    "umeed",
+    "khwahish",
+    "dil chahta",
+    "kabhi to",
+    "\u0627\u0645\u06cc\u062f",
+    "\u062e\u0648\u0627\u06c1\u0634",
+    "\u062f\u0644 \u0686\u0627\u06c1\u062a\u0627",
+    "allah kare",
+    "khuda kare",
+    "chahti hoon",
+    "chahta hoon",
+    "chahti hun",
+    "chahta hun",
+    "\u0627\u0644\u0644\u06c1 \u06a9\u0631\u06d2",
+    "\u0686\u0627\u06c1\u062a\u06cc \u06c1\u0648\u06ba",
+    "\u0686\u0627\u06c1\u062a\u0627 \u06c1\u0648\u06ba",
+)
+_ENDING_A_BEHAVIOUR = frozenset(
+    "stop stops quit band chor chore \u0628\u0646\u062f \u0686\u06be\u0648\u0691".split()
+)
+
+
+def _sentence_tokens(message: str, span: SpanRange) -> list[str]:
+    start = span.start
+    while start > 0 and message[start - 1] not in _SENTENCE_END:
+        start -= 1
+    end = span.end
+    while end < len(message) and message[end] not in _SENTENCE_END:
+        end += 1
+    return _tokens(message[start:end])
+
+
+def _is_speaker(token: str) -> bool:
+    return token in _SPEAKERS or token.endswith("-in-law")
+
+
+def is_someone_elses_account(message: str, span: SpanRange) -> bool:
+    """Another person's report in the same sentence: not the parent's observation.
+
+    A backstop for a reader that does not label it. It errs towards not recording.
+    """
+    tokens = _sentence_tokens(message, span)
+    if "according to" in " ".join(tokens):
+        return True
+    for index, tok in enumerate(tokens):
+        if tok not in _REPORT_VERBS:
+            continue
+        if index + 1 < len(tokens) and tokens[index + 1] in _URDU_PRE_NEGATIONS:
+            continue
+        who = [t for t in tokens[:index] if t not in _AUXILIARIES]
+        if who and who[-1] in _OWN_SPEAKERS:
+            continue
+        near = who[-_SPEAKER_REACH:] + tokens[index + 1 : index + 3]
+        if any(_is_speaker(t) for t in near):
+            return True
+    return False
+
+
+def is_wished_for(message: str, span: SpanRange) -> bool:
+    """A wish or hope about the quoted words is not something that happens."""
+    tokens = _sentence_tokens(message, span)
+    if any(tok in _WISH_WORDS for tok in tokens):
+        return True
+    joined = " ".join(tokens)
+    # "I want him to sleep" is a wish; "I want him to stop shouting" says he shouts.
+    wants = any(f"want {who} to" in joined for who in ("him", "her", "them"))
+    if not wants and not any(phrase in joined for phrase in _WISH_PHRASES):
+        return False
+    return not any(tok in _ENDING_A_BEHAVIOUR for tok in tokens)
+
+
+_DEGREE_WORDS = frozenset(
+    "badly bad much too very serious seriously zyada ziada bohat bahut "
+    "\u0632\u06cc\u0627\u062f\u06c1 \u0628\u06c1\u062a".split()
+)
+
+
+def has_degree_word(message: str, span: SpanRange) -> bool:
+    """ "not badly hurt" denies the degree, not the harm."""
+    clause_start, clause_end = _clause_bounds(message, span)
+    return any(tok in _DEGREE_WORDS for tok in _tokens(message[clause_start:clause_end]))
+
+
+def mentions_sibling(message: str) -> bool:
+    """A word for another child. Used only to ask which child was hurt."""
+    tokens = _tokens(message)
+    return "little one" in " ".join(tokens) or any(tok in _SIBLING_WORDS for tok in tokens)
+
+
+_SIBLING_WORDS = frozenset(
+    """sister sisters brother brothers sibling siblings twin twins both bhai behen behan bahen bhen
+    dono youngest younger eldest elder older baby chhota chhote chhoti chota chote bara bare bari
+    \u0686\u06be\u0648\u0679\u0627 \u0686\u06be\u0648\u0679\u06d2 \u0686\u06be\u0648\u0679\u06cc
+    \u0628\u0691\u0627 \u0628\u0691\u06d2 \u0628\u0691\u06cc
+    \u0628\u06c1\u0646 \u0628\u06be\u0627\u0626\u06cc \u062f\u0648\u0646\u0648\u06ba""".split()
+)
 
 
 def is_unanchored_single_token(message: str, span: SpanRange) -> bool:
