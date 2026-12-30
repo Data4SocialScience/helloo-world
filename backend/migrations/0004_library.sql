@@ -302,7 +302,10 @@ BEGIN
                 THEN RAISE serialization_failure USING MESSAGE = 'stale_version'; END IF;
             PERFORM content.guarded_card(request->'replaces');
             -- Safety and evidence remain proposals pending clinical confirmation.
+            -- A competing approval cannot lower a safety finding on this predecessor.
             IF class IS DISTINCT FROM approval.proposed_class
+                OR (class<>'safety' AND EXISTS (SELECT FROM content.review_approval a
+                    WHERE a.predecessor_id=predecessor.id AND a.proposed_class='safety'))
                 THEN RAISE insufficient_privilege; END IF;
             PERFORM content.withdraw_card(predecessor,'replace',actor_id,NULL,class,v.id,approval.changes_step);
         ELSIF request ? 'replaces' THEN RAISE serialization_failure USING MESSAGE = 'stale_version';
