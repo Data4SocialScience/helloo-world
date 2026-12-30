@@ -123,10 +123,6 @@ def holds(conn: Connection, parent: UUID) -> list[Session]:
 
 
 def add_staff_routes(app: FastAPI) -> None:
-    from app.content_admin.routes import register
-
-    register(app)
-
     @app.get("/api/admin/session", operation_id="getStaffSession")
     def session(identity: SignedIn, services: Wired, response: Response) -> Session:
         response.headers["Cache-Control"] = "no-store"

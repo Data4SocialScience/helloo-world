@@ -11,17 +11,23 @@ _SUMMARY = """
 WITH matches AS (
  SELECT v.id,v.card,v.version,v.lifecycle,v.revision,v.review_date,a.placeholder,a.synthetic,
         encode(d.hash,'hex') digest,d.fields->>'title' title,
-        (d.fields->>'content_class')::int class,content.blocked(v.id) held,
+        (d.fields->>'content_class')::int class,holds.held,
         row_number() OVER (PARTITION BY v.card ORDER BY v.version DESC) AS position
  FROM content.card_version v
  JOIN content.asset a ON a.id=v.asset
  JOIN content.draft_revision d ON (d.card_version,d.revision)=(v.id,v.snapshot_revision)
+ CROSS JOIN LATERAL (SELECT EXISTS (
+    SELECT FROM content.serving_restriction h WHERE h.card=v.card
+    AND h.origin IN ('clinician','import','migration')
+    AND NOT EXISTS(SELECT FROM content.resolution r WHERE r.restriction=h.id)
+    AND (h.all_versions OR EXISTS(SELECT FROM content.restriction_version rv
+         WHERE rv.restriction=h.id AND rv.version=v.id))) AS held) holds
  WHERE (%(parent)s::uuid IS NULL OR v.card=%(parent)s)
  AND (%(after)s::uuid IS NULL OR v.card>%(after)s)
  AND (%(state)s::text IS NULL OR v.lifecycle=%(state)s)
  AND (%(class)s::int IS NULL OR (d.fields->>'content_class')::int=%(class)s)
  AND (%(placeholder)s::boolean IS NULL OR a.placeholder=%(placeholder)s)
- AND (%(held)s::boolean IS NULL OR content.blocked(v.id)=%(held)s)
+ AND (%(held)s::boolean IS NULL OR holds.held=%(held)s)
  AND (%(due)s::date IS NULL OR (v.lifecycle IN ('approved','published')
      AND v.review_date<=%(due)s))
  AND (d.fields->>'age_min_months')::int<=%(high)s

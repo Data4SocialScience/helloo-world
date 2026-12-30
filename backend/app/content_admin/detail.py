@@ -15,8 +15,10 @@ def detail(db: Connection, actor: Obj, vid: UUID) -> Obj:
        SELECT v.card,d.fields,d.saved_at,v.cycle,a.reviewer,a.approved_at,a.role,
           a.proposed_class,a.changes_step,a.predecessor_id,
           ARRAY(SELECT staff_id FROM content.contributor WHERE card_version=v.id ORDER BY staff_id),
- EXISTS(SELECT FROM content.contributor c JOIN content.card_version x ON x.id=c.card_version
-             WHERE x.card=v.card AND c.staff_id=%s),content.current_signer_valid(v.id),v.revision
+          EXISTS(SELECT FROM content.contributor c
+              JOIN content.card_version x ON x.id=c.card_version
+             WHERE x.card=v.card AND c.staff_id=%s),content.current_signer_valid(v.id),
+             v.revision,content.blocked(v.id)
        FROM content.card_version v
        JOIN content.draft_revision d ON (d.card_version,d.revision)=(v.id,v.snapshot_revision)
        LEFT JOIN content.review_approval a ON (a.card_version,a.cycle)=(v.id,v.cycle)
@@ -40,6 +42,7 @@ def detail(db: Connection, actor: Obj, vid: UUID) -> Obj:
         prior,
         valid,
         rev,
+        unavailable,
     ) = row
     versions = summaries(db, {}, parent)["items"]
     summary = next(v for v in versions if v["version_id"] == str(vid))
@@ -105,6 +108,8 @@ def detail(db: Connection, actor: Obj, vid: UUID) -> Obj:
             result["actions"].append(action)
 
     offer("stop_card_rights", author)
+    if result["sources"]:
+        offer("restrict_source", author)
     offer("hold", clinical)
     active = [h for h in issues if not h.get("lifted_at") and vid in h["versions"]]
     if any(h["origin"] in ("import", "clinician") for h in active):
@@ -129,7 +134,7 @@ def detail(db: Connection, actor: Obj, vid: UUID) -> Obj:
             code = "contributor"
         elif summary["synthetic"] or summary["placeholder"]:
             code = "synthetic" if summary["synthetic"] else "placeholder"
-        elif summary["held"]:
+        elif unavailable:
             code = "unresolved_hold" if active else "rights_blocked"
         offer("approve", matching and clinical, code)
     if state == "approved":
@@ -137,7 +142,7 @@ def detail(db: Connection, actor: Obj, vid: UUID) -> Obj:
         reason = "index_unavailable"
         if not valid:
             reason = "approver_invalid"
-        elif summary["held"]:
+        elif unavailable:
             reason = "unresolved_hold" if active else "rights_blocked"
         elif (str(previous) if previous else None) != summary.get("published", {}).get(
             "version_id"
@@ -164,6 +169,11 @@ def detail(db: Connection, actor: Obj, vid: UUID) -> Obj:
                 clinical and matching if kind in ("safety", "evidence") else publisher,
             )
     for h in active:
+        if h["origin"] not in ("import", "clinician") or prior or not clinical:
+            code = "role" if not clinical else "prior_contributor" if prior else "unavailable"
+            result["blocks"].append(
+                dict(action="lift_hold", code=code, pointer="/holds", hold_id=h["hold_id"])
+            )
         for action in ("approve", "publish"):
             result["blocks"].append(
                 dict(
@@ -175,6 +185,7 @@ def detail(db: Connection, actor: Obj, vid: UUID) -> Obj:
             )
     if db.execute("SELECT revision FROM content.card_version WHERE id=%s", (vid,)).fetchone() != (
         rev,
+        unavailable,
     ):
         raise ApiError("conflict", "stale_version")
     return result

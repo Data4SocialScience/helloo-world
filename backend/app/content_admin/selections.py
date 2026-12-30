@@ -96,7 +96,9 @@ def change(db: Connection, actor: Obj, data: Obj) -> Obj:
 
 _CATALOG = {
     "registry": """SELECT md5(key)::uuid,key,kind,category FROM content.asset_registry
-        WHERE %s::uuid IS NULL OR md5(key)::uuid>%s ORDER BY 1 LIMIT %s""",
+        WHERE %s::uuid IS NULL OR key>(
+            SELECT key FROM content.asset_registry WHERE md5(key)::uuid=%s)
+        ORDER BY key LIMIT %s""",
     "fact": """SELECT id,key,definition,value_type FROM content.fact_revision
         WHERE %s::uuid IS NULL OR id>%s ORDER BY id LIMIT %s""",
     "situation": """SELECT id,external_key,fields FROM content.situation_revision
@@ -140,6 +142,12 @@ def catalog(db: Connection, q: Obj) -> Obj:
                 flag=record[0]["flag"] if record else "unresolved",
                 permitted_uses=status["permitted_uses"],
             )
+            if record:
+                for field in ("decision", "decision_reference", "notes"):
+                    if field in record[0]:
+                        item[field] = record[0][field]
+                if "decided_on" in status:
+                    item["decided_on"] = status["decided_on"]
         items.append(item)
     return dict(
         kind=kind,

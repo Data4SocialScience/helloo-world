@@ -133,7 +133,7 @@ def validate(fields: Obj) -> None:
     )
     for key, value in fields.items():
         if key not in ("fact", "options"):
-            require(isinstance(value, str))
+            require(isinstance(value, str) and value.strip())
     require(fields["category"] in ("clinical", "product_copy") and fields["key"].strip())
     if "verified_date" in fields:
         calendar(fields["verified_date"])

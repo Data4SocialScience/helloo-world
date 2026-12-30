@@ -45,16 +45,17 @@ def restrict(db: Connection, src: UUID, data: Obj) -> Obj:
 
 
 def uses(db: Connection, src: UUID, q: Obj) -> Obj:
-    status = current(db, src)
-    stamp = db.execute(
-        """SELECT md5(string_agg(v.id::text||':'||v.revision::text||':'||i.via,
+    def snapshot() -> tuple[Obj, object]:
+        return current(db, src), db.execute(
+            """SELECT md5(string_agg(v.id::text||':'||v.revision::text||':'||i.via,
         ',' ORDER BY v.id,i.via)) FROM content.author_impact(%s) i
         JOIN content.card_version v ON v.id=i.version_id""",
-        (src,),
-    ).fetchone()
+            (src,),
+        ).fetchone()
+
+    status, stamp = snapshot()
     limit, after, prefix = page(q, f"uses/{src}/{status['rights_revision']}/{stamp}")
     require(not q)
-    status = current(db, src)
     rows = db.execute(
         """
       SELECT v.id,v.lifecycle,bool_or(i.via='situation'),
@@ -66,6 +67,8 @@ def uses(db: Connection, src: UUID, q: Obj) -> Obj:
       GROUP BY v.id ORDER BY v.id LIMIT %s""",
         (src, src, after, after, limit + 1),
     ).fetchall()
+    if (status, stamp) != snapshot():
+        raise ApiError("conflict", "stale_version")
     return dict(
         current=status,
         items=[
