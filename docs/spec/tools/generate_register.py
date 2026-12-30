@@ -79,6 +79,7 @@ def task(ac,steps,text):
         return 'T3'
     if f=='F02':
         n=int(ac.split('AC')[1])
+        if n in (18,31,33): return 'T10'  # 31 Dec 2026: need plans
         if n in (37,38,39): return 'T5 + T9'
         if n in (60,61,70,71,72): return 'T6 + T9'  # R4: delivery gate, CR-28, output-check rows, urgent follow-up
         if n in (62,63,64,65,66): return 'T6'  # R4: fast-path persistence (SR-17 §7)
