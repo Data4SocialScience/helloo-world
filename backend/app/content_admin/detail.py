@@ -202,7 +202,9 @@ def detail(db: Connection, actor: Obj, vid: UUID, index: "SearchIndex | None" = 
                     hold_id=h["hold_id"],
                 )
             )
-    if db.execute("SELECT revision FROM content.card_version WHERE id=%s", (vid,)).fetchone() != (
+    if db.execute(
+        "SELECT revision,content.blocked(id) FROM content.card_version WHERE id=%s", (vid,)
+    ).fetchone() != (
         rev,
         unavailable,
     ):
