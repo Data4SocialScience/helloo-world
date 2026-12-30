@@ -1,5 +1,7 @@
+import ast
 import asyncio
 from dataclasses import replace
+from pathlib import Path
 from uuid import uuid4
 
 import anyio
@@ -30,7 +32,10 @@ def test_F02_AC01_AC03_F03_AC26_reader():
         read(result(), quiet="tier_none", binding=Binding(uuid4(), uuid4(), (1, 0))), Clear
     )
     assert isinstance(read(result(needs_context=True), quiet="tier_none"), NeedsContext)
-    assert isinstance(read(result(rule_ids=["rule_1"]), quiet="tier_none"), Unavailable)
+    binding = Binding(uuid4(), uuid4(), (1, 0))
+    assert read(result(rule_ids=["rule_1"]), quiet="tier_none", binding=binding) == Unavailable(
+        "inconsistent"
+    )
     assert isinstance(read(Failure.INPUT, quiet="tier_none"), Unavailable)
     with pytest.raises(TypeError):
         bool(read(Failure.INPUT, quiet="tier_none"))
@@ -40,9 +45,15 @@ def test_F03_AC01_AC09_AC14_reader():
     trigger = dict(code="trigger_1", affected="unknown", currency="unclear")
     hit = result(tier="tier_x", triggers=[trigger], needs_context=True)
     assert isinstance(read(hit, quiet="tier_none"), Hit)
-    assert isinstance(read(result(Call.D), quiet="tier_none"), Unavailable)
+    binding = Binding(uuid4(), uuid4(), (1, 0))
+    rejected = result(Call.D)
+    assert read(rejected, quiet="tier_none", binding=binding) == Unavailable("rejected")
+    verification = rejected.outputs[Task.VERIFY_REPLY].model_copy(update={"findings": []})
+    incomplete = replace(rejected, outputs={**rejected.outputs, Task.VERIFY_REPLY: verification})
+    assert read(incomplete, quiet="tier_none", binding=binding) == Unavailable("rejected")
     assert isinstance(
-        read(result(Call.D, tier="tier_x", triggers=[trigger]), quiet="tier_none"), Unavailable
+        read(result(Call.D, tier="tier_x", triggers=[trigger]), quiet="tier_none", binding=binding),
+        Unavailable,
     )
     assert isinstance(read(result(tier="tier_x"), quiet="tier_none"), Hit)
 
@@ -236,6 +247,8 @@ def test_F03_AC16_AC28_F02_AC50_AC66():
         (base, b"Y" * 5000, 400),
         (front(Scope(f), limited=True), b"Y", 429),
         (base, b"Y\xff", 400),
+        (base, b"Y\x00", 400),
+        (base, b"X\x00", 200),
         (base, b"X\xff", 200),
         (base, b"X\xed\xa0\x80", 200),
         (base, b"X" * 5000, 200),
@@ -334,3 +347,69 @@ def test_F03_AC29_disconnect_and_drain(phase):
         assert writes.failures == 0
 
     asyncio.run(exercise())
+
+
+def test_F03_AC29_stalled_sender_preserves_order():
+    async def exercise():
+        started, persisted, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        obj = replace(front(Scope(Families(1).get(uuid4()))), send_timeout=0.1)
+
+        async def send(reply):
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                await release.wait()
+
+        async def append(hit):
+            started.set()
+
+        async def persist(hit):
+            persisted.set()
+
+        task = asyncio.create_task(handle(obj, b"X", send, append, persist))
+        try:
+            await asyncio.wait_for(started.wait(), 1)
+            assert not persisted.is_set()
+            await asyncio.wait_for(persisted.wait(), 1)
+            await asyncio.wait_for(obj.writes.drain(), 1)
+            assert not task.done()
+        finally:
+            release.set()
+            await asyncio.gather(task, return_exceptions=True)
+        assert obj.writes.failures == 0
+
+    asyncio.run(exercise())
+
+
+def test_slice_one_has_no_application_importers():
+    root = Path(__file__).resolve().parents[2] / "app"
+    for path in root.rglob("*.py"):
+        if path.is_relative_to(root / "safety"):
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ImportFrom):
+                module = node.module or ""
+                assert module not in {"app.safety.front", "app.safety.reader"}, path
+                if module in {"app.safety", "safety"}:
+                    assert not {a.name for a in node.names} & {"front", "reader", "*"}, path
+            elif isinstance(node, ast.Import):
+                assert not {a.name for a in node.names} & {
+                    "app.safety.front",
+                    "app.safety.reader",
+                }, path
+
+
+def test_F03_AC13_rules_failure_alert(caplog):
+    def broken(text):
+        raise ValueError("CANARY")
+
+    async def send(reply):
+        assert reply.status == 503
+
+    async def forbidden(hit):
+        pytest.fail("unexpected write")
+
+    obj = replace(front(Scope(None)), rules=broken)
+    asyncio.run(handle(obj, b"X", send, forbidden, forbidden))
+    assert "safety_rules_failed" in caplog.text
+    assert "CANARY" not in caplog.text
