@@ -14,7 +14,12 @@ from tests.t5_support import ANSWERS, client_for, fake_for, run
 def result(call=Call.A, **changes):
     assessment = ANSWERS[next(k for k in ANSWERS if k.value == "safety_assess")]
     return run(
-        client_for(fake_for(call, safety_assess={**assessment, "triggers": [], **changes})), call
+        client_for(
+            fake_for(
+                call, safety_assess={**assessment, "triggers": [], "resolution": None, **changes}
+            )
+        ),
+        call,
     )
 
 
