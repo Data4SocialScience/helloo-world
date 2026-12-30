@@ -345,7 +345,7 @@ Authentication, input-size and rate limits are never relaxed. A3 runs before A4 
 - **Hit:** the safety response, with `save_status: failed`, and the event written to the local queue.
 - **No hit:** 503 `storage_unavailable` with `[REVIEWER_COPY: STORAGE_UNAVAILABLE_WITH_EMERGENCY_LINE]`. No routine reply is sent unsaved (TD §3 corrections).
 - **Model also unavailable:** the unavailable response.
-- No message row exists, so a retry repeats this path. The local queue deduplicates events by family id and client message id.
+- No message row exists, so a retry repeats this path. The local queue deduplicates under F03 §8.1 (30 Dec 2026).
 
 **§5 Crash recovery.**
 
@@ -400,7 +400,7 @@ Background worker: a separate process that never delivers Talk replies. It canno
 | Ownership | A `conversation_id` or `child_id` from the request is used only if it belongs to the session's family (explicit lookup, plus RLS). Otherwise the event is recorded at family level with neither id. Nothing is ever attached to another family's records. **29 Dec 2026:** Use only current, verified family-owned references. Invalidate cached settings during changes. If the family is verified but conversation ownership is unknown, omit both conversation and child identifiers and record at family scope only. Recheck deletion and ownership at write and replay. Do not attach a family-only concern to a later conversation. Missing prior context never authorises a lower tier or a resolution. Apply F03-X15 when required |
 | Consent | **R5: the admission snapshot, never a later reading.** At A3 the fast path takes the snapshot from the in-process consent cache (one API process, D46): the family's mode and consent version, loaded when settings are first read and updated by the storage-switch endpoint, which marks the family `changing` under the family mutex before its transaction and stores the new value after commit. Entry present and not changing → that mode. Entry missing (for example after a restart) or changing → `unknown`. **Off or unknown:** the safety event and safety codes only; no message text, reply wording or derived record. **On:** as storage on, even if storage was switched off after admission (SR-05: a message admitted before T is stored). A switch to on after admission never permits saving text admitted with storage off. The routine path reads the mode at A6 (CR-15). Queue entries carry the snapshot; replay uses it |
 | Input validity | A message row is written only for text that passes A4 (1 to 4,000 characters, valid encoding). Otherwise the event is stored without a message or reply row |
-| Idempotency | If the client id already exists for the family: same text hash → no second message or reply row; different text → event only (`id_reused`); tombstoned id → nothing. The safety event is unique on family, client-message hash and response key, so a retry never logs twice |
+| Idempotency | If the client id already exists for the family: same text hash → no second message or reply row; different text → event only (`id_reused`); tombstoned id → nothing. A detection is unique on family, client-message-ID hash, response key and assessed tier. Different tiers are separate safety events under F03 §8.1. The message and reply remain unique by their existing keys (30 Dec 2026) |
 | Rate limit | Does not affect persistence |
 | Database down | The step-3 queue entry stands (F03 §8.1); the same safeguards are applied at replay, with the entry's consent snapshot |
 
