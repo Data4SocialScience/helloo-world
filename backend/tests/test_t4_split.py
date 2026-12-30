@@ -12,9 +12,10 @@ from app.content.reads import read_card
 from app.records import FamilyScope, Role, family_transaction
 from tests.t2_support import REVISION_EXPIRY, STAFF, WORKER, connect, rejected, transaction
 from tests.test_t4_database import DENIED, bind, provision
-from tests.test_t4_fixes import START, overdue, ready
+from tests.test_t4_fixes import START, copy_card, overdue, ready
 from tests.test_t4_import import CHECK, LABEL, dependency
-from tests.test_t4_lifecycle import move
+from tests.test_t4_lifecycle import guard, move
+from tests.test_t4_races import competing
 from tests.test_t4_rights import DUE, SEARCH, clear, draft, restriction, transfer
 from tests.test_t4_routes import successor
 
@@ -282,3 +283,49 @@ def test_F07_AC21_stop_with_thousand_citations():
                 ).fetchone() == (1000,)
                 db.execute("SET LOCAL statement_timeout='2s'")
                 stop(db, src, first)
+
+
+def test_F07_AC08_AC24_second_approval_cannot_bypass_safety():
+    with connect() as db:
+        v, a, r, _ = ready(db)
+        publisher, _ = provision(db, "publisher")
+        with transaction(db, STAFF):
+            bind(db, a)
+            safety = copy_card(db, v)
+            ordinary = copy_card(db, v)
+            for candidate, classification in ((ordinary, "error"), (safety, "safety")):
+                bind(db, a)
+                move(db, candidate, "submit")
+                bind(db, r)
+                move(db, candidate, "approve", review_date=DUE, classification=classification)
+            bind(db, publisher)
+            before = guard(db, v)
+            with rejected(db, DENIED):
+                move(db, ordinary, "publish", SEARCH, replaces=before, classification="error")
+            assert guard(db, v) == before
+            move(db, safety, "publish", SEARCH, replaces=before, classification="safety")
+            assert guard(db, safety)["state"] == "published"
+
+
+def test_F07_AC21_uncommitted_stop_orders_clearance_and_bounds_reason():
+    with connect() as db:
+        a, _ = provision(db, "author")
+        with transaction(db, STAFF):
+            bind(db, a)
+            src, first = source(db)
+        sql = "SELECT content.stop_source(%s,%s,%s)"
+
+        def pending(conn):
+            clear(conn, src, first)
+
+        with competing(db, "migrator", pending, psycopg.errors.SerializationFailure):
+            with transaction(db, STAFF):
+                bind(db, a)
+                with rejected(db, CHECK):
+                    db.execute(sql, (src, first, "x" * 501))
+                rid = db.execute(sql, (src, first, "x" * 500)).fetchone()[0]
+        assert db.execute(
+            "SELECT id FROM content.rights_revision WHERE source_id=%s "
+            "ORDER BY sequence DESC LIMIT 1",
+            (src,),
+        ).fetchone() == (rid,)
