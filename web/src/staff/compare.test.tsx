@@ -15,6 +15,7 @@ it("F07-S06 shows only the answers added or removed from a set", () => {
     options.push({ code: "second", label: "[Option B]", value: "two" });
   }
   render(<Changes older={older} card={card} />);
+  expect(screen.queryByText(/Removed 0/)).toBeNull();
   const row = screen.getByText("Condition 1 · Changed").closest("article");
   if (!row) throw Error("Missing comparison");
   const change = within(row);
