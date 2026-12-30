@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
+from math import isfinite
 from typing import Any, Literal
 
 from app.safety.state import Detection, Family, Mark, Tier
@@ -27,6 +28,29 @@ class RuleHit:
     codes: tuple[str, ...]
 
 
+class Writes:
+    """One registry per service. Stop admissions before draining on shutdown."""
+
+    def __init__(self) -> None:
+        self._tasks: set[asyncio.Task[None]] = set()
+        self.failures = 0
+
+    def start(self, work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+        task = asyncio.create_task(work)
+        self._tasks.add(task)
+        task.add_done_callback(self._finished)
+        return task
+
+    def _finished(self, task: asyncio.Task[None]) -> None:
+        self._tasks.discard(task)
+        if task.cancelled() or task.exception() is not None:
+            self.failures += 1
+
+    async def drain(self) -> None:
+        while self._tasks:
+            await asyncio.wait(self._tasks)
+
+
 @dataclass(frozen=True)
 class Front:
     max_bytes: int
@@ -35,6 +59,12 @@ class Front:
     limited: Callable[[], bool]
     help_text: str
     unavailable: str
+    writes: Writes
+    send_timeout: float
+
+    def __post_init__(self) -> None:
+        if not isfinite(self.send_timeout) or self.send_timeout <= 0:
+            raise ValueError("invalid send limit")
 
 
 @dataclass(frozen=True)
@@ -59,37 +89,57 @@ async def handle(
     persist: Writer,
 ) -> None:
     """Body is the bounded text field. The adapter must cap the full transport first."""
+
+    async def deliver(reply: Reply) -> None:
+        async with asyncio.timeout(front.send_timeout):
+            await send(reply)
+
     if len(body) > front.max_bytes:
-        return await send(Reply(413, front.unavailable))
-    scope = front.authenticate()
-    if scope is None:
-        return await send(Reply(401, front.unavailable))
+        return await deliver(Reply(413, front.unavailable))
     try:
-        text = body.decode()
-    except UnicodeDecodeError:
-        return await send(Reply(400, front.unavailable))
-    hit = front.rules(text)
+        scope = front.authenticate()
+    except Exception:  # noqa: BLE001 — port errors must never echo submitted values
+        return await deliver(Reply(503, front.unavailable))
+    if scope is None:
+        return await deliver(Reply(401, front.unavailable))
+    text = body.decode(errors="replace")
+    try:
+        hit = front.rules(text)
+        valid = text.encode() == body and 1 <= len(text) <= 4000
+        limited = hit is None and valid and front.limited()
+    except Exception:  # noqa: BLE001 — port errors must never echo submitted values
+        return await deliver(Reply(503, front.unavailable))
     if hit is None:
-        if not 1 <= len(text) <= 4000:
-            return await send(Reply(400, front.unavailable))
-        if front.limited():
-            return await send(Reply(429, front.unavailable))
-        return await send(Reply(503, front.unavailable))
+        if not valid:
+            return await deliver(Reply(400, front.unavailable))
+        if limited:
+            return await deliver(Reply(429, front.unavailable))
+        return await deliver(Reply(503, front.unavailable))
     if scope.family is None:
-        return await send(Reply(200, front.help_text, "safety"))
+        return await deliver(Reply(200, front.help_text, "safety"))
     detection = scope.family.detect(hit.tier, hit.codes)
     mode = detection.snapshot.mode
     status: Literal["failed", "not_requested", "unconfirmed"] = "failed"
     if mode == "off":
         status = "not_requested"
-    elif mode == "on" and not scope.outage and 1 <= len(text) <= 4000:
+    elif mode == "on" and not scope.outage and valid:
         status = "unconfirmed"
     reply = Reply(200, front.help_text, "safety", detection.mark, scope.contacts, status)
-    intent = asyncio.create_task(append(detection))
-    try:
-        await send(reply)
-    finally:
-        # Neither writer can delay the send. The caller owns the task through shutdown.
-        results = await asyncio.gather(intent, persist(detection), return_exceptions=True)
+    delivered = asyncio.Event()
+
+    async def write(writer: Writer) -> None:
+        await writer(detection)
+
+    async def record() -> None:
+        intent = asyncio.create_task(write(append))
+        await delivered.wait()
+        results = await asyncio.gather(intent, write(persist), return_exceptions=True)
         if any(isinstance(result, BaseException) for result in results):
             raise RuntimeError("safety_write_failed")
+
+    task = front.writes.start(record())
+    try:
+        await deliver(reply)
+    finally:
+        delivered.set()
+    await asyncio.shield(task)

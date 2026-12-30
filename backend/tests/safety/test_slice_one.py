@@ -1,12 +1,14 @@
 import asyncio
+from dataclasses import replace
 from uuid import uuid4
 
+import anyio
 import pytest
 
-from app.llm.tasks import Call
+from app.llm.tasks import Call, Task
 from app.safety.assessment import Failure
-from app.safety.front import Contact, Front, RuleHit, Scope, handle
-from app.safety.reader import Clear, Hit, NeedsContext, Unavailable, read
+from app.safety.front import Contact, Front, RuleHit, Scope, Writes, handle
+from app.safety.reader import Binding, Clear, Hit, NeedsContext, Unavailable, read
 from app.safety.state import Families, Snapshot
 from tests.t5_support import ANSWERS, client_for, fake_for, run
 
@@ -24,7 +26,9 @@ def result(call=Call.A, **changes):
 
 
 def test_F02_AC01_AC03_F03_AC26_reader():
-    assert isinstance(read(result(), quiet="tier_none"), Clear)
+    assert isinstance(
+        read(result(), quiet="tier_none", binding=Binding(uuid4(), uuid4(), (1, 0))), Clear
+    )
     assert isinstance(read(result(needs_context=True), quiet="tier_none"), NeedsContext)
     assert isinstance(read(result(rule_ids=["rule_1"]), quiet="tier_none"), Unavailable)
     assert isinstance(read(Failure.INPUT, quiet="tier_none"), Unavailable)
@@ -51,6 +55,8 @@ def front(scope, *, limited=False):
         lambda: limited,
         "PLACEHOLDER_UNREVIEWED",
         "PLACEHOLDER_UNREVIEWED",
+        Writes(),
+        2,
     )
 
 
@@ -135,9 +141,6 @@ def test_F03_AC01_danger_without_codes():
 
 
 def test_F02_AC01_clearance_binding():
-    from app.safety.reader import Binding
-    from app.llm.tasks import Task
-    from dataclasses import replace
 
     binding = Binding(uuid4(), uuid4(), (2, 1))
     clear = read(result(), quiet="tier_none", binding=binding)
@@ -274,25 +277,19 @@ def test_F03_AC42_independent_writes(failure):
         if failure == "persist":
             raise OSError()
 
-    with pytest.raises(OSError if failure == "send" else RuntimeError):
-        asyncio.run(
-            handle(
-                front(Scope(Families(1).get(uuid4()))),
-                b"X",
-                send,
-                sync if failure == "sync" else append,
-                persist,
-            )
-        )
+    async def exercise():
+        obj = front(Scope(Families(1).get(uuid4())))
+        with pytest.raises(OSError if failure == "send" else RuntimeError):
+            await handle(obj, b"X", send, sync if failure == "sync" else append, persist)
+        await obj.writes.drain()
+        assert obj.writes.failures == int(failure != "send")
+
+    asyncio.run(exercise())
     assert sorted(events) == ["append", "persist", "send"]
 
 
 @pytest.mark.parametrize("phase", ["send", "writes", "stall"])
 def test_F03_AC29_disconnect_and_drain(phase):
-    from dataclasses import replace
-    from app.safety.front import Writes
-    import anyio
-
     async def exercise():
         writes = Writes()
         ready = asyncio.Event()
@@ -333,6 +330,7 @@ def test_F03_AC29_disconnect_and_drain(phase):
             await asyncio.gather(task, return_exceptions=True)
         release.set()
         await asyncio.wait_for(writes.drain(), 2)
-        assert len(finished) == 2
+        assert len(finished) == 2 and finished[0] == finished[1]
+        assert writes.failures == 0
 
     asyncio.run(exercise())
