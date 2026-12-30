@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Button, SelectField } from "../ui/controls";
 import { Changes } from "./compare";
-import { Flags, time } from "./presentation";
+import { answerRule, Flags, time } from "./presentation";
 import type { Api } from "./api";
 import { classes, labels, states, type Detail, type Schema, type Action } from "./policy";
 
@@ -203,6 +203,7 @@ export function Reading({ card, api }: { card: Detail; api: Api }) {
             .map((c) => {
               const q = card.questions.find((q) => q.summary.version_id === c.question_version_id);
               const fact = q?.fields.fact;
+              const match = answerRule(card, c);
               return (
                 <article key={c.number}>
                   <h3>
@@ -226,6 +227,7 @@ export function Reading({ card, api }: { card: Detail; api: Api }) {
                         Question {q.summary.key} · Version {q.summary.version} · {states[q.summary.state]}
                       </p>
                       <p>{q.fields.wording}</p>
+                      <p><strong>{match.rule}{match.labels.length > 0 && " · " + match.labels.join(" or ")}</strong></p>
                       <ul>
                         {q.fields.options?.map((o) => (
                           <li key={o.code}>

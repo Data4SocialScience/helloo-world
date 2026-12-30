@@ -11,7 +11,13 @@ export class Failure extends Error {
     this.issues = issues;
   }
 }
-export class AccessInterrupted extends Error {}
+export class AccessInterrupted extends Error {
+  readonly suspended: boolean;
+  constructor(suspended: boolean) {
+    super("Access interrupted");
+    this.suspended = suspended;
+  }
+}
 
 export function staffApi(
   auth: SignIn,
@@ -20,6 +26,8 @@ export function staffApi(
   leave: (status: number) => void,
   permitted: () => Staff | undefined,
 ) {
+  // Scoped to this login. No decision data survives a refusal.
+  let unconfirmed = false;
   async function request<T>(path: string, move?: Move, reviewedAs?: Staff): Promise<T> {
     const pass = await auth.passFor(subject);
     signal.throwIfAborted();
@@ -28,7 +36,11 @@ export function staffApi(
       throw new Failure();
     }
     // Recheck after token acquisition. A suspended tab may have lost this role.
-    if (move && (!reviewedAs || reviewedAs !== permitted())) throw new AccessInterrupted();
+    if (move) {
+      const active = permitted();
+      if (!reviewedAs || reviewedAs !== active) throw new AccessInterrupted(!active);
+      unconfirmed = true;
+    }
     const response = await fetchInTime("/api/admin/" + path, {
       signal,
       cache: "no-store",
@@ -40,6 +52,7 @@ export function staffApi(
     });
     signal.throwIfAborted();
     if (response.status === 401 || response.status === 403) leave(response.status);
+    if (move && [400, 404, 409, 413, 422].includes(response.status)) unconfirmed = false;
     if (response.status === 422) {
       const data = (await response.json()) as Schema["StaffIssues"];
       throw new Failure(422, data.issues);
@@ -64,9 +77,12 @@ export function staffApi(
       (move && data.summary.revision <= move.expected.revision)
     )
       throw new Failure();
+    if (move) unconfirmed = false;
     return data;
   }
   return {
+    unconfirmed: () => unconfirmed,
+    checkedHistory: () => { unconfirmed = false; },
     session: () => request<Staff>("session"),
     list: (filters: URLSearchParams) => request<Schema["CardList"]>("cards?" + filters.toString()),
     detail,
