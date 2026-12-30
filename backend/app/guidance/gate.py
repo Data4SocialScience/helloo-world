@@ -2,7 +2,13 @@ from datetime import date
 from math import isfinite
 
 from .checks import complete
-from .ports import InvalidRegistry, Reader
+from .ports import (
+    ConflictingBinding,
+    ContentChanged,
+    InvalidRegistry,
+    MissingGeneralCaution,
+    Reader,
+)
 from .types import (
     Assessment,
     Card,
@@ -173,6 +179,12 @@ def prepare(
         if card.variant != variant or not _id(card.variant) or not complete(card):
             return GateResult("invalid_assembly")
         return _bindings(state, reader)
+    except ContentChanged:
+        return GateResult("content_changed")
+    except ConflictingBinding:
+        return GateResult("conflicting_binding")
+    except MissingGeneralCaution:
+        return GateResult("missing_general_caution")
     except InvalidRegistry:
         return GateResult("invalid_registry")
     except Exception:  # noqa: BLE001 - never propagate private adapter errors

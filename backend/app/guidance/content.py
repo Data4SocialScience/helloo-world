@@ -9,7 +9,13 @@ from uuid import UUID
 from app.content import eligibility, reads
 from app.records import FamilyTransaction, Role
 
-from .ports import InvalidRegistry, Unavailable
+from .ports import (
+    ConflictingBinding,
+    ContentChanged,
+    InvalidRegistry,
+    MissingGeneralCaution,
+    ReaderFailure,
+)
 from .types import Assessment, Block, Card, Condition, Definition, Evidence, Fact, Request, Snapshot
 
 
@@ -19,7 +25,13 @@ class Understanding(Protocol):
         """Unresolved T7 fact keys for this child and incident across all revisions."""
         ...
 
-    def state_for(self, scope: Request, definition: Definition) -> Evidence: ...
+    def latest_words_at(self, tx: FamilyTransaction, scope: Request) -> datetime:
+        """Read max received_at for the current conversation in tx, across all statuses."""
+        ...
+
+    def state_for(
+        self, scope: Request, definition: Definition, *, latest_words_at: datetime
+    ) -> Evidence: ...
     def require_safety_definitions(
         self, conditions: tuple[Condition, ...], definitions: Mapping[str, Definition]
     ) -> None: ...
@@ -30,12 +42,20 @@ def assembly(candidate: reads.CardCandidate, conditions: tuple[Condition, ...]) 
     general = [claim for claim in candidate.claims if claim.variant == "general"]
     claims = {claim.number: str(claim.claim_id) for claim in general}
     blocks = tuple(Block(version, str(c.claim_id), c.kind, c.wording) for c in general)
+    cautions = {
+        claim.number for claim in general if claim.locked and claim.kind in ("caution", "exclusion")
+    }
+    if any(
+        c.caution_claim is not None and c.caution_claim not in cautions
+        for c in candidate.conditions
+    ):
+        raise MissingGeneralCaution
     required = tuple(
         claims[c.caution_claim] for c in candidate.conditions if c.caution_claim is not None
     )
     if candidate.content_class == 3:
         if not candidate.disclosure:
-            raise Unavailable
+            raise ReaderFailure
         blocks += (Block(version, "disclosure", "disclosure", candidate.disclosure),)
     return Card(
         version,
@@ -68,7 +88,7 @@ class ContentReader:
             return None
         candidate = reads.read_card(self.tx, UUID(version))
         if candidate is None:
-            return None
+            raise ContentChanged
         bindings = []
         definitions: dict[str, Definition] = {}
         for c in candidate.conditions:
@@ -80,7 +100,7 @@ class ContentReader:
             q = str(c.question_version_id)
             previous = definitions.get(key)
             if previous and (previous.revision, previous.question_version_id) != (revision, q):
-                raise InvalidRegistry
+                raise ConflictingBinding
             definitions[key] = Definition(
                 key, revision, q, c.kind == "safety_critical" or bool(previous and previous.safety)
             )
@@ -91,8 +111,12 @@ class ContentReader:
         concerns = self.understanding.open_concerns
         if not isinstance(concerns, frozenset):
             raise InvalidRegistry
+        if definitions:
+            latest = self.understanding.latest_words_at(self.tx, scope)
+            if not isinstance(latest, datetime) or latest.utcoffset() is None:
+                raise ReaderFailure
         for definition in definitions.values():
-            item = self.understanding.state_for(scope, definition)
+            item = self.understanding.state_for(scope, definition, latest_words_at=latest)
             value = tuple(item.value) if isinstance(item.value, list) else item.value
             evidence.append(
                 Evidence(
@@ -141,7 +165,7 @@ class ContentReader:
             active_exclusions=self.exclusions,
         )
         if verdict.reason == "unavailable":
-            raise Unavailable
+            raise ContentChanged
         return Assessment(
             verdict.status,
             verdict.variants,

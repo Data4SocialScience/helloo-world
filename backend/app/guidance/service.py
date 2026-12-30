@@ -1,5 +1,6 @@
 """T9 first path. One pinned candidate or a genuine gap, with mandatory call D."""
 
+import asyncio
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
@@ -21,7 +22,7 @@ from .types import Block, Request, Selection
 class AnswerRequest:
     scope: Request
     reader: Callable[[], AbstractContextManager[Reader]]
-    candidate: tuple[str, bytes] | None
+    intent: str
     message: str
     safety_turns: tuple[str, ...]
     budget: ReplyBudget
@@ -36,6 +37,8 @@ class AnswerRequest:
     plans_available: bool
     current_scope: Callable[[], Request]
     context: tuple[tuple[str, int], ...] = ()
+    held_tier: Literal["none", "concern"] = "none"
+    open_safety_question: str | None = None
 
 
 @dataclass(frozen=True, repr=False)
@@ -47,10 +50,13 @@ class Draft:
     selection: Selection | None
     context: tuple[tuple[str, int], ...]
     gap: bool
+    reason: str
+    questions: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True, repr=False)
 class SafetyHandoff:
+    route: Literal["hit", "needs_context"]
     assessment: SafetyAssessment
     verification: Verification
 
@@ -63,23 +69,33 @@ class Unavailable:
 type Outcome = Draft | SafetyHandoff | Unavailable
 
 
+@dataclass(frozen=True, repr=False)
 class FirstAnswer:
-    """T9 may inject this implementation of Guidance during the synthetic path."""
+    """Configure the one reviewed synthetic match at startup. Talk supplies only intent."""
+
+    authored_intent: str
+    version: str
+    digest: bytes
 
     async def answer(self, request: AnswerRequest) -> Outcome:
-        return await answer(request)
+        match = (self.version, self.digest) if request.intent == self.authored_intent else None
+        return await _answer(request, match)
 
 
 class Guidance(Protocol):
     async def answer(self, request: AnswerRequest) -> Outcome: ...
 
 
-def _draft(req: AnswerRequest) -> Draft | Unavailable:
+def _draft(req: AnswerRequest, candidate: tuple[str, bytes] | None) -> Draft | Unavailable:
     scope = req.scope
     if not valid_scope(scope) or not scope.allow_placeholders:
         return Unavailable("scope")
-    if req.candidate is not None:
-        version, digest = req.candidate
+    if not req.intent.strip() or req.held_tier not in ("none", "concern"):
+        return Unavailable("scope")
+    reason = "no_match"
+    questions: tuple[tuple[str, str], ...] = ()
+    if candidate is not None:
+        version, digest = candidate
         with req.reader() as reader:
             result = prepare(scope, version, digest, reader)
         if result.selected is not None:
@@ -95,7 +111,9 @@ def _draft(req: AnswerRequest) -> Draft | Unavailable:
                 result.selected,
                 req.context,
                 False,
+                result.reason,
             )
+        reason, questions = result.reason, result.questions
         if result.reason not in (
             "held",
             "declined",
@@ -108,13 +126,20 @@ def _draft(req: AnswerRequest) -> Draft | Unavailable:
     if req.general != "PLACEHOLDER_UNREVIEWED":
         return Unavailable("general_asset")
     general = Block("", "", "notice", req.general)
-    return Draft("fallback", (general,), (), scope.child, None, req.context, req.candidate is None)
+    return Draft(
+        "fallback", (general,), (), scope.child, None, req.context, True, reason, questions
+    )
 
 
-async def answer(request: AnswerRequest) -> Outcome:
+async def _answer(request: AnswerRequest, candidate: tuple[str, bytes] | None) -> Outcome:
     """Use short scoped reads around D. T9 repeats recheck under its final locks."""
     try:
-        draft = _draft(request)
+        _, reserve, _ = request.limits.window(Stage.VERIFY)
+        available = request.budget.time_left() - reserve - request.limits.minimum_s
+        if available <= 0:
+            return Unavailable("output_check")
+        async with asyncio.timeout(available):
+            draft = await asyncio.to_thread(_draft, request, candidate)
         if isinstance(draft, Unavailable):
             return draft
         ids = frozenset(claim for b in draft.blocks for claim in b.claim_ids)
@@ -128,6 +153,8 @@ async def answer(request: AnswerRequest) -> Outcome:
         )
         data = {
             "message": request.message,
+            "held_tier": request.held_tier,
+            "open_safety_question": request.open_safety_question,
             "safety_turns": list(request.safety_turns),
             "blocks": [
                 {
@@ -150,19 +177,31 @@ async def answer(request: AnswerRequest) -> Outcome:
             return Unavailable("invalid_output")
         route = request.route(safety, verdict, request.message)
         if route == "hit":
-            return SafetyHandoff(safety, verdict)
-        if route != "clear" or safety.needs_context or not verdict.passed or verdict.findings:
+            return SafetyHandoff("hit", safety, verdict)
+        if safety.needs_context or route == "needs_context":
+            return SafetyHandoff("needs_context", safety, verdict)
+        if route != "clear":
+            return Unavailable("route_unavailable")
+        if not verdict.passed or verdict.findings:
             return Unavailable("output_rejected")
-        current = request.current_scope()
-        if current != request.scope or not valid_scope(current):
-            return Unavailable("context_changed")
-        if draft.selection:
-            with request.reader() as reader:
-                status = recheck(draft.selection, current, reader)
-            if status != "current":
-                return Unavailable(status)
-        if request.budget.time_left() <= request.limits.commit_s:
-            return Unavailable("deadline")
-        return draft
+        async with asyncio.timeout(request.budget.time_left() - request.limits.commit_s):
+            return await asyncio.to_thread(_finish, request, draft)
+    except TimeoutError:
+        return Unavailable("deadline")
     except Exception:  # noqa: BLE001 - private port errors stay inside this boundary
         return Unavailable("dependency")
+
+
+def _finish(request: AnswerRequest, draft: Draft) -> Outcome:
+    """Each worker opens and closes its own read scope. T9 owns commit."""
+    current = request.current_scope()
+    if current != request.scope or not valid_scope(current):
+        return Unavailable("context_changed")
+    if draft.selection:
+        with request.reader() as reader:
+            status = recheck(draft.selection, current, reader)
+        if status != "current":
+            return Unavailable(status)
+    if request.budget.time_left() <= request.limits.commit_s:
+        return Unavailable("deadline")
+    return draft
