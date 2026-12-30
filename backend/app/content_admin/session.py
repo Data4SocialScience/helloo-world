@@ -10,6 +10,7 @@ from fastapi import FastAPI, Request, Response
 from starlette.concurrency import run_in_threadpool
 
 from app.content_admin.wire import body
+from app.core.log import log_event
 from app.errors import ApiError
 from app.routes import SignedIn, Wired
 from app.services import Services
@@ -40,9 +41,10 @@ def run[T](services: Services, subject: UUID, work: Callable[[Connection, Sessio
                            set_config('app.staff_subject',%s,true)""",
                         (str(remaining // 4), str(remaining // 2), str(remaining), str(subject)),
                     )
+                    # Read permissions in a fresh statement after the roster lock.
+                    conn.execute("SELECT content.actor()")
                     row = conn.execute(
-                        """SELECT staff_id,permissions,review_classes FROM content.current_staff()
-                           WHERE staff_id=content.actor()"""
+                        "SELECT staff_id,permissions,review_classes FROM content.current_staff()"
                     ).fetchone()
                     if not row or not row[1]:
                         raise ApiError("not_allowed")
@@ -54,12 +56,31 @@ def run[T](services: Services, subject: UUID, work: Callable[[Connection, Sessio
                 return result
         except (psycopg.errors.DeadlockDetected, psycopg.errors.LockNotAvailable):
             if attempt or monotonic() >= deadline:
-                break
+                raise ApiError("storage_unavailable") from None
         except psycopg.errors.InsufficientPrivilege:
             raise ApiError("not_allowed") from None
         except psycopg.Error:
             raise ApiError("storage_unavailable") from None
     raise ApiError("storage_unavailable")
+
+
+def stop_transaction[T](
+    services: Services, subject: UUID, work: Callable[[Connection, Session], T]
+) -> T:
+    """Escalate uncertain stops without recording free text or request fields."""
+    try:
+        return run(services, subject, work)
+    except ApiError as error:
+        if error.status == 503:
+            cause = error.__context__ or error
+            state = cause.sqlstate if isinstance(cause, psycopg.Error) else None
+            log_event(
+                "rights_stop_unconfirmed",
+                "error",
+                exception=type(cause).__name__,
+                sqlstate=state or "none",
+            )
+        raise
 
 
 def author(conn: Connection, actor: Session) -> None:
@@ -112,8 +133,8 @@ def add_staff_routes(app: FastAPI) -> None:
         version_id: str, identity: SignedIn, services: Wired, request: Request, response: Response
     ) -> Session:
         response.headers["Cache-Control"] = "no-store"
-        await run_in_threadpool(run, services, identity.subject, author)
-        data = await body(request)
+        await run_in_threadpool(stop_transaction, services, identity.subject, author)
+        data = await body(request, limit=16_384)
         reason = data.get("reason")
         if (
             set(data) != {"reason"}
@@ -143,4 +164,4 @@ def add_staff_routes(app: FastAPI) -> None:
                     return item
             raise ApiError("storage_unavailable")
 
-        return await run_in_threadpool(run, services, identity.subject, apply)
+        return await run_in_threadpool(stop_transaction, services, identity.subject, apply)
