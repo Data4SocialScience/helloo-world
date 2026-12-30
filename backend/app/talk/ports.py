@@ -1,0 +1,268 @@
+"""What Talk needs from others, as plain values and typed ports. Each owner may
+change anything behind its port: safety (T6), understanding (T7), guidance (T8)
+and records. A port that is not wired means "unavailable"; stand-ins exist only
+in tests.
+
+Every value that lets an answer out names the message it belongs to, so one
+message's clearance can never release another's reply.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Literal, Protocol
+from uuid import UUID
+
+from app.llm.budget import ReplyBudget
+
+type Mark = tuple[int, int]
+type Label = Literal[
+    "current", "withdrawn", "being_reviewed", "did_not_help", "no_longer_fits", "superseded"
+]
+type Kind = Literal["guidance", "clarify", "acknowledge", "fallback"]
+type Code = Literal[
+    "not_allowed",
+    "not_found",
+    "in_progress",
+    "id_reused",
+    "model_unavailable",
+    "storage_unavailable",
+]
+
+
+@dataclass(frozen=True, repr=False)
+class Turn:
+    """One signed-in parent's message that met no safety rule at the front door.
+    `message` is the parent's own client message id."""
+
+    family: UUID
+    message: UUID
+    text: str
+    conversation: UUID | None = None
+    child: UUID | None = None
+
+
+@dataclass(frozen=True)
+class Admitted:
+    """Safety has no unsettled concern for the family. `mark` is the family's
+    latest detection at that moment; `token` is safety's own."""
+
+    turn: UUID
+    mark: Mark
+    token: object = field(repr=False)
+
+
+@dataclass(frozen=True)
+class Cleared:
+    """The input safety assessment completed for this message and may continue."""
+
+    turn: UUID
+    held_tier: Literal["none", "concern"]
+
+
+@dataclass(frozen=True)
+class Finding:
+    """A safety concern, or a message safety cannot read without missing
+    context. Only safety looks inside."""
+
+    turn: UUID
+    value: object = field(repr=False)
+
+
+@dataclass(frozen=True)
+class Unassessed:
+    reason: str
+
+
+type Assessment = Cleared | Finding | Unassessed
+
+
+@dataclass(frozen=True)
+class Block:
+    """One part of an answer, in the guidance module's words."""
+
+    kind: str
+    source: str
+    claim_ids: tuple[str, ...]
+    text: str = field(repr=False)
+
+
+@dataclass(frozen=True, repr=False)
+class Draft:
+    """What guidance composed and its output check passed (T8's shape)."""
+
+    kind: Kind
+    blocks: tuple[Block, ...]
+    cards: tuple[tuple[str, int], ...]
+    child: str | None
+    selection: object | None
+    context: tuple[tuple[str, int], ...]
+    gap: bool
+
+
+@dataclass(frozen=True)
+class Checked:
+    """A draft that passed the output check for this message."""
+
+    turn: UUID
+    draft: Draft = field(repr=False)
+
+
+@dataclass(frozen=True)
+class Committed:
+    """The checked draft is saved."""
+
+    turn: UUID
+    reply_id: UUID
+    conversation_id: UUID
+    checked: Checked = field(repr=False)
+
+
+@dataclass(frozen=True)
+class Stored:
+    """A reply already saved for this message, read back."""
+
+    turn: UUID
+    reply_id: UUID
+    conversation_id: UUID
+    kind: Kind
+    blocks: tuple[Block, ...] = field(repr=False)
+    cards: tuple[tuple[str, int], ...]
+    child: str | None
+    gated: Mark
+    superseded: bool
+
+
+@dataclass(frozen=True)
+class NoAnswer:
+    """Guidance could not give a checked answer. A fixed code, never words."""
+
+    code: str
+
+
+# What opening a message in records can find.
+
+
+@dataclass(frozen=True)
+class Opened:
+    """The family's processing slot is held and the message is saved."""
+
+    conversation_id: UUID
+    lease: UUID
+    safety_version: int
+
+
+@dataclass(frozen=True)
+class Paused:
+    """Saving is off, or agreement is missing. Nothing was written."""
+
+    reason: Literal["account_required", "consent_required", "storage_off"]
+
+
+@dataclass(frozen=True)
+class Busy:
+    """The slot is held: by this same message, or by another one."""
+
+    same: bool
+    retry_after: int
+
+
+@dataclass(frozen=True)
+class Reused:
+    """The id was used before with different words."""
+
+
+@dataclass(frozen=True)
+class Gone:
+    """A deleted message, or a conversation that is not this family's."""
+
+
+type Opening = Opened | Stored | Paused | Busy | Reused | Gone
+
+
+# Why a commit saved nothing.
+
+
+@dataclass(frozen=True)
+class LeaseLost:
+    """Another request took over the slot."""
+
+
+@dataclass(frozen=True)
+class SafetyMoved:
+    """The conversation's safety state changed after the message was assessed."""
+
+
+@dataclass(frozen=True)
+class Changed:
+    """A card or a record the answer rests on changed."""
+
+
+type Commitment = Committed | LeaseLost | SafetyMoved | Changed
+
+
+class Safety(Protocol):
+    async def admit(self, turn: Turn) -> Admitted | None:
+        """None when an earlier concern is not yet safely recorded."""
+        ...
+
+    async def assess(self, turn: Turn) -> Assessment: ...
+
+    async def lane(self, turn: Turn) -> Finding | None:
+        """Safety only, while another message holds the slot."""
+        ...
+
+    async def help(self, finding: Finding) -> object:
+        """Safety's own reply to send. It records it through records."""
+        ...
+
+    def current(self, admitted: Admitted) -> bool:
+        """No concern since this message was admitted. No waiting, no I/O."""
+        ...
+
+    def detected_since(self, family: UUID, gated: Mark) -> bool:
+        """A concern was found after an answer gated at `gated`. No I/O."""
+        ...
+
+
+class Pending(Protocol):
+    async def finish(self, cleared: Cleared) -> object: ...
+
+    def cancel(self) -> None: ...
+
+
+class Understanding(Protocol):
+    def start(self, turn: Turn) -> Pending: ...
+
+
+class Guidance(Protocol):
+    async def answer(
+        self, turn: Turn, understood: object, cleared: Cleared, budget: ReplyBudget
+    ) -> Checked | Finding | NoAnswer: ...
+
+    async def label(self, cards: tuple[tuple[str, int], ...], turn: Turn) -> Label:
+        """Whether what an answer rests on may still be shown as current."""
+        ...
+
+    def notice(self, label: Label) -> Block:
+        """The reviewed words shown in place of advice that no longer holds."""
+        ...
+
+
+class Records(Protocol):
+    async def open(self, turn: Turn, admitted: Admitted) -> Opening: ...
+
+    async def commit(
+        self,
+        turn: Turn,
+        opened: Opened,
+        checked: Checked,
+        understood: object,
+        admitted: Admitted,
+    ) -> Commitment:
+        """One transaction: fence the slot, then save and release it."""
+        ...
+
+    async def release(self, turn: Turn, opened: Opened) -> None: ...
+
+    async def mark_superseded(self, turn: Turn, reply_id: UUID) -> None: ...

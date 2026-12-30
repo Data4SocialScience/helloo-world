@@ -1,0 +1,146 @@
+"""The one place an ordinary answer is released. Each ingredient is removed in
+turn, and no advice comes out."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import replace
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from app.talk.ports import Admitted, Block, Checked, Cleared, Committed, Draft, Label, Stored
+from app.talk.release import Releasable, Withheld, release, release_stored
+
+TURN = uuid4()
+OTHER = uuid4()
+ADVICE = Block("action", "card", ("claim",), "PLACEHOLDER_UNREVIEWED")
+WITHDRAWN = Block("notice", "bundle", (), "PLACEHOLDER_UNREVIEWED")
+DRAFT = Draft("guidance", (ADVICE,), (("version", 1),), "child", None, (), False)
+
+
+def parts(**changes: Any) -> dict[str, Any]:
+    checked = Checked(TURN, DRAFT)
+    return {
+        "admitted": Admitted(TURN, (1, 0), object()),
+        "cleared": Cleared(TURN, "none"),
+        "checked": checked,
+        "committed": Committed(TURN, uuid4(), uuid4(), checked),
+        "label": "current",
+        "current": lambda admitted: True,
+        **changes,
+    }
+
+
+def fresh(**changes: Any) -> Releasable | Withheld:
+    return release(TURN, notice=WITHDRAWN, **parts(**changes))
+
+
+def test_every_ingredient_releases_the_checked_and_saved_advice() -> None:
+    answer = fresh()
+    assert isinstance(answer, Releasable)
+    assert answer.blocks == (ADVICE,) and answer.label == "current"
+
+
+@pytest.mark.parametrize("ingredient", ["admitted", "cleared", "checked", "committed"])
+@pytest.mark.parametrize("value", [None, True, "clear", object()])
+def test_a_missing_or_forged_ingredient_releases_nothing(ingredient: str, value: object) -> None:
+    assert isinstance(fresh(**{ingredient: value}), Withheld)
+
+
+@pytest.mark.parametrize("ingredient", ["admitted", "cleared", "checked", "committed"])
+def test_another_messages_ingredient_releases_nothing(ingredient: str) -> None:
+    theirs = replace(parts()[ingredient], turn=OTHER)
+    assert isinstance(fresh(**{ingredient: theirs}), Withheld)
+
+
+def test_what_was_saved_must_be_what_was_checked() -> None:
+    other = Checked(TURN, replace(DRAFT, blocks=(replace(ADVICE, text="different"),)))
+    assert isinstance(fresh(committed=Committed(TURN, uuid4(), uuid4(), other)), Withheld)
+
+
+@pytest.mark.parametrize("answer", [False, None, 1, "yes"])
+def test_only_an_explicit_true_passes_the_safety_gate(answer: object) -> None:
+    result = fresh(current=lambda admitted: answer)
+    assert result == Withheld("superseded_by_safety")
+
+
+def test_the_safety_gate_is_asked_last() -> None:
+    asked: list[str] = []
+
+    def current(admitted: Admitted) -> bool:
+        asked.append("gate")
+        return True
+
+    assert isinstance(fresh(current=current, cleared=None), Withheld)
+    assert asked == []
+
+
+@pytest.mark.parametrize("label", ["withdrawn", "being_reviewed", "no_longer_fits"])
+def test_advice_that_no_longer_holds_is_replaced_by_the_notice(label: Label) -> None:
+    answer = fresh(label=label)
+    assert isinstance(answer, Releasable)
+    assert answer.blocks == (WITHDRAWN,) and answer.cards == () and answer.label == label
+
+
+def stored(**changes: Any) -> Stored:
+    values: dict[str, Any] = {
+        "turn": TURN,
+        "reply_id": uuid4(),
+        "conversation_id": uuid4(),
+        "kind": "guidance",
+        "blocks": (ADVICE,),
+        "cards": (("version", 1),),
+        "child": "child",
+        "gated": (1, 0),
+        "superseded": False,
+        **changes,
+    }
+    return Stored(**values)
+
+
+def again(record: object, **changes: Any) -> Releasable | Withheld:
+    values: dict[str, Any] = {
+        "admitted": Admitted(TURN, (1, 0), object()),
+        "label": "current",
+        "current": lambda admitted: True,
+        "detected_since": lambda mark: False,
+        **changes,
+    }
+    return release_stored(TURN, stored=record, notice=WITHDRAWN, **values)
+
+
+def test_a_saved_answer_is_replayed_only_through_the_same_gate() -> None:
+    assert isinstance(again(stored()), Releasable)
+    assert isinstance(again(None), Withheld)
+    assert isinstance(again(stored(turn=OTHER)), Withheld)
+    assert isinstance(again(stored(), admitted=None), Withheld)
+    assert isinstance(again(stored(), current=lambda admitted: False), Withheld)
+
+
+@pytest.mark.parametrize(
+    ("record", "since"),
+    [(stored(superseded=True), False), (stored(), True)],
+    ids=["marked", "detected_since"],
+)
+def test_advice_from_before_a_safety_concern_is_never_replayed(record: Stored, since: bool) -> None:
+    result = again(record, detected_since=lambda mark: since)
+    assert result == Withheld("superseded_by_safety")
+
+
+def test_only_the_release_module_can_build_an_answer() -> None:
+    built: Callable[..., Any] = Releasable
+    with pytest.raises(TypeError):
+        built(
+            turn=TURN,
+            reply_id=uuid4(),
+            conversation_id=uuid4(),
+            kind="guidance",
+            blocks=(ADVICE,),
+            cards=(),
+            child=None,
+            label="current",
+            gated=(1, 0),
+            seal=object(),
+        )
