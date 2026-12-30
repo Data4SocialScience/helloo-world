@@ -97,3 +97,69 @@ def test_F02_AC08_closed(changes):
     result = gate(reader)
     assert result.selected is None
     assert result.reason != "eligible"
+
+
+def test_recheck_distinguishes_false_from_zero():
+    reader = Reader()
+    chosen = gate(reader).selected
+    reader.current = replace(snapshot, evidence=(replace(fact, value=0),))
+    assert recheck(chosen, reader) == "context_changed"
+
+
+def test_missing_conditions_do_not_bypass_registry():
+    reader = Reader()
+    reader.current = replace(snapshot, card=replace(card, conditions=()))
+    assert gate(reader).reason == "unexpected_binding"
+
+
+@pytest.mark.parametrize("origin", ["reviewed_phrase", "tap"])
+def test_current_answer_and_withdrawal(origin):
+    reader = Reader()
+    reader.current = replace(snapshot, evidence=(replace(fact, origin=origin),))
+    chosen = gate(reader).selected
+    assert chosen is not None
+    reader.current = replace(reader.current, family_excluded=True)
+    assert recheck(chosen, reader) == "unservable"
+
+
+def test_owner_veto_and_list_values():
+    class Veto(Reader):
+        def assess(self, state, facts):
+            assert facts["f"].value == ("one", "two")
+            assert not facts["f"].answered
+            return Assessment("excluded", ())
+
+    reader = Veto()
+    reader.current = replace(
+        snapshot,
+        card=replace(card, conditions=(replace(condition, kind="applicability"),)),
+        definitions=(replace(definition, safety=False),),
+        evidence=(replace(fact, origin="volunteered", standing=False, value=("one", "two")),),
+    )
+    assert gate(reader).reason == "excluded"
+
+
+def test_registry_failure_is_visible():
+    from app.guidance.ports import InvalidRegistry
+
+    class Reject(Reader):
+        def require_safety_definitions(self, conditions, definitions):
+            raise InvalidRegistry
+
+    assert gate(Reject()).reason == "invalid_registry"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        dict(age_months=59),
+        dict(age_months=192),
+        dict(band_open=False),
+        dict(ordinary_allowed=False),
+        dict(family=""),
+    ],
+)
+def test_invalid_scope(changes):
+    assert (
+        prepare(replace(request, **changes), "v", card.digest, Reader()).reason == "invalid_request"
+    )

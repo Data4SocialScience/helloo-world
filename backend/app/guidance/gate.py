@@ -179,6 +179,9 @@ def recheck(selected: Selection, reader: Reader) -> str:
     new = result.selected.snapshot
     if new.card != old.card or new.definitions != old.definitions:
         return "content_changed"
-    if new.evidence != old.evidence:
+    if new.evidence != old.evidence or any(
+        type(now.value) is not type(before.value)
+        for now, before in zip(new.evidence, old.evidence, strict=True)
+    ):
         return "context_changed"
     return "current"
