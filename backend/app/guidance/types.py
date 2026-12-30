@@ -4,7 +4,7 @@ from datetime import date
 type Value = bool | int | float | str | tuple[str, ...] | None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class Request:
     family: str
     child: str
@@ -74,10 +74,12 @@ class Card:
     placeholder: bool
     conditions: tuple[Condition, ...]
     blocks: tuple[Block, ...]
+    required_cautions: tuple[str, ...]
+    content_class: int
     variant: str = "general"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class Snapshot:
     request: Request
     card: Card
@@ -91,6 +93,7 @@ class Snapshot:
 class Assessment:
     status: str
     variants: tuple[str, ...]
+    questions: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)

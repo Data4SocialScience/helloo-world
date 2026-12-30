@@ -2,7 +2,7 @@ from datetime import date
 from math import isfinite
 
 from .checks import complete
-from .ports import InvalidRegistry, Reader, Unavailable
+from .ports import InvalidRegistry, Reader
 from .types import (
     Assessment,
     Card,
@@ -76,6 +76,9 @@ def _bindings(state: Snapshot, reader: Reader) -> GateResult:
             return GateResult("evidence_mismatch")
         if type(item.concern) is not bool or type(item.standing) is not bool:
             return GateResult("invalid_origin")
+        ref = ((c.key, c.question),)
+        if item.concern:
+            return GateResult("concern", questions=ref)
         prompted = item.origin in ("tap", "reviewed_phrase")
         unknown = item.origin in ("unknown", "declined")
         if (
@@ -85,15 +88,16 @@ def _bindings(state: Snapshot, reader: Reader) -> GateResult:
             or (not unknown and not _valid(item.value))
         ):
             return GateResult("invalid_origin")
-        if item.concern:
-            return GateResult("concern")
+        codes = item.value if isinstance(item.value, tuple) else (item.value,)
+        markers = {v.strip().casefold() for v in codes if isinstance(v, str)}
+        uncertain = bool(markers & {"unknown", "declined", "not_sure"})
         # DECISION_PENDING: D51. T7 clears standing on new words, even for a prior tap.
-        answered = prompted and item.standing
+        answered = prompted and item.standing and not uncertain
         if c.kind == "safety_critical" and not answered:
-            if item.origin != "declined":
+            if item.origin != "declined" and "declined" not in markers:
                 held[c.key, c.question] = None
             else:
-                return GateResult("declined")
+                return GateResult("declined", questions=ref)
         facts[c.key] = Fact(item.value, answered, item.concern)
     if set(facts) != set(definitions) or set(evidence) != revisions:
         return GateResult("unexpected_binding")
@@ -107,18 +111,18 @@ def _bindings(state: Snapshot, reader: Reader) -> GateResult:
         return GateResult("invalid_assessment")
     if decision.status == "excluded":
         return GateResult("excluded")
+    if decision.status == "held":
+        return GateResult("held", questions=decision.questions or tuple(held))
     if held:
         return GateResult("held", questions=tuple(held))
-    if (
-        decision.status != "eligible"
-        or not isinstance(decision.variants, tuple)
-        or card.variant not in decision.variants
-    ):
+    if not isinstance(decision.variants, tuple) or card.variant not in decision.variants:
         return GateResult("variant_unavailable")
     return GateResult("eligible", Selection(state))
 
 
-def prepare(request: Request, version: str, digest: bytes, reader: Reader) -> GateResult:
+def prepare(
+    request: Request, version: str, digest: bytes, reader: Reader, variant: str = "general"
+) -> GateResult:
     """One version at a time from a scoped, possibly batched reader."""
     if (
         not isinstance(request, Request)
@@ -137,7 +141,7 @@ def prepare(request: Request, version: str, digest: bytes, reader: Reader) -> Ga
     ):
         return GateResult("invalid_request")
     try:
-        state = reader.read(request, version)
+        state = reader.read(request, version, variant)
         if not isinstance(state, Snapshot) or not isinstance(state.card, Card):
             return GateResult("unavailable")
         if state.request != request:
@@ -161,21 +165,35 @@ def prepare(request: Request, version: str, digest: bytes, reader: Reader) -> Ga
             or not card.age_min <= request.age_months <= card.age_max
         ):
             return GateResult("age")
-        if not _id(card.variant) or not complete(card):
+        if card.variant != variant or not _id(card.variant) or not complete(card):
             return GateResult("invalid_assembly")
         return _bindings(state, reader)
     except InvalidRegistry:
         return GateResult("invalid_registry")
-    except Unavailable:
+    except Exception:  # noqa: BLE001 - never propagate private adapter errors
         return GateResult("unavailable")
 
 
-def recheck(selected: Selection, reader: Reader) -> str:
+def recheck(selected: Selection, current_request: Request, reader: Reader) -> str:
     """T9 supplies a fresh reader under commit locks. Any change invalidates the selection."""
     old = selected.snapshot
-    result = prepare(old.request, old.card.version, old.card.digest, reader)
+    if current_request != old.request:
+        return "context_changed"
+    result = prepare(current_request, old.card.version, old.card.digest, reader, old.card.variant)
     if result.selected is None:
-        return result.reason
+        if result.reason in ("unservable", "content_changed", "invalid_assembly", "age"):
+            return "content_changed"
+        if result.reason in (
+            "context_changed",
+            "held",
+            "excluded",
+            "concern",
+            "declined",
+            "variant_unavailable",
+            "evidence_mismatch",
+        ):
+            return "context_changed"
+        return "unavailable"
     new = result.selected.snapshot
     if new.card != old.card or new.definitions != old.definitions:
         return "content_changed"

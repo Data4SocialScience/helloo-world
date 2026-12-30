@@ -9,10 +9,11 @@ class Reader(Protocol):
 
     Read current T4 published material and scoped T7 state_for results together.
     servable requires all SR-11/18 metadata, rights, dependency and hold checks.
-    The adapter must assemble every required claim from the pinned revision.
+    The adapter must assemble every required claim, specifying required_cautions and content_class,
+    from the pinned revision.
     """
 
-    def read(self, scope: Request, version: str) -> Snapshot | None: ...
+    def read(self, scope: Request, version: str, variant: str) -> Snapshot | None: ...
 
     def require_safety_definitions(
         self, conditions: tuple[Condition, ...], definitions: Mapping[str, Definition]

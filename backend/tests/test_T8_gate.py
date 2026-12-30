@@ -20,7 +20,7 @@ condition = Condition("f", "revision", "q", "safety_critical")
 definition = Definition("f", "revision", "q", True)
 fact = Evidence(request, "revision", "q", False, "tap", True, False)
 blocks = (Block("v", "a", "action", "A"), Block("v", "b", "caution", "B"))
-card = Card("v", b"x" * 32, 60, 107, date(2030, 1, 1), True, False, (condition,), blocks)
+card = Card("v", b"x" * 32, 60, 107, date(2030, 1, 1), True, False, (condition,), blocks, ("b",), 1)
 snapshot = Snapshot(request, card, (definition,), (fact,), False, date(2026, 1, 1))
 
 
@@ -164,103 +164,145 @@ def test_invalid_scope(changes):
         prepare(replace(request, **changes), "v", card.digest, Reader()).reason == "invalid_request"
     )
 
-@pytest.mark.parametrize("change",[dict(turn="new"),dict(ordinary_allowed=False),dict(band_open=False),dict(context_version=2)])
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        dict(turn="new"),
+        dict(ordinary_allowed=False),
+        dict(band_open=False),
+        dict(context_version=2),
+    ],
+)
 def test_echo_recheck(change):
     class Echo(Reader):
-        def read(self,scope,version,variant="general"):
-            return replace(snapshot,request=scope,evidence=(replace(fact,scope=scope),))
-    assert recheck(gate(Echo()).selected,replace(request,**change),Echo())=="context_changed"
+        def read(self, scope, version, variant="general"):
+            return replace(snapshot, request=scope, evidence=(replace(fact, scope=scope),))
+
+    assert recheck(gate(Echo()).selected, replace(request, **change), Echo()) == "context_changed"
 
 
-@pytest.mark.parametrize("status,variants,reason",[("held",("general",),"held"),("eligible",("less_time",),"variant_unavailable"),("excluded",("general",),"excluded")])
-def test_veto(status,variants,reason):
+@pytest.mark.parametrize(
+    "status,variants,reason",
+    [
+        ("held", ("general",), "held"),
+        ("eligible", ("less_time",), "variant_unavailable"),
+        ("excluded", ("general",), "excluded"),
+    ],
+)
+def test_veto(status, variants, reason):
     class Owner(Reader):
-        def assess(self,state,facts):
-            return Assessment(status,variants)
-    result=gate(Owner())
-    assert result.reason==reason
+        def assess(self, state, facts):
+            return Assessment(status, variants)
+
+    result = gate(Owner())
+    assert result.reason == reason
     assert result.selected is None
 
 
-@pytest.mark.parametrize("changes,reason",[
-    (dict(card=replace(card,age_max=89)),"age"),
-    (dict(card=replace(card,digest=b"z"*32)),"content_changed"),
-    (dict(definitions=(definition,definition)),"invalid_definition"),
-    (dict(evidence=(fact,fact)),"invalid_evidence"),
-    (dict(card=replace(card,conditions=(replace(condition,kind="bad"),))),"invalid_condition"),
-    (dict(evidence=(replace(fact,value=float("nan")),)),"invalid_origin"),
-    (dict(evidence=(replace(fact,value=None),)),"invalid_origin"),
-])
-def test_guard_codes(changes,reason):
-    reader=Reader()
-    reader.current=replace(snapshot,**changes)
-    assert gate(reader).reason==reason
+@pytest.mark.parametrize(
+    "changes,reason",
+    [
+        (dict(card=replace(card, age_max=89)), "age"),
+        (dict(card=replace(card, digest=b"z" * 32)), "content_changed"),
+        (dict(definitions=(definition, definition)), "invalid_definition"),
+        (dict(evidence=(fact, fact)), "invalid_evidence"),
+        (
+            dict(card=replace(card, conditions=(replace(condition, kind="bad"),))),
+            "invalid_condition",
+        ),
+        (dict(evidence=(replace(fact, value=float("nan")),)), "invalid_origin"),
+        (dict(evidence=(replace(fact, value=None),)), "invalid_origin"),
+    ],
+)
+def test_guard_codes(changes, reason):
+    reader = Reader()
+    reader.current = replace(snapshot, **changes)
+    assert gate(reader).reason == reason
 
 
-@pytest.mark.parametrize("bad",[
-    blocks[1:],(blocks[0],replace(blocks[1],kind="action")),
-    (replace(blocks[0],version="x"),blocks[1]),(replace(blocks[0],text=" "),blocks[1]),
-    (replace(blocks[0],text=chr(8203)),blocks[1]),(replace(blocks[0],claim=""),blocks[1]),
-    (blocks[0],replace(blocks[1],claim="a")),(blocks[0],replace(blocks[1],kind="x")),
-])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        blocks[1:],
+        (blocks[0], replace(blocks[1], kind="action")),
+        (replace(blocks[0], version="x"), blocks[1]),
+        (replace(blocks[0], text=" "), blocks[1]),
+        (replace(blocks[0], text=chr(8203)), blocks[1]),
+        (replace(blocks[0], claim=""), blocks[1]),
+        (blocks[0], replace(blocks[1], claim="a")),
+        (blocks[0], replace(blocks[1], kind="x")),
+    ],
+)
 def test_assembly(bad):
-    reader=Reader()
-    reader.current=replace(snapshot,card=replace(card,blocks=bad))
-    assert gate(reader).reason=="invalid_assembly"
+    reader = Reader()
+    reader.current = replace(snapshot, card=replace(card, blocks=bad))
+    assert gate(reader).reason == "invalid_assembly"
 
 
-@pytest.mark.parametrize("value",["unknown"," NOT_SURE ","declined",("unknown",)])
+@pytest.mark.parametrize("value", ["unknown", " NOT_SURE ", "declined", ("unknown",)])
 def test_uncertain(value):
-    reader=Reader()
-    reader.current=replace(snapshot,evidence=(replace(fact,value=value),))
-    result=gate(reader)
-    assert result.reason==("declined" if value=="declined" else "held")
-    assert result.questions==(("f","q"),)
+    reader = Reader()
+    reader.current = replace(snapshot, evidence=(replace(fact, value=value),))
+    result = gate(reader)
+    assert result.reason == ("declined" if value == "declined" else "held")
+    assert result.questions == (("f", "q"),)
 
 
 def test_concern_without_value():
-    reader=Reader()
-    reader.current=replace(snapshot,evidence=(replace(fact,value=None,origin="volunteered",standing=False,concern=True),))
-    assert gate(reader).reason=="concern"
-    assert gate(reader).questions==(("f","q"),)
+    reader = Reader()
+    reader.current = replace(
+        snapshot,
+        evidence=(replace(fact, value=None, origin="volunteered", standing=False, concern=True),),
+    )
+    assert gate(reader).reason == "concern"
+    assert gate(reader).questions == (("f", "q"),)
 
 
 def test_failure_and_version():
     from app.guidance.ports import Unavailable
+
     class Broken(Reader):
-        def read(self,*args):
+        def read(self, *args):
             raise self.error
+
     for error in (Unavailable(), RuntimeError("private")):
-        reader=Broken()
-        reader.error=error
-        assert gate(reader).reason=="unavailable"
-    assert gate(None).reason=="unavailable"
-    assert prepare(request,"",card.digest,Reader()).reason=="invalid_request"
+        reader = Broken()
+        reader.error = error
+        assert gate(reader).reason == "unavailable"
+    assert gate(None).reason == "unavailable"
+    assert prepare(request, "", card.digest, Reader()).reason == "invalid_request"
     assert "family" not in repr(snapshot)
 
 
 def test_recheck_each_dependency():
-    reader=Reader()
-    chosen=gate(reader).selected
-    reader.current=replace(snapshot,card=replace(card,age_max=99))
-    assert recheck(chosen,request,reader)=="content_changed"
-    reader.current=replace(snapshot,evidence=(replace(fact,origin="reviewed_phrase"),))
-    assert recheck(chosen,request,reader)=="context_changed"
-    plain=replace(snapshot,card=replace(card,conditions=(replace(condition,kind="applicability"),)))
-    reader.current=plain
-    chosen=gate(reader).selected
-    reader.current=replace(plain,definitions=(replace(definition,safety=False),))
-    assert recheck(chosen,request,reader)=="content_changed"
+    reader = Reader()
+    chosen = gate(reader).selected
+    reader.current = replace(snapshot, card=replace(card, age_max=99))
+    assert recheck(chosen, request, reader) == "content_changed"
+    reader.current = replace(snapshot, evidence=(replace(fact, origin="reviewed_phrase"),))
+    assert recheck(chosen, request, reader) == "context_changed"
+    plain = replace(
+        snapshot, card=replace(card, conditions=(replace(condition, kind="applicability"),))
+    )
+    reader.current = plain
+    chosen = gate(reader).selected
+    reader.current = replace(plain, definitions=(replace(definition, safety=False),))
+    assert recheck(chosen, request, reader) == "content_changed"
 
 
 def test_variant_and_required_caution():
     class Variant(Reader):
-        def read(self,scope,version,variant):
-            return replace(snapshot,card=replace(card,variant=variant,required_cautions=("b",)))
-        def assess(self,state,facts):
-            return Assessment("eligible",("less_time",))
-    chosen=prepare(request,"v",card.digest,Variant(),"less_time").selected
-    assert recheck(chosen,request,Variant())=="current"
-    reader=Reader()
-    reader.current=replace(snapshot,card=replace(card,blocks=blocks[:1],required_cautions=("b",)))
-    assert gate(reader).reason=="invalid_assembly"
+        def read(self, scope, version, variant):
+            return replace(snapshot, card=replace(card, variant=variant, required_cautions=("b",)))
+
+        def assess(self, state, facts):
+            return Assessment("eligible", ("less_time",))
+
+    chosen = prepare(request, "v", card.digest, Variant(), "less_time").selected
+    assert recheck(chosen, request, Variant()) == "current"
+    reader = Reader()
+    reader.current = replace(
+        snapshot, card=replace(card, blocks=blocks[:1], required_cautions=("b",))
+    )
+    assert gate(reader).reason == "invalid_assembly"

@@ -1,3 +1,5 @@
+from unicodedata import category
+
 from .types import Block, Card, Selection
 
 
@@ -25,10 +27,14 @@ def complete(card: Card) -> bool:
             and isinstance(b.kind, str)
             and b.kind in kinds
             and isinstance(b.text, str)
-            and b.text.strip()
+            and any(category(ch)[0] not in "CZ" for ch in b.text)
             for b in card.blocks
         )
         and len({b.claim for b in card.blocks}) == len(card.blocks)
+        and isinstance(card.required_cautions, tuple)
+        and set(card.required_cautions)
+        <= {b.claim for b in card.blocks if b.kind in ("caution", "exclusion")}
+        and (card.content_class != 3 or any(b.kind == "disclosure" for b in card.blocks))
         and sum(b.kind == "action" for b in card.blocks) == 1
     )
 
