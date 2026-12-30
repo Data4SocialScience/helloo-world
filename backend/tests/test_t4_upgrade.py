@@ -152,5 +152,49 @@ def test_F07_AC21_populated_upgrade_quarantines_legacy_cards_and_preserves_hold(
                     assert db.execute(
                         "SELECT serving_hold,reason FROM content.card WHERE id=%s", (held.card,)
                     ).fetchone() == (True, "adverse_report")
+                check_0004_upgrade(db)
+                assert family_rows(db, plain) == before
         finally:
             admin.execute(sql.SQL("DROP DATABASE {}").format(identifier))
+
+
+def check_0004_upgrade(db):
+    from tests.test_t4_database import bind
+    from tests.test_t4_fixes import hold
+    from tests.test_t4_import import dependency
+    from tests.test_t4_rights import restriction
+    from tests.test_t4_split import published_set, visible
+
+    author, clinician, src, _, cards = published_set(db)
+    with transaction(db, STAFF):
+        bind(db, clinician)
+        issue = hold(db, cards[2])
+        bind(db, author)
+        decision = restriction(src)
+        dependency(db, "rights", decision)
+    active = ready_for_upgrade(db)
+    versions = [*cards, active]
+    query = """SELECT id,lifecycle,revision,reviewer_id FROM content.card_version
+               WHERE id=ANY(%s) ORDER BY id"""
+    before = db.execute(query, (versions,)).fetchall()
+    assert len(before) == 4 and all(row[1] == "published" for row in before)
+    assert visible(db, versions) == [False, False, False, True]
+    migrate(db, "0004_library.sql")
+    assert db.execute(query, (versions,)).fetchall() == before
+    assert visible(db, versions) == [False, False, False, True]
+    with transaction(db, STAFF):
+        bind(db, author)
+        assert db.execute(
+            "SELECT id::text FROM content.rights_revision WHERE source_id=%s "
+            "ORDER BY sequence DESC LIMIT 1",
+            (src,),
+        ).fetchone() == (decision["id"],)
+        assert db.execute(
+            "SELECT id FROM content.serving_restriction WHERE id=%s", (issue,)
+        ).fetchone() == (issue,)
+
+
+def ready_for_upgrade(db):
+    from tests.test_t4_fixes import ready
+
+    return ready(db)[0]
