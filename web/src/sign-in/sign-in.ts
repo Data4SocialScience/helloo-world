@@ -83,9 +83,9 @@ function isUnreachable(error: AuthError): boolean {
 }
 
 /** False too when the browser allows no storage; the client then uses memory. */
-function hasStoredSignIn(): boolean {
+function hasStoredSignIn(storageKey: string): boolean {
   try {
-    return localStorage.getItem(SIGN_IN_STORAGE_KEY) !== null;
+    return localStorage.getItem(storageKey) !== null;
   } catch {
     return false;
   }
@@ -95,11 +95,11 @@ function hasStoredSignIn(): boolean {
  * Takes the sign-in, and all that the client keeps with it, out of the
  * browser's storage at once. Returns what was there.
  */
-function takeStoredSignIn(): Partial<Session> | null {
+function takeStoredSignIn(storageKey: string): Partial<Session> | null {
   try {
-    const stored = localStorage.getItem(SIGN_IN_STORAGE_KEY);
+    const stored = localStorage.getItem(storageKey);
     for (const key of Object.keys(localStorage)) {
-      if (key.startsWith(SIGN_IN_STORAGE_KEY)) {
+      if (key.startsWith(storageKey)) {
         localStorage.removeItem(key);
       }
     }
@@ -120,10 +120,10 @@ function noteAttempt(key: string): boolean {
 }
 
 /** Removes the notes of every sign-in being checked, in any tab or window. */
-function removeAttempts(): void {
+function removeAttempts(prefix: string): void {
   try {
     for (const key of Object.keys(localStorage)) {
-      if (key.startsWith(ATTEMPT_STORAGE_PREFIX)) {
+      if (key.startsWith(prefix)) {
         localStorage.removeItem(key);
       }
     }
@@ -162,13 +162,22 @@ async function fetchForClient(input: RequestInfo | URL, init?: RequestInit): Pro
   return isRefusal ? response : new Response(null, { status: 503 });
 }
 
-export function createSignIn({ address, key }: SignInSettings): SignIn {
+export function createSignIn(
+  { address, key }: SignInSettings,
+  namespace: "parent" | "staff" = "parent",
+): SignIn {
+  // Neither the staff session nor its attempt notes may match a parent cleanup prefix.
+  const staff = namespace === "staff";
+  const storageKey = staff ? "parvarish-staff-sign-in" : SIGN_IN_STORAGE_KEY;
+  const attemptPrefix = staff ? "parvarish-staff-attempt-" : ATTEMPT_STORAGE_PREFIX;
+  const tabsChannel = staff ? "parvarish-staff-tabs" : TABS_CHANNEL;
+  const returnPage = staff ? "/staff/" : GOOGLE_RETURN_PAGE;
   /** The client removes a refused sign-in while it starts, without a word to us. */
-  const hadSignIn = hasStoredSignIn();
+  const hadSignIn = hasStoredSignIn(storageKey);
   const client = new AuthClient({
     url: `${address}/auth/v1`,
     headers: { apikey: key },
-    storageKey: SIGN_IN_STORAGE_KEY,
+    storageKey,
     flowType: "pkce",
     // Our one return page finishes a Google sign-in itself.
     detectSessionInUrl: false,
@@ -177,7 +186,7 @@ export function createSignIn({ address, key }: SignInSettings): SignIn {
       return startsSignIn(address) ? attempt(input, init) : fetchForClient(input, init);
     },
   });
-  const tabs = new BroadcastChannel(TABS_CHANNEL);
+  const tabs = new BroadcastChannel(tabsChannel);
   const listeners = new Set<(change: SignInChange) => void>();
   const windowListeners = new Set<(result: GoogleResult) => void>();
   const tell = (change: SignInChange) => {
@@ -192,7 +201,7 @@ export function createSignIn({ address, key }: SignInSettings): SignIn {
   /** Counts the times that someone left on purpose, in this tab or another. */
   let departures = 0;
   /** The request to end every sign-in, while it is out. True if it worked. */
-  let endingAll: Promise<boolean> | null = null;
+  const endingAll = new Map<string, Promise<boolean>>();
 
   const giveUpAttempts = () => {
     for (const giveUp of attempts) {
@@ -210,7 +219,7 @@ export function createSignIn({ address, key }: SignInSettings): SignIn {
    * that the service may still have made is ended there.
    */
   async function attempt(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-    const note = `${ATTEMPT_STORAGE_PREFIX}${crypto.randomUUID()}`;
+    const note = `${attemptPrefix}${crypto.randomUUID()}`;
     const isNoted = noteAttempt(note);
     let isGivenUp = false;
     let giveUp: () => void = () => undefined;
@@ -330,14 +339,14 @@ export function createSignIn({ address, key }: SignInSettings): SignIn {
     if (onPurpose) {
       // Before the client's own event, so that other tabs know which kind it is.
       tabs.postMessage("signed-out");
-      removeAttempts();
+      removeAttempts(attemptPrefix);
       departed();
     }
     // First, and in the press itself. With a pass that has run out, the client
     // would try to renew it for half a minute before clearing anything, and the
     // next person to open the app would be signed in as this parent. It would
     // then clear whatever sign-in it found, even the next person's.
-    const ended = takeStoredSignIn();
+    const ended = takeStoredSignIn(storageKey);
     // The client finds nothing now, so it only tells this page and other tabs.
     // Where the browser allows no storage, it clears its own memory here.
     const isClear = new Promise<void>((resolve) => {
@@ -366,7 +375,10 @@ export function createSignIn({ address, key }: SignInSettings): SignIn {
     },
 
     async sendCode(email) {
-      const { error } = await client.signInWithOtp({ email });
+      const { error } = await client.signInWithOtp({
+        email,
+        options: { shouldCreateUser: !staff },
+      });
       if (!error) {
         return "sent";
       }
@@ -395,7 +407,7 @@ export function createSignIn({ address, key }: SignInSettings): SignIn {
       const { data, error } = await client.signInWithOAuth({
         provider: "google",
         options: {
-          redirectTo: `${window.location.origin}${GOOGLE_RETURN_PAGE}`,
+          redirectTo: `${window.location.origin}${returnPage}`,
           // Families share devices, so Google always asks which account.
           queryParams: { prompt: "select_account" },
           skipBrowserRedirect: true,
@@ -439,9 +451,13 @@ export function createSignIn({ address, key }: SignInSettings): SignIn {
       }
       // Not the client's own `signOut`: it takes some refusals for a success, and
       // it clears whoever is signed in here by the time the answer comes.
-      endingAll = client.admin.signOut(pass.token, "global").then(({ error }) => !error);
-      const isDone = await endingAll;
-      endingAll = null;
+      const request = client.admin.signOut(pass.token, "global").then(({ error }) => !error);
+      endingAll.set(accountId, request);
+      const isDone = await request.finally(() => {
+        if (endingAll.get(accountId) === request) {
+          endingAll.delete(accountId);
+        }
+      });
       if (isDone && departures === before) {
         await clearDevice(true).cleared;
       }
@@ -452,7 +468,8 @@ export function createSignIn({ address, key }: SignInSettings): SignIn {
       const { ended, cleared } = clearDevice(onPurpose);
       if (ended) {
         // Signing out everywhere includes this device, and needs the same pass.
-        const isEnded = endingAll ?? Promise.resolve(false);
+        const pending = ended.user && endingAll.get(ended.user.id);
+        const isEnded = pending ?? Promise.resolve(false);
         isEnded.then((done) => (done ? undefined : endAtService(ended))).catch(() => undefined);
       }
       await cleared;

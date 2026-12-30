@@ -24,6 +24,7 @@ class Services:
     verifier: TokenVerifier
     database: Connector
     wording: Wording
+    staff_database: Connector | None = None
 
     @classmethod
     def from_settings(
@@ -32,6 +33,7 @@ class Services:
         *,
         fetch_keys: Fetch | None = None,
         database: Connector | None = None,
+        staff_database: Connector | None = None,
         wording: Wording | None = None,
     ) -> Services:
         """Each keyword replaces one production part; None keeps it. The
@@ -46,5 +48,6 @@ class Services:
                 settings.supabase_url, fetch=fetch_keys or fetch_json, clock=time.monotonic
             ),
             database=database if database is not None else Database(settings.app_database_url),
+            staff_database=staff_database,
             wording=wording if wording is not None else bundled_wording(),
         )
