@@ -10,6 +10,7 @@ from fastapi import FastAPI, Response
 from pydantic import BaseModel, ConfigDict
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from app.content_admin.session import add_staff_routes
 from app.profile_routes import add_routes as add_profile_routes
 from app.routes import add_routes
 from app.services import Services
@@ -70,4 +71,5 @@ def create_app(services: Services | None = None) -> FastAPI:
 
     add_routes(app)
     add_profile_routes(app)
+    add_staff_routes(app)
     return app

@@ -1,0 +1,152 @@
+.staff {
+  --column: 68rem;
+  padding-bottom: 3rem;
+}
+.staff header {
+  border-bottom: 1px solid var(--color-line);
+  margin-bottom: 1rem;
+}
+.staff .wordmark span,
+.staff dt {
+  color: var(--color-text-soft);
+}
+.staff h1 {
+  font-size: clamp(1.75rem, 4vw, 2.6rem);
+  letter-spacing: -0.035em;
+}
+.staff h2,
+.staff h3 {
+  margin: 0 0 1rem;
+}
+.staff h3 {
+  font-size: 1.1rem;
+}
+.staff section {
+  margin: 1.5rem 0;
+}
+.staff article,
+.staff .paper,
+.staff .filters,
+.staff .warn {
+  padding: clamp(0.8rem, 2vw, 1.4rem);
+  border: 1px solid var(--color-line);
+  border-radius: 1rem;
+  background: white;
+  margin-bottom: 1rem;
+}
+.staff article p,
+.staff .paper p,
+.staff blockquote {
+  white-space: pre-wrap;
+}
+.staff .warn {
+  background: var(--color-problem);
+  color: var(--color-problem-text);
+  display: block;
+}
+.staff .tag {
+  display: inline-block;
+  padding: 0.35rem 0.7rem;
+  background: var(--color-chosen);
+  color: var(--color-link);
+  border-radius: 0.6rem;
+}
+.staff .tools,
+.staff .filters {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  margin: 1rem 0;
+}
+.staff .field {
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+}
+.staff .filters .field {
+  flex: 1 1 8rem;
+}
+.staff .filters .field:has(input) {
+  flex-basis: 11rem;
+}
+.staff .tools a,
+.staff article a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.staff .row,
+.staff .pair {
+  display: grid;
+  gap: 1rem;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.staff .row {
+  grid-template-columns: 1fr 1fr 1fr 0.8fr;
+  align-items: center;
+}
+.staff .row .button {
+  font-size: 1.22rem;
+  text-align: left;
+}
+.staff .source,
+.staff .pair > div {
+  min-width: 0;
+}
+.staff .source {
+  border-inline-start: 4px solid var(--color-warm);
+  padding-inline-start: 1rem;
+}
+.staff blockquote {
+  margin: 0.75rem 0;
+  font-size: 1.12rem;
+}
+.staff summary {
+  cursor: pointer;
+  color: var(--color-link);
+  padding: 0.65rem 0;
+}
+.staff dd {
+  margin: 0;
+}
+.staff dl > div {
+  padding: 0.4rem 0;
+  border-bottom: 1px solid var(--color-line);
+}
+.staff dt {
+  font-weight: 600;
+}
+.staff .button {
+  max-width: 100%;
+}
+.staff p:last-child {
+  margin-bottom: 0;
+}
+.staff :target {
+  scroll-margin-top: 1rem;
+}
+@media (max-width: 48rem) {
+  .staff .pair,
+  .staff .row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .staff .row {
+    gap: 0.5rem;
+  }
+  .staff .filters .field {
+    flex-basis: 10rem;
+  }
+}
+
+.staff .change {
+  white-space: pre-wrap;
+  padding: 0.6rem 0;
+}
+.staff .change details {
+  white-space: normal;
+}
+.staff .change summary {
+  padding-top: 0;
+}

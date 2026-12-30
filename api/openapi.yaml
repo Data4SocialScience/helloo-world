@@ -430,8 +430,6 @@ paths:
   /api/admin/session:
     get:
       operationId: getStaffSession
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Resolve the active roster entry without a family context
       responses:
@@ -853,8 +851,6 @@ paths:
   /api/admin/cards/{version_id}/rights-stops:
     post:
       operationId: stopCardRights
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Author immediately stops the entire card for a rights problem even without a source
       parameters:

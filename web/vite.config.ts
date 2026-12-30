@@ -12,10 +12,20 @@ const proxy = { "/api": "http://127.0.0.1:8000" };
 // section 3.2). Vite compiles TSX with the automatic JSX runtime set in
 // tsconfig.json. No hosting configuration here (not approved for T1).
 export default defineConfig({
-  plugins: [releaseCheck(register), signInSettings()],
+  plugins: [
+    releaseCheck({
+      ...register,
+      unfinished: [
+        ...register.unfinished,
+        { id: "staff-review", missing: "Draft staff wording and incomplete staff workflow (T4)" },
+      ],
+    }),
+    signInSettings(),
+  ],
   server: { proxy },
   preview: { proxy },
   build: {
+    rolldownOptions: { input: ["index.html", "staff/index.html"] },
     outDir: "dist",
     sourcemap: false,
     // The content policy allows files from our own site, not data: addresses.
