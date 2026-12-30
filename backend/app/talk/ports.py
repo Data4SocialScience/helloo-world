@@ -134,6 +134,14 @@ class Stored:
 
 
 @dataclass(frozen=True)
+class StoredSafety:
+    """This message was already answered with help. Safety decides what a
+    retry is sent."""
+
+    value: object = field(repr=False)
+
+
+@dataclass(frozen=True)
 class NoAnswer:
     """Guidance could not give a checked answer. A fixed code, never words."""
 
@@ -177,7 +185,7 @@ class Gone:
     """A deleted message, or a conversation that is not this family's."""
 
 
-type Opening = Opened | Stored | Paused | Busy | Reused | Gone
+type Opening = Opened | Stored | StoredSafety | Paused | Busy | Reused | Gone
 
 
 # Why a commit saved nothing.
