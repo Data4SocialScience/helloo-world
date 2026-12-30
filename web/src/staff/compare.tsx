@@ -184,10 +184,13 @@ export function Changes({ older, card }: { older: Detail; card: Detail }) {
           <ul>{removed.map((line, i) => <li className="change" key={i}>{line}</li>)}</ul>
         </aside>
       )}
-      <p>Version {older.summary.version} → {card.summary.version} ·{" "}
-        {["Added", "Removed", "Changed"].map((kind) =>
-          kind + " " + String(changes.filter((item) => item.kind === kind).length)).join(" · ")}
-        {" "}· Unchanged {keys.length - changes.length}
+      <p>Version {older.summary.version} → {card.summary.version} · Sections</p>
+      <p>
+        {["Added", "Removed", "Changed", "Unchanged"].flatMap((kind) => {
+          const count = kind === "Unchanged" ? keys.length - changes.length :
+            changes.filter((item) => item.kind === kind).length;
+          return count ? [kind + " " + String(count)] : [];
+        }).join(" · ")}
       </p>
       <p className="hint">Earlier submissions within one version aren’t available. Check the whole card.</p>
       {changes.map((item) => (
