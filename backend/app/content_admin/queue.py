@@ -2,12 +2,12 @@
 
 from uuid import UUID
 
-from app.content_admin.common import Obj,calendar,page,require
+from app.content_admin.common import Obj, calendar, page, require
 from app.content_admin.session import Connection
 
-_BANDS={"5-8":(60,107),"9-11":(108,143),"12-15":(144,191)}
+_BANDS = {"5-8": (60, 107), "9-11": (108, 143), "12-15": (144, 191)}
 
-_SUMMARY="""
+_SUMMARY = """
 WITH matches AS (
  SELECT v.id,v.card,v.version,v.lifecycle,v.revision,v.review_date,a.placeholder,a.synthetic,
         encode(d.hash,'hex') digest,d.fields->>'title' title,
@@ -22,7 +22,8 @@ WITH matches AS (
  AND (%(class)s::int IS NULL OR (d.fields->>'content_class')::int=%(class)s)
  AND (%(placeholder)s::boolean IS NULL OR a.placeholder=%(placeholder)s)
  AND (%(held)s::boolean IS NULL OR content.blocked(v.id)=%(held)s)
- AND (%(due)s::date IS NULL OR v.review_date<=%(due)s)
+ AND (%(due)s::date IS NULL OR (v.lifecycle IN ('approved','published')
+     AND v.review_date<=%(due)s))
  AND (d.fields->>'age_min_months')::int<=%(high)s
  AND (d.fields->>'age_max_months')::int>=%(low)s
 )
@@ -39,13 +40,16 @@ SELECT jsonb_strip_nulls(jsonb_build_object(
 FROM matches m
 JOIN LATERAL (SELECT id,version FROM content.card_version WHERE card=m.card
               ORDER BY version DESC LIMIT 1) latest ON true
-LEFT JOIN content.card_version p ON p.card=m.card AND p.lifecycle='published' AND p.revision IS NOT NULL
+LEFT JOIN content.card_version p ON p.card=m.card AND p.lifecycle='published'
+    AND p.revision IS NOT NULL
 LEFT JOIN content.asset pa ON pa.id=p.asset
 CROSS JOIN LATERAL (SELECT p.review_date>(clock_timestamp() AT TIME ZONE 'UTC')::date
     AND NOT pa.placeholder AND NOT pa.synthetic AND pa.approval_state='approved'
     AND NOT content.blocked(p.id)
-    AND EXISTS (SELECT FROM content.card_search s WHERE s.card_version=p.id AND s.reviewed_hash=pa.hash)
-    AND NOT EXISTS (SELECT FROM content.card_condition c JOIN content.asset q ON q.id=c.question_version
+    AND EXISTS (SELECT FROM content.card_search s WHERE s.card_version=p.id
+        AND s.reviewed_hash=pa.hash)
+    AND NOT EXISTS (SELECT FROM content.card_condition c
+        JOIN content.asset q ON q.id=c.question_version
         WHERE (c.card_version,c.revision)=(p.id,p.snapshot_revision)
           AND (q.approval_state<>'approved' OR q.placeholder OR q.synthetic OR q.review_date IS NULL
              OR q.review_date<=(clock_timestamp() AT TIME ZONE 'UTC')::date)) AS ok) live
@@ -54,20 +58,28 @@ ORDER BY m.card,m.version DESC LIMIT %(size)s
 """
 
 
-def summaries(db:Connection,q:Obj,parent:UUID|None=None)->Obj:
-    size,after,prefix=page(q,"cards")
-    require(set(q)<=set("state age_band content_class placeholder held due_by".split()))
-    require(q.get("state","draft") in ("draft","in_review","approved","published","withdrawn"))
-    require(q.get("age_band","5-8") in _BANDS)
-    low,high=_BANDS.get(q.get("age_band",""),(60,191))
-    require(q.get("content_class","1") in ("1","2","3","4","5"))
-    flags={None:None,"true":True,"false":False}
+def summaries(db: Connection, q: Obj, parent: UUID | None = None) -> Obj:
+    size, after, prefix = page(q, "cards")
+    require(set(q) <= set("state age_band content_class placeholder held due_by".split()))
+    require(q.get("state", "draft") in ("draft", "in_review", "approved", "published", "withdrawn"))
+    require(q.get("age_band", "5-8") in _BANDS)
+    low, high = _BANDS.get(q.get("age_band", ""), (60, 191))
+    require(q.get("content_class", "1") in ("1", "2", "3", "4", "5"))
+    flags = {None: None, "true": True, "false": False}
     require(q.get("held") in flags and q.get("placeholder") in flags)
-    params={"parent":parent,"size":None if parent else size+1,"after":after,"low":low,"high":high,
-            "state":q.get("state"),"class":int(q["content_class"]) if "content_class" in q else None,
-            "due":calendar(q["due_by"]) if "due_by" in q else None,"held":flags[q.get("held")],
-            "placeholder":flags[q.get("placeholder")]}
-    rows=[r[0] for r in db.execute(_SUMMARY,params).fetchall()]
-    if not parent and len(rows)>size:
-        return dict(items=rows[:size],next_cursor=prefix+rows[size-1]["card_id"])
-    return dict(items=rows,next_cursor=None)
+    params = {
+        "parent": parent,
+        "size": None if parent else size + 1,
+        "after": after,
+        "low": low,
+        "high": high,
+        "state": q.get("state"),
+        "class": int(q["content_class"]) if "content_class" in q else None,
+        "due": calendar(q["due_by"]) if "due_by" in q else None,
+        "held": flags[q.get("held")],
+        "placeholder": flags[q.get("placeholder")],
+    }
+    rows = [r[0] for r in db.execute(_SUMMARY, params).fetchall()]
+    if not parent and len(rows) > size:
+        return dict(items=rows[:size], next_cursor=prefix + rows[size - 1]["card_id"])
+    return dict(items=rows, next_cursor=None)

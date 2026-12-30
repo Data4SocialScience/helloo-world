@@ -22,6 +22,10 @@ type Bands = tuple[bool, bool, bool]
 class FactInput:
     """Set answered only for a direct answer to our question in this scope.
 
+    Set concern when this value raises a concern for this fact in the
+    selected child and incident. Carry an open concern to every version of
+    that fact a card may use, even if unanswered or the value is unknown.
+
     Supply registry codes, never labels. None, blank, unknown, not_sure and
     declined are unknown. List facts accept one code or a tuple/list/set of
     codes. Empty is unknown. Any matching member satisfies IN.
