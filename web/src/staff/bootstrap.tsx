@@ -29,8 +29,14 @@ const root = createRoot(node, {
 const Workspace = lazy(() => import("./workspace"));
 let lifetime = new AbortController();
 let active = "";
+let unconfirmed: (() => boolean) | undefined;
+// The tab channel and the sign-in client may both report the same departure.
+let pendingWarning = false;
+const warning = "A decision wasn’t confirmed. Use may continue. Tell another clinician.";
 let refresh: (() => void) | undefined;
 function reset() {
+  pendingWarning = unconfirmed?.() ?? pendingWarning;
+  unconfirmed = undefined;
   refresh = undefined;
   lifetime.abort();
   if (node) node.hidden = false;
@@ -42,6 +48,7 @@ function leave(status = 0) {
   reset();
   root.render(
     <Login
+      pending={pendingWarning}
       key={crypto.randomUUID()}
       notice={
         status === 403
@@ -54,7 +61,7 @@ function leave(status = 0) {
   );
   void auth.signOutHere(status !== 401);
 }
-function Login({ notice = "" }: { notice?: string }) {
+function Login({ notice = "", pending }: { notice?: string; pending?: boolean }) {
   const [email, setEmail] = useState("");
   const [sent, setSent] = useState(false);
   const [value, setValue] = useState("");
@@ -90,6 +97,7 @@ function Login({ notice = "" }: { notice?: string }) {
       <p className="wordmark">Parvarish · Staff</p>
       <h1>Staff sign-in</h1>
       <p>Use your separate staff account.</p>
+      {pending && <Notice kind="problem">{warning}</Notice>}
       {message && <Notice kind="problem">{message}</Notice>}
       <form
         onSubmit={(e) => {
@@ -159,9 +167,11 @@ async function check() {
       root.render(<Login />);
       return;
     }
+    pendingWarning = false;
     active = who.id;
     let permitted: Staff | undefined;
     const api = staffApi(auth, who.id, signal, leave, () => permitted);
+    unconfirmed = api.unconfirmed;
     let staff = await api.session();
     signal.throwIfAborted();
     if (
@@ -179,10 +189,11 @@ async function check() {
     // A temporary access failure must never dispose of an outstanding decision.
     let sequence = 0;
     let away = false;
-    function render(failed = false) {
+    function render(state: "checking" | "failed" | "ready" = "ready") {
       root.render(
         <>
-          {failed && (
+          {state === "checking" && <main role="status">Checking access…</main>}
+          {state === "failed" && (
             <main>
               <h1>Access could not be checked</h1>
               <p>Any pending decision is unconfirmed. Use may continue.</p>
@@ -190,7 +201,7 @@ async function check() {
               <Button kind="quiet" onClick={() => { leave(); }}>Sign out</Button>
             </main>
           )}
-          <div hidden={failed}>
+          <div hidden={state !== "ready"}>
             <Suspense fallback={<main>Opening library…</main>}>
               <Workspace staff={staff} api={api} signOut={() => { leave(); }} />
             </Suspense>
@@ -206,6 +217,8 @@ async function check() {
       permitted = undefined;
       node.hidden = true;
       if (away || document.hidden) return;
+      flushSync(() => { render("checking"); });
+      node.hidden = false;
       try {
         const current = await api.session();
         if (obsolete()) return;
@@ -223,9 +236,8 @@ async function check() {
         permitted = staff;
       } catch {
         if (obsolete()) return;
-        flushSync(() => { render(true); });
+        flushSync(() => { render("failed"); });
       }
-      node.hidden = false;
       if (permitted) {
         window.scrollTo(0, place.top);
         if (place.focus instanceof HTMLElement && place.focus.isConnected)
@@ -275,6 +287,7 @@ auth.onChange((change) => {
     reset();
     root.render(
       <Login
+        pending={pendingWarning}
         notice={
           change.onPurpose ? "" : expired
         }

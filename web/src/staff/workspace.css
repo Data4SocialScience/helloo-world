@@ -150,3 +150,10 @@
 .staff .change summary {
   padding-top: 0;
 }
+
+.staff .safety-removals {
+  border-inline-start: 0.4rem solid currentColor;
+}
+.staff .safety-removals li {
+  font-weight: 600;
+}

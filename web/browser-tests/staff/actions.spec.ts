@@ -578,4 +578,3 @@ test("F07-S06 follow-up · safety removals first and readable list differences",
   expect.soft(text).toContain("Statement 3 · Removed");
   expect(text).toContain("[Removed note]");
 });
-
