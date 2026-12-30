@@ -59,7 +59,7 @@ def test_F07_AC08_AC24_exact_finding_and_clinical_downgrade():
             move(db, v, "classify", classification="error", reason=LABEL)
 
 
-def test_F07_AC21_source_stop_follows_words_and_splits():
+def test_F07_AC21_source_stop_does_not_spread_to_independent_cards():
     with connect() as db:
         a, _ = provision(db, "author")
         with transaction(db, STAFF):
@@ -88,15 +88,16 @@ def test_F07_AC21_source_stop_follows_words_and_splits():
                 uses_disclosure=False,
                 evidence=dict(source_version_id=src, passage=LABEL, location=LABEL),
             )
-            transfer(db, card)
+            cited = transfer(db, card)
             sql = "SELECT content.stop_source(%s,%s,'fixture')"
             with rejected(db, psycopg.errors.SerializationFailure):
                 db.execute(sql, (src, uuid4()))
             db.execute(sql, (src, first["id"]))
+            assert db.execute("SELECT content.blocked(%s)", (cited,)).fetchone() == (True,)
             for words, expected in [
-                (two + ", " + one, True),
-                (one.upper(), True),
-                (two, True),
+                (two + ", " + one, False),
+                (one.upper(), False),
+                (two, False),
                 (uuid4().hex, False),
             ]:
                 fresh = draft(db)

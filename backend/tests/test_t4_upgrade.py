@@ -160,7 +160,7 @@ def test_F07_AC21_populated_upgrade_quarantines_legacy_cards_and_preserves_hold(
 
 def check_0004_upgrade(db):
     from tests.test_t4_database import bind
-    from tests.test_t4_fixes import hold
+    from tests.test_t4_fixes import hold, ready
     from tests.test_t4_import import dependency
     from tests.test_t4_rights import restriction
     from tests.test_t4_split import published_set, visible
@@ -172,7 +172,7 @@ def check_0004_upgrade(db):
         bind(db, author)
         decision = restriction(src)
         dependency(db, "rights", decision)
-    active = ready_for_upgrade(db)
+    active = ready(db)[0]
     versions = [*cards, active]
     query = """SELECT id,lifecycle,revision,reviewer_id FROM content.card_version
                WHERE id=ANY(%s) ORDER BY id"""
@@ -192,9 +192,3 @@ def check_0004_upgrade(db):
         assert db.execute(
             "SELECT id FROM content.serving_restriction WHERE id=%s", (issue,)
         ).fetchone() == (issue,)
-
-
-def ready_for_upgrade(db):
-    from tests.test_t4_fixes import ready
-
-    return ready(db)[0]

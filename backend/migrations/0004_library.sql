@@ -45,42 +45,18 @@ END;
 $$;
 
 
--- Preserve provenance from every immutable snapshot. An active stop still
--- covers detached text on another version or another card. Comparing both
--- directions also catches fragments split into new, shorter claims.
-CREATE FUNCTION content.word_parts(wording text) RETURNS SETOF text
-LANGUAGE sql IMMUTABLE SET search_path=pg_catalog,pg_temp AS $$
-    SELECT DISTINCT normalized FROM (
-        SELECT regexp_replace(lower(normalize(part,NFKC)), '[[:space:][:punct:][:cntrl:]]+', '', 'g') normalized
-        FROM (SELECT wording AS part UNION ALL
-              SELECT regexp_split_to_table(wording, '[.!?。！？؛;]+')) fragments
-    ) parts WHERE normalized <> ''
-$$;
-GRANT EXECUTE ON FUNCTION content.word_parts(text) TO content_writer;
-
+-- Current citations only. Family reads retain 0003's gate.
 CREATE FUNCTION content.source_impact(src uuid)
-RETURNS TABLE(version_id uuid, original_id uuid, via text)
+RETURNS TABLE(version_id uuid, via text)
 LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
-    WITH cited AS MATERIALIZED (
-        SELECT DISTINCT d.card_version,d.revision,
-            CASE WHEN e.situation IS NULL THEN 'claim' ELSE 'situation' END route
-        FROM content.evidence e JOIN content.draft_revision d
-          ON e.situation=(d.fields->>'situation_version_id')::uuid OR EXISTS (
-            SELECT FROM content.card_claim c WHERE c.checked_evidence=e.id
-              AND (c.card_version,c.revision)=(d.card_version,d.revision))
-        WHERE e.source_id=src
-    ), originals AS MATERIALIZED (
-        SELECT DISTINCT d.card_version,p.part
-        FROM cited d JOIN content.card_claim c USING(card_version,revision)
-        CROSS JOIN LATERAL content.word_parts(c.wording) p(part)
-    )
-    SELECT v.id,d.card_version,d.route FROM cited d JOIN content.card_version v
-        ON (v.id,v.snapshot_revision)=(d.card_version,d.revision)
-    UNION
-    SELECT v.id,o.card_version,'wording' FROM content.card_version v
+    SELECT v.id,'claim'::text FROM content.card_version v
         JOIN content.card_claim c ON (c.card_version,c.revision)=(v.id,v.snapshot_revision)
-        CROSS JOIN LATERAL content.word_parts(c.wording) p(part)
-        JOIN originals o ON strpos(p.part,o.part)>0 OR strpos(o.part,p.part)>0
+        JOIN content.evidence e ON e.id=c.checked_evidence WHERE e.source_id=src
+    UNION
+    SELECT v.id,'situation' FROM content.card_version v
+        JOIN content.draft_revision d ON (d.card_version,d.revision)=(v.id,v.snapshot_revision)
+        JOIN content.evidence e ON e.situation=(d.fields->>'situation_version_id')::uuid
+        WHERE e.source_id=src
 $$;
 GRANT EXECUTE ON FUNCTION content.source_impact(uuid) TO content_writer;
 
@@ -88,16 +64,17 @@ CREATE FUNCTION content.stop_source(src uuid, expected uuid, why text) RETURNS u
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 DECLARE who uuid:=content.actor('author'); rid uuid:=gen_random_uuid(); latest uuid;
 BEGIN
-    PERFORM pg_advisory_xact_lock(70408,0);
-    PERFORM FROM content.source_revision WHERE id=src FOR UPDATE;
-    IF NOT FOUND THEN RAISE foreign_key_violation; END IF;
+    -- Commit this call on its own. No card, worker or library lock.
+    IF NOT coalesce(why ~ '[^[:space:]]',false) OR length(why)>500 THEN RAISE check_violation; END IF;
+    IF current_setting('transaction_isolation') <> 'read committed' THEN RAISE serialization_failure; END IF;
+    PERFORM pg_advisory_xact_lock(70410,hashtext(src::text));
     SELECT id INTO latest FROM content.rights_revision WHERE source_id=src ORDER BY sequence DESC LIMIT 1;
     IF latest IS DISTINCT FROM expected THEN
         RAISE serialization_failure USING MESSAGE='stale_rights';
     END IF;
-    PERFORM content.record_rights(rid,src,sha256(convert_to(jsonb_build_array(
-        rid,src,expected,who,why)::text,'UTF8')),
-        '{"flag":"author_stop","decision":"restricted"}',who,why,NULL,NULL);
+    INSERT INTO content.rights_revision(id,source_id,fingerprint,decision,actor,reason)
+    VALUES (rid,src,sha256(convert_to(jsonb_build_array(rid,src,expected,who,why)::text,'UTF8')),
+        '{"flag":"author_stop","decision":"restricted"}',who,why);
     RETURN rid;
 END;
 $$;
@@ -111,17 +88,20 @@ CREATE OR REPLACE FUNCTION content.record_rights(rid uuid, src uuid, digest byte
 LANGUAGE plpgsql SET search_path=pg_catalog,pg_temp AS $$
 DECLARE parent uuid; parents uuid[];
 BEGIN
+    IF outcome->>'flag'='author_stop' THEN RAISE insufficient_privilege; END IF;
     PERFORM pg_advisory_xact_lock(70408,0);
     IF NOT coalesce(why ~ '[^[:space:]]',false) OR length(why)>500 THEN RAISE check_violation; END IF;
     -- Restriction updates serialize with attachment. Prevent a concurrent
     -- save binding an old decision once the impact list has been read.
-    PERFORM FROM content.source_revision WHERE id=src FOR UPDATE;
+    PERFORM FROM content.source_revision WHERE id=src FOR NO KEY UPDATE;
     IF NOT FOUND THEN RAISE foreign_key_violation; END IF;
-    SELECT array_agg(DISTINCT v.card ORDER BY v.card) INTO parents
-        FROM content.source_impact(src) impact JOIN content.card_version v ON v.id=impact.version_id
-        WHERE impact.via<>'wording' OR outcome->>'flag'='author_stop'
-           OR EXISTS (SELECT FROM content.rights_revision r WHERE r.source_id=src
-               AND r.decision->>'flag'='author_stop');
+    SELECT array_agg(DISTINCT cv.card) INTO parents FROM content.card_version cv
+        JOIN content.draft_revision d ON (cv.id,cv.snapshot_revision)=(d.card_version,d.revision)
+        WHERE EXISTS (SELECT FROM content.evidence e WHERE e.source_id=src AND (
+            e.situation=(d.fields->>'situation_version_id')::uuid OR EXISTS (
+                SELECT FROM content.card_claim cl WHERE cl.checked_evidence=e.id
+                AND (cl.card_version,cl.revision)=(cv.id,cv.snapshot_revision))))
+        ;
     PERFORM content.lock_cards(parents);
     FOREACH parent IN ARRAY coalesce(parents,'{}'::uuid[]) LOOP
         PERFORM content.audit_rights_change(parent,who,why);
@@ -132,33 +112,74 @@ END;
 $$;
 
 SET LOCAL ROLE content_writer;
-CREATE OR REPLACE FUNCTION content.blocked(vid uuid) RETURNS boolean
-LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
-    SELECT coalesce((SELECT c.serving_hold OR EXISTS (
-        SELECT FROM content.serving_restriction h WHERE h.card=v.card
-        AND NOT EXISTS (SELECT FROM content.resolution r WHERE r.restriction=h.id)
-        AND (h.all_versions OR EXISTS (SELECT FROM content.restriction_version x
-            WHERE x.restriction=h.id AND x.version=v.id)))
-        OR EXISTS (
-            SELECT FROM content.rights_revision stop
-            WHERE stop.decision->>'flag'='author_stop'
-              AND NOT EXISTS (SELECT FROM content.rights_revision clearance
-                WHERE clearance.source_id=stop.source_id AND clearance.sequence>stop.sequence
-                  AND clearance.decision->>'decision'='cleared')
-              AND EXISTS (SELECT FROM content.source_impact(stop.source_id) impact
-                          WHERE impact.version_id=v.id))
-        OR EXISTS (
-            SELECT FROM content.evidence e WHERE e.source_id IS NOT NULL
-            AND (EXISTS (SELECT FROM content.draft_revision d
-                 WHERE (d.card_version,d.revision)=(v.id,v.snapshot_revision)
-                   AND e.situation=(d.fields->>'situation_version_id')::uuid)
-              OR EXISTS (SELECT FROM content.card_claim cl
-                 WHERE (cl.card_version,cl.revision)=(v.id,v.snapshot_revision)
-                   AND cl.checked_evidence=e.id))
-            AND (SELECT rr.decision->>'decision' FROM content.rights_revision rr
-                 WHERE rr.source_id=e.source_id ORDER BY rr.sequence DESC LIMIT 1)
-                 IS DISTINCT FROM 'cleared')
-        FROM content.card_version v JOIN content.card c ON c.id=v.card WHERE v.id=vid),true)
+CREATE OR REPLACE FUNCTION content.clear_rights(src uuid, decided date, proof text, why text,
+    expected_latest uuid DEFAULT NULL) RETURNS uuid
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE rid uuid:=gen_random_uuid();
+BEGIN
+    IF decided IS NULL OR decided>(clock_timestamp() AT TIME ZONE 'UTC')::date
+       OR NOT coalesce(proof ~ '[^[:space:]]',false) THEN RAISE check_violation; END IF;
+    PERFORM pg_advisory_xact_lock(70408,0);
+    PERFORM FROM content.source_revision WHERE id=src FOR NO KEY UPDATE;
+    IF expected_latest IS NULL OR NOT EXISTS (
+        SELECT FROM (SELECT id,recorded_at FROM content.rights_revision
+            WHERE source_id=src ORDER BY sequence DESC LIMIT 1) latest
+        WHERE latest.id=expected_latest AND (latest.recorded_at AT TIME ZONE 'UTC')::date<=decided)
+    THEN RAISE serialization_failure USING MESSAGE='stale_rights'; END IF;
+    PERFORM content.record_rights(rid,src,sha256(convert_to(jsonb_build_array(
+        rid,src,decided,proof,why)::text,'UTF8')),
+        '{"flag":"founder","decision":"cleared"}',NULL,why,decided,proof);
+    SET CONSTRAINTS content.require_card_audit IMMEDIATE;
+    SET CONSTRAINTS content.require_card_audit DEFERRED;
+    -- A stop may have committed during the card audits. Check again
+    -- under the short source lock and roll back stale clearance in full.
+    IF current_setting('transaction_isolation') <> 'read committed' THEN RAISE serialization_failure; END IF;
+    PERFORM pg_advisory_xact_lock(70410,hashtext(src::text));
+    IF (SELECT id FROM content.rights_revision WHERE source_id=src AND id<>rid
+        ORDER BY sequence DESC LIMIT 1) IS DISTINCT FROM expected_latest
+    THEN RAISE serialization_failure USING MESSAGE='stale_rights'; END IF;
+    RETURN rid;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION content.claim_reconciliation()
+RETURNS TABLE(event_id uuid,card uuid,version uuid,cause text,token uuid)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+DECLARE hit record;
+BEGIN
+    -- The committed rights row is the durable work item. Project at most
+    -- one affected version per poll, skipping busy cards. Ordinary later
+    -- rights changes (including clearance) already audit all linked cards.
+    SELECT v.id,rr.actor,rr.reason,k.audit_id INTO hit
+    FROM content.rights_revision rr
+    CROSS JOIN LATERAL content.source_impact(rr.source_id) i
+    JOIN content.card_version v ON v.id=i.version_id
+    JOIN content.card c ON c.id=v.card
+    CROSS JOIN LATERAL (SELECT substr(encode(sha256(convert_to(
+        'source-stop:'||rr.id::text||':'||v.id::text,'UTF8')),'hex'),1,32)::uuid audit_id) k
+    WHERE rr.decision->>'flag'='author_stop'
+      AND NOT EXISTS (SELECT FROM content.rights_revision newer
+          WHERE newer.source_id=rr.source_id AND newer.sequence>rr.sequence)
+      AND NOT EXISTS (SELECT FROM content.content_transition t WHERE t.id=k.audit_id)
+    LIMIT 1 FOR UPDATE OF c SKIP LOCKED;
+    IF FOUND AND pg_try_advisory_xact_lock(hashtextextended(hit.id::text,0))
+       AND NOT EXISTS (SELECT FROM content.content_transition t WHERE t.id=hit.audit_id) THEN
+        UPDATE content.card_version SET revision=revision+1 WHERE id=hit.id;
+        INSERT INTO content.content_transition(id,card_version,from_state,to_state,staff_id,
+            occurred_at,reason,reviewed_hash,revision,cycle,actor_kind,private_reason)
+        SELECT hit.audit_id,v.id,v.lifecycle,v.lifecycle,hit.actor,clock_timestamp(),'rights',
+            a.hash,v.revision,v.cycle,'staff',hit.reason
+        FROM content.card_version v JOIN content.asset a ON a.id=v.asset WHERE v.id=hit.id;
+        PERFORM content.enqueue(hit.id,'rights');
+        SET CONSTRAINTS content.require_card_audit IMMEDIATE;
+        SET CONSTRAINTS content.require_card_audit DEFERRED;
+    END IF;
+    RETURN QUERY UPDATE content.reconciliation_request q SET token=gen_random_uuid(),claimed_at=clock_timestamp()
+    WHERE q.event_id=(SELECT r.event_id FROM content.reconciliation_request r
+        WHERE r.completed_at IS NULL AND (r.claimed_at IS NULL OR r.claimed_at<now()-interval '5 minutes')
+        ORDER BY r.created_at,r.event_id FOR UPDATE SKIP LOCKED LIMIT 1)
+    RETURNING q.event_id,q.card,q.version,q.cause,q.token;
+END;
 $$;
 
 CREATE OR REPLACE FUNCTION content.move_card(request jsonb, search jsonb DEFAULT NULL) RETURNS void
@@ -225,6 +246,10 @@ BEGIN
         WHEN 'withdraw' THEN v.lifecycle='published'
         ELSE v.lifecycle='withdrawn' END)
     THEN RAISE check_violation; END IF;
+    IF action IN ('withdraw','classify') AND NOT clinical AND class<>'safety'
+        AND EXISTS (SELECT FROM content.review_approval a
+                    WHERE a.predecessor_id=v.id AND a.proposed_class='safety')
+    THEN RAISE insufficient_privilege; END IF;
     IF action='confirm_class' AND class LIKE 'expired_%' THEN RAISE check_violation; END IF;
     IF action IN ('withdraw','classify','confirm_class') THEN
         PERFORM content.withdraw_card(v,action,actor_id,why,class,(request->>'replacement_id')::uuid,finding);
@@ -371,11 +396,11 @@ END;
 $$;
 
 CREATE FUNCTION content.author_impact(src uuid)
-RETURNS TABLE(version_id uuid, original_id uuid, via text)
+RETURNS TABLE(version_id uuid, via text)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
 BEGIN
     PERFORM content.actor('author');
-    RETURN QUERY SELECT i.version_id,i.original_id,i.via FROM content.source_impact(src) i;
+    RETURN QUERY SELECT i.version_id,i.via FROM content.source_impact(src) i;
 END;
 $$;
 GRANT EXECUTE ON FUNCTION content.start_item(text,uuid,jsonb,bytea,bytea),

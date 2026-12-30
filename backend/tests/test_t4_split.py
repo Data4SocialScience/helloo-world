@@ -134,6 +134,18 @@ def test_F07_AC21_busy_library_direct_indirect_and_clearance():
                 db.execute("SET LOCAL statement_timeout='2s'")
                 rid = stop(db, src, allowed)
             assert visible(db, cards) == [False, False, True]
+        with transaction(db, WORKER):
+            for _ in range(5):
+                db.execute("SELECT * FROM content.claim_reconciliation()")
+        assert set(
+            db.execute(
+                """SELECT t.card_version, count(*) FROM content.content_transition t
+               JOIN content.reconciliation_request q ON t.id=q.event_id
+               WHERE t.card_version=ANY(%s) AND q.cause='rights' AND t.actor_kind='staff'
+               GROUP BY t.card_version""",
+                (cards,),
+            )
+        ) == {(cards[0], 1), (cards[1], 1)}
         with transaction(db, "migrator"):
             with rejected(db, psycopg.errors.SerializationFailure):
                 clear(db, src, allowed)
@@ -216,3 +228,57 @@ def test_F07_AC03_identical_concurrent_creations():
         assert db.execute(
             "SELECT version_id FROM content.creation_receipt WHERE request_id=%s", (key,)
         ).fetchall() == [(first,)]
+
+
+def test_F07_AC21_stop_overtakes_blocked_clearance():
+    with connect() as db, connect() as other, ThreadPoolExecutor(1) as pool:
+        a, _, src, allowed, cards = published_set(db)
+        with transaction(db, STAFF):
+            bind(db, a)
+            prior = stop(db, src, allowed)
+
+        def pending():
+            with transaction(other, "migrator"):
+                other.execute("SET LOCAL lock_timeout='8s'")
+                clear(other, src, prior)
+
+        with db.transaction():
+            db.execute(
+                "SELECT FROM content.card WHERE id="
+                "(SELECT card FROM content.card_version WHERE id=%s) FOR UPDATE",
+                (cards[0],),
+            )
+            task = pool.submit(pending)
+            deadline = monotonic() + 5
+            while not db.execute(
+                "SELECT pg_backend_pid()=ANY(pg_blocking_pids(%s))", (other.info.backend_pid,)
+            ).fetchone()[0]:
+                assert monotonic() < deadline and not task.done()
+            with transaction(db, STAFF):
+                bind(db, a)
+                db.execute("SET LOCAL lock_timeout='200ms'")
+                stop(db, src, prior)
+        with pytest.raises(psycopg.errors.SerializationFailure, match="stale_rights"):
+            task.result(timeout=5)
+        assert visible(db, cards) == [False, False, True]
+
+
+def test_F07_AC21_stop_with_thousand_citations():
+    with connect() as db:
+        a, _ = provision(db, "author")
+        with transaction(db, STAFF):
+            bind(db, a)
+            src, first = source(db)
+        with db.transaction(force_rollback=True):
+            for _ in range(20):
+                with transaction(db, STAFF):
+                    bind(db, a)
+                    for _ in range(50):
+                        linked(db, src, first, "claim")
+            with transaction(db, STAFF):
+                bind(db, a)
+                assert db.execute(
+                    "SELECT count(*) FROM content.author_impact(%s)", (src,)
+                ).fetchone() == (1000,)
+                db.execute("SET LOCAL statement_timeout='2s'")
+                stop(db, src, first)
