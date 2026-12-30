@@ -17,6 +17,7 @@ from app.llm.prompts import (
     PromptError,
     load_prompts,
 )
+from app.llm.schemas import TASK_SCHEMA_VERSIONS
 from app.llm.tasks import CALL_TASKS, Call, Task
 from testhooks.fake_llm import Raw
 from tests.support import REPO
@@ -26,6 +27,14 @@ from tests.t5_support import (
     no_network,  # noqa: F401 - autouse fixture
     run,
 )
+
+_V2_TASKS = frozenset({Task.CLASSIFY_INTENT, Task.EXTRACT_MOMENT, Task.PROPOSE_TAGS})
+
+
+def _latest_version(task: Task) -> str:
+    if task is Task.EXTRACT_MOMENT:
+        return "v003"
+    return "v002" if task in _V2_TASKS else "v001"
 
 
 def _sha(path: Path) -> str:
@@ -53,9 +62,10 @@ def _write(root: Path, name: str, content: str) -> None:
     (root / "manifest.json").write_text(json.dumps({"files": files}), encoding="utf-8")
 
 
-def _reviewed(task: str, version: str, body: str) -> str:
+def _reviewed(task: str, version: str, body: str, schema_version: int = 1) -> str:
     return (
-        f"---\ntask: {task}\nversion: {version}\nschema_version: 1\nstatus: REVIEWED\n---\n{body}\n"
+        f"---\ntask: {task}\nversion: {version}\n"
+        f"schema_version: {schema_version}\nstatus: REVIEWED\n---\n{body}\n"
     )
 
 
@@ -65,7 +75,11 @@ def test_T5_08_manifest_lists_every_prompt_file_with_its_hash() -> None:
     on_disk = {
         p.relative_to(DEFAULT_PROMPTS_DIR).as_posix() for p in DEFAULT_PROMPTS_DIR.glob("*/*.md")
     }
-    assert set(files) == on_disk == {f"{task.value}/v001.md" for task in Task}
+    expected_files = {f"{task.value}/v001.md" for task in Task} | {
+        f"{task.value}/v002.md" for task in _V2_TASKS
+    }
+    expected_files |= {"extract_moment/v003.md"}
+    assert set(files) == on_disk == expected_files
     for name, digest in files.items():
         assert _sha(DEFAULT_PROMPTS_DIR / name) == digest, name
 
@@ -74,9 +88,14 @@ def test_T5_08_placeholder_prompts_load_when_allowed() -> None:
     registry = load_prompts(DEFAULT_PROMPTS_DIR, allow_placeholders=True)
     for task in Task:
         prompt = registry.get(task)
-        assert (prompt.task, prompt.version, prompt.schema_version) == (task, "v001", 1)
+        ver = _latest_version(task)
+        assert (prompt.task, prompt.version, prompt.schema_version) == (
+            task,
+            ver,
+            TASK_SCHEMA_VERSIONS[task],
+        )
         assert prompt.status == "PLACEHOLDER_UNREVIEWED"
-        assert prompt.sha256 == _sha(DEFAULT_PROMPTS_DIR / task.value / "v001.md")
+        assert prompt.sha256 == _sha(DEFAULT_PROMPTS_DIR / task.value / f"{ver}.md")
         assert "[REVIEWER_RULE: " in prompt.body
         assert "status:" not in prompt.body
 
@@ -89,7 +108,12 @@ def test_T5_08_placeholder_prompts_are_refused_when_not_allowed() -> None:
 def test_T5_08_reviewed_prompts_load_when_placeholders_are_not_allowed(tmp_path: Path) -> None:
     root = _copy(tmp_path)
     for task in Task:
-        _write(root, f"{task.value}/v001.md", _reviewed(task.value, "v001", "Format only."))
+        ver = _latest_version(task)
+        _write(
+            root,
+            f"{task.value}/{ver}.md",
+            _reviewed(task.value, ver, "Format only.", TASK_SCHEMA_VERSIONS[task]),
+        )
     assert load_prompts(root, allow_placeholders=False).get(Task.RANK_CARDS).status == "REVIEWED"
 
 
@@ -106,7 +130,12 @@ def test_T5_08_reviewed_prompts_load_when_placeholders_are_not_allowed(tmp_path:
 def test_T5_08_one_placeholder_refuses_the_set(tmp_path: Path, content: str) -> None:
     root = _copy(tmp_path)
     for task in Task:
-        _write(root, f"{task.value}/v001.md", _reviewed(task.value, "v001", "Format only."))
+        ver = _latest_version(task)
+        _write(
+            root,
+            f"{task.value}/{ver}.md",
+            _reviewed(task.value, ver, "Format only.", TASK_SCHEMA_VERSIONS[task]),
+        )
     _write(root, "rank_cards/v001.md", content)
     with pytest.raises(PlaceholderPromptRefused):
         load_prompts(root, allow_placeholders=False)
@@ -151,8 +180,9 @@ def test_T5_08_provenance_is_on_every_result(call: Call) -> None:
     assert isinstance(result, CallResult)
     assert [p.task for p in result.provenance] == list(CALL_TASKS[call])
     for item in result.provenance:
-        assert item.prompt_version == "v001"
-        assert item.prompt_sha256 == _sha(DEFAULT_PROMPTS_DIR / item.task.value / "v001.md")
+        ver = _latest_version(item.task)
+        assert item.prompt_version == ver
+        assert item.prompt_sha256 == _sha(DEFAULT_PROMPTS_DIR / item.task.value / f"{ver}.md")
         assert (item.model_id, item.model_version) == ("fake-model", "fake-1")
 
 
@@ -164,5 +194,6 @@ def test_T5_08_provenance_is_on_every_failure(call: Call) -> None:
     assert isinstance(result, CallFailed)
     assert [p.task for p in result.provenance] == list(CALL_TASKS[call])
     assert all(
-        p.prompt_version == "v001" and p.model_version == "fake-1" for p in result.provenance
+        p.prompt_version == _latest_version(p.task) and p.model_version == "fake-1"
+        for p in result.provenance
     )

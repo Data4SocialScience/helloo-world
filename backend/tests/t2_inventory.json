@@ -94,6 +94,21 @@
    "owner": "migrator",
    "security_definer": false
   },
+  "content.author_impact(uuid)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "staff_runtime EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "staff_runtime",
+    "content_writer"
+   ],
+   "owner": "content_writer",
+   "security_definer": true
+  },
   "content.blocked(uuid)": {
    "acl": [
     "app_runtime EXECUTE",
@@ -196,6 +211,21 @@
    "security_definer": true
   },
   "content.create_card(jsonb,bytea)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "staff_runtime EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "staff_runtime",
+    "content_writer"
+   ],
+   "owner": "content_writer",
+   "security_definer": true
+  },
+  "content.current_signer_valid(uuid)": {
    "acl": [
     "content_writer EXECUTE",
     "staff_runtime EXECUTE"
@@ -575,6 +605,21 @@
    "owner": "migrator",
    "security_definer": false
   },
+  "content.source_impact(uuid)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator",
+    "content_writer"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
   "content.staff_reserved(uuid)": {
    "acl": [
     "app_runtime EXECUTE",
@@ -590,7 +635,37 @@
    "owner": "staff_lookup",
    "security_definer": true
   },
+  "content.start_item(text,uuid,jsonb,bytea,bytea)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "staff_runtime EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "staff_runtime",
+    "content_writer"
+   ],
+   "owner": "content_writer",
+   "security_definer": true
+  },
   "content.stop_card_rights(uuid,text)": {
+   "acl": [
+    "content_writer EXECUTE",
+    "staff_runtime EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "staff_runtime",
+    "content_writer"
+   ],
+   "owner": "content_writer",
+   "security_definer": true
+  },
+  "content.stop_source(uuid,uuid,text)": {
    "acl": [
     "content_writer EXECUTE",
     "staff_runtime EXECUTE"
@@ -2056,6 +2131,57 @@
     "CREATE TRIGGER immutable_contributor BEFORE DELETE OR UPDATE ON content.contributor FOR EACH ROW EXECUTE FUNCTION content.immutable_card_record()"
    ]
   },
+  "content.creation_receipt": {
+   "column_grants": [
+    "created_at staff_runtime SELECT",
+    "request_id staff_runtime SELECT",
+    "resource staff_runtime SELECT",
+    "version_id staff_runtime SELECT"
+   ],
+   "columns": [
+    "author uuid not null",
+    "request_id uuid not null",
+    "resource text not null",
+    "request_hash bytea not null",
+    "payload_hash bytea not null",
+    "version_id uuid not null",
+    "created_at timestamp with time zone not null default clock_timestamp()"
+   ],
+   "constraints": [
+    "creation_receipt_author_fkey: FOREIGN KEY (author) REFERENCES content.staff(id)",
+    "creation_receipt_payload_hash_check: CHECK ((length(payload_hash) = 32))",
+    "creation_receipt_pkey: PRIMARY KEY (author, request_id)",
+    "creation_receipt_request_hash_check: CHECK ((length(request_hash) = 32))",
+    "creation_receipt_resource_check: CHECK ((resource = ANY (ARRAY['card'::text, 'asset'::text])))",
+    "creation_receipt_version_id_fkey: FOREIGN KEY (version_id) REFERENCES content.asset(id)",
+    "creation_receipt_version_id_key: UNIQUE (version_id)"
+   ],
+   "grants": [
+    "content_writer INSERT",
+    "content_writer SELECT",
+    "migrator DELETE",
+    "migrator INSERT",
+    "migrator MAINTAIN",
+    "migrator REFERENCES",
+    "migrator SELECT",
+    "migrator TRIGGER",
+    "migrator TRUNCATE",
+    "migrator UPDATE"
+   ],
+   "indexes": [
+    "CREATE UNIQUE INDEX creation_receipt_pkey ON content.creation_receipt USING btree (author, request_id)",
+    "CREATE UNIQUE INDEX creation_receipt_version_id_key ON content.creation_receipt USING btree (version_id)"
+   ],
+   "policies": [
+    "creator PERMISSIVE SELECT to {staff_runtime} using (author = content.actor('author'::text)) check -",
+    "writer PERMISSIVE ALL to {content_writer} using true check true"
+   ],
+   "rls": [
+    true,
+    true
+   ],
+   "triggers": []
+  },
   "content.draft_revision": {
    "column_grants": [
     "card_version app_runtime SELECT",
@@ -3030,6 +3156,8 @@
     "draft_reader RESTRICTIVE SELECT to {staff_runtime} using ((setting <> 'draft_citation'::text) OR (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes)\n  WHERE ('publisher'::text = ANY (current_staff.permissions))))) check -",
     "editorial PERMISSIVE ALL to {staff_runtime} using true check true",
     "publisher_only RESTRICTIVE INSERT to {staff_runtime} using - check (changed_by =\nCASE\n    WHEN (setting = 'draft_citation'::text) THEN content.actor('publisher'::text)\n    ELSE content.actor()\nEND)",
+    "retention_operator PERMISSIVE INSERT to {migrator} using - check (setting = 'adverse_report_retention'::text)",
+    "retention_read PERMISSIVE SELECT to {migrator} using (setting = 'adverse_report_retention'::text) check -",
     "setting_read PERMISSIVE SELECT to {app_runtime} using true check -",
     "staff_read_guard RESTRICTIVE SELECT to {staff_runtime} using (EXISTS ( SELECT\n   FROM content.current_staff() current_staff(staff_id, permissions, review_classes))) check -",
     "writer PERMISSIVE ALL to {content_writer} using true check true"

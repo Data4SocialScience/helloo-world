@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from app.llm.budget import RETRY_CALLS
 from app.llm.client import LLMClient
 from app.llm.factory import build_client
 from app.llm.failures import CallFailed, FailureReason, SafeFailure
@@ -24,7 +25,18 @@ from tests.t5_support import (
 )
 
 SAFE_FAILURE = dict(
-    zip(Call, (SafeFailure.X03, SafeFailure.X04, SafeFailure.X06, SafeFailure.X08), strict=True)
+    zip(
+        Call,
+        (
+            SafeFailure.X03,
+            SafeFailure.X04,
+            SafeFailure.X04,
+            SafeFailure.X04,
+            SafeFailure.X06,
+            SafeFailure.X08,
+        ),
+        strict=True,
+    )
 )
 
 ERRORS = [
@@ -46,7 +58,7 @@ def test_T5_05_provider_and_network_errors_are_unavailable(call: Call, error: Ex
     assert isinstance(result, CallFailed)
     assert result.reason is FailureReason.UNAVAILABLE
     assert result.safe_failure is SAFE_FAILURE[call]
-    assert len(fake.requests) == 2
+    assert len(fake.requests) == (2 if call in RETRY_CALLS else 1)
 
 
 def test_T5_05_non_retryable_error_is_not_retried() -> None:
