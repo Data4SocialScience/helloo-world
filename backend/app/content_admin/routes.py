@@ -71,6 +71,10 @@ def route(
                 if operation == "getDraftAccess":
                     return selections.access(db, q)
                 if operation == "changeDraftAccess":
+                    if data.get("enabled") is True and not getattr(
+                        services.settings, "allow_placeholders", False
+                    ):
+                        raise ApiError("not_allowed")
                     return selections.change(db, actor, data)
                 if "source_version_id" in params:
                     src = identifier(params["source_version_id"])
@@ -89,7 +93,7 @@ def route(
                         queue.summaries(db, q) if method == "GET" else cards.create(db, actor, data)
                     )
                 if method == "GET":
-                    return detail.detail(db, actor, vid)
+                    return detail.detail(db, actor, vid, index)
                 if method == "PUT":
                     return cards.save(db, actor, vid, data)
                 return cards.transition(db, actor, vid, data, index)

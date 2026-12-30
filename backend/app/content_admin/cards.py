@@ -173,6 +173,21 @@ def transition(db: Connection, actor: Obj, vid: UUID, data: Obj, index: SearchIn
             "lift_hold",
         )
     )
+    allowed = {
+        "submit": "reason",
+        "request_changes": "reason",
+        "return_to_draft": "reason",
+        "approve": "review_date classification changes_step",
+        "publish": "replaces classification",
+        "withdraw": "reason classification replacement_id",
+        "classify": "reason classification changes_step",
+        "confirm_class": "reason classification",
+        "hold": "reason covered_versions",
+        "lift_hold": "reason hold_id",
+    }
+    shape(data, "expected action", allowed[action])
+    if action in ("withdraw", "classify", "confirm_class"):
+        require("classification" in data)
     if "reason" in data or action not in ("submit", "approve", "publish"):
         why = data.get("reason")
         require(isinstance(why, str) and why.strip() and len(why) <= 500)
@@ -222,6 +237,9 @@ def transition(db: Connection, actor: Obj, vid: UUID, data: Obj, index: SearchIn
     if action == "publish":
         if "publisher" not in actor["roles"]:
             raise ApiError("not_allowed")
+        current = detail(db, actor, vid)
+        if any(current["summary"][k] != v for k, v in expected.items()):
+            raise ApiError("conflict", "stale_version")
         item = index.prepared(vid, expected["hash"]) if index else None
         if (
             not item
@@ -232,4 +250,4 @@ def transition(db: Connection, actor: Obj, vid: UUID, data: Obj, index: SearchIn
             raise blocked("index_unavailable", "/expected")
         search = Jsonb(item)
     db.execute("SELECT content.move_card(%s,%s)", (Jsonb(data), search))
-    return detail(db, actor, vid)
+    return detail(db, actor, vid, index)

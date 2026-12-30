@@ -83,6 +83,8 @@ def detail(db: Connection, actor: Obj, vid: UUID) -> Obj:
         before = state
     actions = []
     blocks = []
+    if history[-1]["revision"] != summary["revision"] or history[-1]["hash"] != summary["hash"]:
+        raise ApiError("conflict", "stale_version")
     roles = actor["roles"]
     for action in {
         "draft": ["edit", "submit"],
@@ -120,6 +122,10 @@ def detail(db: Connection, actor: Obj, vid: UUID) -> Obj:
         blocks=blocks,
         issues=[],
     )
+    if db.execute(
+        "SELECT max(revision) FROM content.asset_decision WHERE asset=%s", (vid,)
+    ).fetchone() != (summary["revision"],):
+        raise ApiError("conflict", "stale_version")
     if signer:
         result.update(approved_by=signer, approved_at=at, approver_role=role)
     return result

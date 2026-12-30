@@ -1,6 +1,11 @@
 """A staff-only projection of the frozen decision and its exact dependencies."""
 
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 from uuid import UUID
+
+if TYPE_CHECKING:
+    from app.content_admin.cards import SearchIndex
 
 from app.content_admin import assets, rights
 from app.content_admin.common import Obj, identifier
@@ -9,7 +14,7 @@ from app.content_admin.session import Connection, holds
 from app.errors import ApiError
 
 
-def detail(db: Connection, actor: Obj, vid: UUID) -> Obj:
+def detail(db: Connection, actor: Obj, vid: UUID, index: "SearchIndex | None" = None) -> Obj:
     row = db.execute(
         """
        SELECT v.card,d.fields,d.saved_at,v.cycle,a.reviewer,a.approved_at,a.role,
@@ -112,7 +117,7 @@ def detail(db: Connection, actor: Obj, vid: UUID) -> Obj:
         offer("restrict_source", author)
     offer("hold", clinical)
     active = [h for h in issues if not h.get("lifted_at") and vid in h["versions"]]
-    if any(h["origin"] in ("import", "clinician") for h in active):
+    if any(h["origin"] != "rights" for h in active):
         offer("lift_hold", clinical, "prior_contributor" if prior else None)
     if state == "draft":
         offer("edit", author)
@@ -139,7 +144,7 @@ def detail(db: Connection, actor: Obj, vid: UUID) -> Obj:
         offer("approve", matching and clinical, code)
     if state == "approved":
         offer("return_to_draft", publisher or (clinical and matching))
-        reason = "index_unavailable"
+        reason: str | None = None
         if not valid:
             reason = "approver_invalid"
         elif unavailable:
@@ -148,6 +153,20 @@ def detail(db: Connection, actor: Obj, vid: UUID) -> Obj:
             "version_id"
         ):
             reason = "predecessor"
+        elif summary["review_date"] <= datetime.now(UTC).date().isoformat():
+            reason = "overdue"
+        elif (
+            previous
+            and proposal != "safety"
+            and db.execute(
+                """SELECT FROM content.review_approval WHERE predecessor_id=%s
+               AND proposed_class='safety'""",
+                (previous,),
+            ).fetchone()
+        ):
+            reason = "clinical_class"
+        elif publisher and (not index or not index.prepared(vid, summary["hash"])):
+            reason = "index_unavailable"
         offer("publish", publisher, reason)
     if state == "published":
         offer("copy", author)
@@ -169,7 +188,7 @@ def detail(db: Connection, actor: Obj, vid: UUID) -> Obj:
                 clinical and matching if kind in ("safety", "evidence") else publisher,
             )
     for h in active:
-        if h["origin"] not in ("import", "clinician") or prior or not clinical:
+        if h["origin"] == "rights" or prior or not clinical:
             code = "role" if not clinical else "prior_contributor" if prior else "unavailable"
             result["blocks"].append(
                 dict(action="lift_hold", code=code, pointer="/holds", hold_id=h["hold_id"])

@@ -81,28 +81,34 @@ def uses(db: Connection, src: UUID, q: Obj) -> Obj:
 
 def evidence(db: Connection, vid: UUID, fields: Obj) -> Obj:
     result: Obj = {"sources": []}
-    pointers: dict[str, list[str]] = {}
-    for i, claim in enumerate(fields["claims"]):
-        if "evidence" in claim:
-            src = claim["evidence"]["source_version_id"]
-            pointers.setdefault(src, []).append(f"/fields/claims/{i}/evidence")
     sid = fields.get("situation_version_id")
     if sid:
         result["situation"] = situation(db, sid)
-        for n, link in enumerate(result["situation"]["evidence"]):
-            pointers.setdefault(str(link["source_version_id"]), []).append(
-                f"/situation/evidence/{n}"
-            )
+    # A claim and a situation can cite the same source at different decisions.
+    # Resolve pointers by the immutable evidence row, never by source alone.
     rows = db.execute(
-        """SELECT DISTINCT s.id,s.external_key,s.metadata,r.id,r.decision,r.decision_date
-       FROM content.card_version v JOIN content.evidence e ON e.situation=%s OR EXISTS (
-          SELECT FROM content.card_claim c WHERE c.checked_evidence=e.id AND
-          (c.card_version,c.revision)=(v.id,v.snapshot_revision))
-       JOIN content.source_revision s ON s.id=e.source_id
-       JOIN content.rights_revision r ON r.id=e.rights_id WHERE v.id=%s ORDER BY s.id,r.id""",
-        (sid, vid),
+        """
+      WITH links AS (
+        SELECT c.checked_evidence AS evidence_id, '/fields/claims/'||
+           (claim.pos-1)::text||'/evidence' AS pointer
+        FROM content.card_version v JOIN content.card_claim c
+          ON (c.card_version,c.revision)=(v.id,v.snapshot_revision)
+        JOIN content.draft_revision d ON (d.card_version,d.revision)=(v.id,v.snapshot_revision)
+        CROSS JOIN LATERAL jsonb_array_elements(d.fields->'claims') WITH ORDINALITY claim(x,pos)
+        WHERE v.id=%s AND (claim.x->>'number')::int=c.number
+        UNION ALL
+        SELECT id,'/situation/evidence/'||(row_number() OVER (ORDER BY id)-1)::text
+        FROM content.evidence WHERE situation=%s
+      )
+      SELECT s.id,s.external_key,s.metadata,r.id,r.decision,r.decision_date,
+          array_agg(l.pointer ORDER BY l.pointer)
+      FROM links l JOIN content.evidence e ON e.id=l.evidence_id
+      JOIN content.source_revision s ON s.id=e.source_id
+      JOIN content.rights_revision r ON r.id=e.rights_id
+      GROUP BY s.id,r.id ORDER BY s.id,r.id""",
+        (vid, sid),
     ).fetchall()
-    for src, key, metadata, rid, decision, day in rows:
+    for src, key, metadata, rid, decision, day, pointers in rows:
         if not metadata.get("url"):
             raise ApiError("storage_unavailable")
         item = {k: metadata[k] for k in ("citation", "url", "population", "limitations", "licence")}
@@ -111,7 +117,7 @@ def evidence(db: Connection, vid: UUID, fields: Obj) -> Obj:
             source_key=key,
             rights_revision=rid,
             current=current(db, src),
-            evidence_pointers=pointers[str(src)],
+            evidence_pointers=pointers,
             flag=decision["flag"],
             permitted_uses=decision.get("permitted_uses", []),
         )

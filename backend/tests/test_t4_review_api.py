@@ -95,6 +95,7 @@ def test_F07_AC02_AC03_AC21_author_publisher_boundaries():
             enabled=False,
             reason="fixture",
         )
+        assert publisher.post(acl, json=dict(change, enabled=True)).status_code == 403
         assert publisher.post(acl, json=change).json()["sequence"] == 1
         assert publisher.post(acl, json=change).status_code == 409
         assert publisher.get(acl).status_code == 200
@@ -263,3 +264,53 @@ def test_F07_AC03_AC04_asset_registry_and_review():
         approved = check_contract(reviewer.post(step, json=approve), "ReviewDetail")
         assert approved["summary"]["state"] == "approved"
         check_contract(author.get(base + "?kind=goal_template"), "ReviewList")
+
+
+def test_F07_AC01_staged_operations_match_contract_and_require_staff():
+    from fastapi.routing import APIRoute
+
+    from tests.test_health_contract import _contract
+    from tests.test_t4_staff_guards import services
+
+    svc, db = services()
+    app = staff_app(svc)
+    http = TestClient(app)
+    spec = _contract()["paths"]
+    actual = set()
+    for route in app.routes:
+        if not isinstance(route, APIRoute) or not route.path.startswith("/api/admin/"):
+            continue
+        for method in route.methods:
+            actual.add((route.path, method.lower()))
+            assert route.operation_id == spec[route.path][method.lower()]["operationId"]
+            path = route.path.format(version_id="bad", source_version_id="bad", request_id="bad")
+            assert http.request(method, path, content=b"{").status_code == 401
+            db.execute.assert_not_called()
+    assert actual == {
+        (path, verb)
+        for path, ops in spec.items()
+        if path.startswith("/api/admin/") and not path.startswith("/api/admin/imports")
+        for verb in ops
+        if verb in ("get", "post", "put")
+    }
+
+
+@pytest.mark.database
+def test_F07_AC21_source_cursor_expires_after_stop():
+    from tests.test_t4_split import published_set
+
+    with connect() as db:
+        a, _, src, allowed, _ = published_set(db)
+        author = client(db, a)
+        path = f"/api/admin/sources/{src}"
+        page = check_contract(author.get(path + "/uses?limit=1"), "SourceUses")
+        cursor = page["next_cursor"]
+        assert cursor
+        check_contract(
+            author.post(
+                path + "/restrictions",
+                json={"expected_rights_revision": str(allowed), "reason": "fixture"},
+            ),
+            "RightsStatus",
+        )
+        assert author.get(path + "/uses", params={"cursor": cursor}).status_code == 409
