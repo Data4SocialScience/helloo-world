@@ -288,3 +288,11 @@ def test_F07_AC19_recheck_requires_answer_and_app_role(monkeypatch):
     tx.execute.assert_not_called()
     tx.role = Role.APP
     assert check().status == "held"
+
+
+def test_F02_AC07_empty_list_cannot_clear_safety_exclusion():
+    card = sample("safety_critical")
+    rule = replace(
+        card.conditions[0], value_type="list", operator="in", value=("one", "two"), exclusion=True
+    )
+    assert decide(replace(card, conditions=(rule,)), {FACT: []}).status == "held"
