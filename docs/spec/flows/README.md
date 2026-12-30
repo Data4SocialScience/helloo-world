@@ -508,7 +508,7 @@ This is the stricter reading of R2. D14 asks whether to allow an exception; unti
 | K4 | Product clarify templates: which child, age check, add a child | `PRODUCT_COPY` bundle | Validated aliases and code-generated values only | Rules + call A | **Call D** | Exempt | Open prompt in the same commit | Unavailable |
 | K5 | Reviewed question for a held fact (`QUESTION_*`) | Reviewed registry (DR-02) | No | Rules + call A | **Call D** | Exempt | As K4 | Unavailable |
 | K6 | Model-proposed question | Model, accepted by the TD §5 question rule | No | Rules + call A | Call D | Call D | As K4 | Falls back to K5, else the K7 fixed question |
-| K7 | Reviewed general response (`FALLBACK_GENERAL`) with its fixed question | Reviewed bundle | No | Rules + call A completed | **Call D** | Exempt | Gap log; reply committed before send | Unavailable |
+| K7 | Reviewed general response (`FALLBACK_GENERAL`), with its fixed question only when F03-S09 permits. A reviewed held question replaces the fixed question under K5. The reviewed question-free version is used when no offer remains (30 Dec 2026) | Reviewed bundle | No | Rules + call A completed | **Call D** | Exempt | Gap log; reply committed before send | Unavailable |
 | K8 | Not-covered, out-of-cohort, out-of-scope and deferred-feature notices | Reviewed bundle | No | Rules + call A completed with no hit | **Call D** | Exempt | Gap log; reply committed before send | Unavailable |
 | K9 | Correction preview | `PRODUCT_COPY` template + stored old value + new value quoted verbatim from the message | **Yes, verbatim** | Rules + call A on the message | **Call D, always** | **Call D, always** — D37 does not cover text containing parent words | Proposal only | Unavailable; the correction stays available in Journey (F05) |
 | K10 | Safety route: tier responses, safety questions, country ask, context-lost prompt, adverse acknowledgement when sent on the safety route | Reviewed bundle + verified bundled contacts. Never model text | No | A rule hit, a completed call A, or a call D basis B finding | **Exempt (documented: TD §6; BP §7 "Availability")** | Exempt | SR-17 §6, steps 1 to 6 in order (raise the epoch and mark pending before delivery; §7 is step 5) | Cannot fail at runtime; a missing entry fails the build |
@@ -534,7 +534,7 @@ NEW. Extends TD §6 ("Logs … hold ids, never conversation text") to every fail
 NEW. `P_REPLY_DEADLINE_S` (10 s starting value, TD §5) is split into ordered budgets: admission (`P_ADMISSION_BUDGET_S`); input assessment, calls A and B in parallel (`P_INPUT_BUDGET_S`); context, eligibility and search; composition, call C (`P_COMPOSE_BUDGET_S`); and three **reserved** budgets — verification (`P_VERIFY_BUDGET_S`), one replacement including a second call D (`P_REPLACEMENT_BUDGET_S`), and commit with one retry (`P_COMMIT_BUDGET_S`).
 
 - A stage starts only if the time left covers its minimum plus every reserved budget after it.
-- Call C gets a timeout equal to the time left minus the reserves. If C cannot start, adaptation is dropped and the card's own reviewed text goes to call D (TD §5 "what may be skipped").
+- Call C gets a timeout equal to the time left minus the reserves. Under the D20 default, if C cannot start or ranking cannot finish in budget, return the unavailable response. Never substitute search order (30 Dec 2026).
 - If call D cannot fit, the unavailable response is sent.
 
 Why reserve: call D is never skipped and its failure means no reply, and a routine reply must commit before it is sent. Composing a reply that cannot be verified or saved wastes the parent's wait. Values are set by the first load test; only the 10 s total exists in the sources.
@@ -601,7 +601,7 @@ No value is invented. "None" means the sources give no starting value.
 | `P_ADMISSION_BUDGET_S`, `P_INPUT_BUDGET_S`, `P_COMPOSE_BUDGET_S`, `P_VERIFY_BUDGET_S`, `P_REPLACEMENT_BUDGET_S`, `P_COMMIT_BUDGET_S` | none | Load test (SR-22) |
 | `P_RULES_BUDGET_MS`, `P_SAFETY_LANE_DEADLINE_S` | none | Load test (SR-17) |
 | `P_PROCESSING_LEASE_S` | none; must be ≥ deadline + commit budget + margin | SR-17 |
-| `P_MAX_BODY_BYTES` | none | T1 |
+| `P_MAX_BODY_BYTES` | none | T9 |
 | `P_DRAIN_TIMEOUT_S` | none; required (SR-24); at least `P_PROCESSING_LEASE_S` plus the measured queue flush | D46; SR-24 |
 | `P_RETRY_CACHE_TTL_MIN` | 15 | D04 |
 | `P_SESSION_MEMORY_IDLE_MIN` | 30 | D13 |
