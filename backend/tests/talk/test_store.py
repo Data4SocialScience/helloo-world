@@ -260,14 +260,14 @@ def test_a_failed_commit_check_saves_no_advice(
     assert home.count("reply") == 0 and home.count("moment") == 0
 
 
-def test_a_message_deleted_in_flight_saves_no_advice(card: tuple[str, str]) -> None:
+def test_a_message_no_longer_there_saves_no_advice(card: tuple[str, str]) -> None:
+    """Only the deletion path may remove a message, so the commit is asked
+    for one this family does not hold."""
     home, records = Home(), store()
-    turn = home.turn()
-    opened = open_(records, turn)
-    with scoped(home.family) as tx:
-        tx.execute("DELETE FROM family.message")
-    assert commit(records, turn, opened, checked(turn, home, card)) == Removed()
-    assert home.count("reply") == 0
+    opened = open_(records, home.turn())
+    gone = home.turn()
+    assert commit(records, gone, opened, checked(gone, home, card)) == Removed()
+    assert home.count("reply") == 0 and home.count("moment") == 0
 
 
 def test_a_part_the_table_cannot_hold_saves_nothing_at_all(card: tuple[str, str]) -> None:
