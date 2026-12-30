@@ -207,14 +207,15 @@ def resolve_prompt_reply(
     stands_to = now if message.strip() else open_prompt.asked_at
     overtaken = open_prompt.asked_at <= latest_words_before
 
+    # A question stamped later than this turn comes from a wrong clock.
+    from_the_future = open_prompt.asked_at > now
+
     def stale(option: PromptOption) -> bool:
-        """A safe answer to a question put before the parent's newer words."""
-        return (
-            overtaken
-            and fact_spec is not None
-            and fact_spec.is_safety_critical
-            and not fact_spec.value_raises_concern(option.value)
-        )
+        """An answer not to be taken. A safety "yes" always counts as a concern."""
+        is_safety = fact_spec is not None and fact_spec.is_safety_critical
+        if fact_spec is not None and is_safety and fact_spec.value_raises_concern(option.value):
+            return False
+        return from_the_future or (overtaken and is_safety)
 
     options_by_code = {opt.code: opt for opt in open_prompt.options}
     q_ver = open_prompt.question_version_id or open_prompt.prompt_id
@@ -227,6 +228,12 @@ def resolve_prompt_reply(
                 fact_key=open_prompt.fact_key,
             )
         if tap.option_code == "declined":
+            if from_the_future:
+                return PromptResolution(
+                    status="stale_question",
+                    prompt_id=open_prompt.prompt_id,
+                    fact_key=open_prompt.fact_key,
+                )
             return PromptResolution(
                 status="declined",
                 prompt_id=open_prompt.prompt_id,
@@ -279,6 +286,12 @@ def resolve_prompt_reply(
     )
 
     if free_text_proposal.attachment == "declines":
+        if from_the_future:
+            return PromptResolution(
+                status="stale_question",
+                prompt_id=open_prompt.prompt_id,
+                fact_key=open_prompt.fact_key,
+            )
         if (
             verified_span is not None
             and not has_clipped_negation(message, verified_span)
