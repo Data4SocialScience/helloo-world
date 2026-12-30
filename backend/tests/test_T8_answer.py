@@ -528,3 +528,13 @@ def test_reader_runs_outside_event_loop():
         return req.scope
 
     assert isinstance(asyncio.run(answer(replace(req, current_scope=current))), Draft)
+
+
+def test_context_signal_survives_unavailable_router():
+    def broken(*args):
+        raise RuntimeError("fixture")
+
+    result = asyncio.run(answer(replace(example(needs=True), route=broken)))
+    assert isinstance(result, SafetyHandoff)
+    assert result.route == "needs_context"
+    assert asyncio.run(answer(replace(example(), route=broken))) == Unavailable("route_unavailable")

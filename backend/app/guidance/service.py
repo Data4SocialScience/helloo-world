@@ -175,7 +175,10 @@ async def _answer(request: AnswerRequest, candidate: tuple[str, bytes] | None) -
         verdict = result.outputs[Task.VERIFY_REPLY]
         if not isinstance(safety, SafetyAssessment) or not isinstance(verdict, Verification):
             return Unavailable("invalid_output")
-        route = request.route(safety, verdict, request.message)
+        try:
+            route = request.route(safety, verdict, request.message)
+        except Exception:  # noqa: BLE001 - preserve D's explicit context signal on router failure
+            route = "unavailable"
         if route == "hit":
             return SafetyHandoff("hit", safety, verdict)
         if safety.needs_context or route == "needs_context":
