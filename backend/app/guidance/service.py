@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from contextlib import AbstractContextManager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Literal, Protocol
 
 from app.llm.budget import ReplyBudget
@@ -34,6 +34,7 @@ class AnswerRequest:
     ]
     general: str
     plans_available: bool
+    current_scope: Callable[[], Request]
     context: tuple[tuple[str, int], ...] = ()
 
 
@@ -117,7 +118,14 @@ async def answer(request: AnswerRequest) -> Outcome:
         if isinstance(draft, Unavailable):
             return draft
         ids = frozenset(claim for b in draft.blocks for claim in b.claim_ids)
-        lists = replace(request.lists, claim_ids=ids, card_ids=frozenset(v for v, _ in draft.cards))
+        lists = ClosedLists(
+            tiers=request.lists.tiers,
+            rule_ids=request.lists.rule_ids,
+            trigger_codes=request.lists.trigger_codes,
+            resolution_options=request.lists.resolution_options,
+            claim_ids=ids,
+            card_ids=frozenset(v for v, _ in draft.cards),
+        )
         data = {
             "message": request.message,
             "safety_turns": list(request.safety_turns),
@@ -145,9 +153,12 @@ async def answer(request: AnswerRequest) -> Outcome:
             return SafetyHandoff(safety, verdict)
         if route != "clear" or safety.needs_context or not verdict.passed or verdict.findings:
             return Unavailable("output_rejected")
+        current = request.current_scope()
+        if current != request.scope or not valid_scope(current):
+            return Unavailable("context_changed")
         if draft.selection:
             with request.reader() as reader:
-                status = recheck(draft.selection, request.scope, reader)
+                status = recheck(draft.selection, current, reader)
             if status != "current":
                 return Unavailable(status)
         if request.budget.time_left() <= request.limits.commit_s:

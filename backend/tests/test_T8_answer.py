@@ -58,6 +58,7 @@ def example(tier="clear", passed=True):
         lambda safety, verification, message: safety.tier,
         LABEL,
         False,
+        lambda: scope,
     )
 
 
@@ -135,13 +136,22 @@ def test_concern_from_older_revision(monkeypatch):
 
 
 @pytest.mark.database
-def test_database_card():
+def test_database_card(monkeypatch):
     from app.content.reads import read_card
     from app.guidance.gate import prepare, recheck
     from app.records import FamilyScope, Role, family_transaction
+    from tests import test_t4_fixes
     from tests.t2_support import REVISION_EXPIRY, connect
     from tests.test_t4_fixes import ready
 
+    original_save = test_t4_fixes.save
+
+    def marked_save(db, version, fields):
+        fields["disclosure"] = LABEL
+        fields["claims"][0]["wording"] = LABEL
+        original_save(db, version, fields)
+
+    monkeypatch.setattr(test_t4_fixes, "save", marked_save)
     with connect() as db:
         family = FamilyScope(uuid4())
         version, *_ = ready(db)
@@ -165,6 +175,7 @@ def test_database_card():
         req = replace(
             example(),
             scope=replace(scope, allow_placeholders=True),
+            current_scope=lambda: replace(scope, allow_placeholders=True),
             reader=fresh,
             candidate=(str(version), current.reviewed_hash),
         )
@@ -196,3 +207,11 @@ def test_source_links_and_typed_port():
 
 def test_rejected_finding():
     assert asyncio.run(answer(example(passed=False))) == Unavailable("output_rejected")
+
+
+@pytest.mark.parametrize("candidate", [None, ("v", card.digest)])
+def test_new_turn_during_output_check(candidate):
+    req = example()
+    changed = replace(req.scope, turn="later")
+    result = asyncio.run(answer(replace(req, candidate=candidate, current_scope=lambda: changed)))
+    assert result == Unavailable("context_changed")

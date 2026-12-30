@@ -1,7 +1,7 @@
 """Short-lived adapter for a single T4 general variant in a family transaction."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
 from uuid import UUID
@@ -93,11 +93,18 @@ class ContentReader:
             raise InvalidRegistry
         for definition in definitions.values():
             item = self.understanding.state_for(scope, definition)
-            if definition.key in concerns:
-                item = replace(item, concern=True)
-            if isinstance(item.value, list):
-                item = replace(item, value=tuple(item.value))
-            evidence.append(item)
+            value = tuple(item.value) if isinstance(item.value, list) else item.value
+            evidence.append(
+                Evidence(
+                    item.scope,
+                    item.revision,
+                    item.question,
+                    value,
+                    item.origin,
+                    item.standing,
+                    True if definition.key in concerns else item.concern,
+                )
+            )
         return Snapshot(
             scope,
             assembly(candidate, tuple(bindings)),
