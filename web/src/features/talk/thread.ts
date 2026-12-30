@@ -49,8 +49,14 @@ export interface Item {
   code: string | null;
   /** How often the server could not be reached for it. */
   unreached: number;
-  /** Folded when the conversation was opened: read before. */
+  /** Folded when Talk was opened again: read before. */
   readBefore: boolean;
+  /** Its answer has been on the screen while the parent could look. */
+  seen: boolean;
+  /** How often the server has said to ask again. */
+  asked: number;
+  /** Sent again in a new conversation once. */
+  restarted: boolean;
   /** Held back after help that could not name the family. */
   heldBack: boolean;
   /** Only this screen has it so far. */
@@ -64,6 +70,8 @@ export interface State {
   conversationId: string | null;
   /** Saving is off: Talk has stopped. */
   paused: boolean;
+  /** When the screen was last put away, or null while it is in front. */
+  hiddenAt: number | null;
 }
 
 export interface ReadTurn {
@@ -98,6 +106,9 @@ export type TalkEvent =
   | { type: "retry"; id: string }
   | { type: "cancel"; id: string }
   | { type: "online" }
+  /** The screen was put away, or brought back. */
+  | { type: "hidden"; now: number }
+  | { type: "shown"; now: number }
   | { type: "mark"; mark: Mark | null }
   | {
       type: "read";
@@ -112,7 +123,13 @@ export type Command =
   /** Read the conversation again. */
   | { type: "read"; delayMs: number };
 
-export const empty: State = { items: [], highest: null, conversationId: null, paused: false };
+export const empty: State = {
+  items: [],
+  highest: null,
+  conversationId: null,
+  paused: false,
+  hiddenAt: null,
+};
 
 export const MAX_CHARS = 4000;
 /** An exchange read longer ago than this is folded when Talk is opened again. */
@@ -120,6 +137,10 @@ export const FOLD_AFTER_MS = 30 * 60_000;
 const RETRY_MS = 2000;
 const BUSY_MS = 1000;
 const READ_AGAIN_MS = 2000;
+/** Then the parent is told there is no answer yet, and may try again. */
+const MAX_ASKS = 15;
+/** Refusals after which the same words would never be accepted. */
+const NEVER = ["invalid_input", "id_reused", "not_found"];
 
 /** Counted as the server counts: Unicode code points. */
 export const canSend = (text: string) => text.trim() !== "" && Array.from(text).length <= MAX_CHARS;
@@ -159,9 +180,12 @@ export function folded(state: State, item: Item): Fold | null {
 
 /** Words the server has not answered: all that is worth keeping on the device. */
 export const unsent = (state: State) =>
-  state.items
-    .filter((item) => item.local && item.phase !== "answered" && item.phase !== "refused")
-    .flatMap(({ id, text, childId }) => (text === null ? [] : [{ id, text, childId }]));
+  state.paused
+    ? []
+    : state.items
+        .filter((item) => item.local && item.phase !== "answered")
+        .filter((item) => !NEVER.includes(item.code ?? ""))
+        .flatMap(({ id, text, childId }) => (text === null ? [] : [{ id, text, childId }]));
 
 const blank = {
   reply: null,
@@ -169,6 +193,9 @@ const blank = {
   code: null,
   unreached: 0,
   readBefore: false,
+  seen: false,
+  asked: 0,
+  restarted: false,
   heldBack: false,
 };
 
@@ -179,16 +206,28 @@ const change = (state: State, id: string, changes: Partial<Item>): State => ({
   items: state.items.map((item) => (item.id === id ? { ...item, ...changes } : item)),
 });
 
-/** When an earlier message is settled, the first one waiting for it goes. */
-function release(state: State): [State, Command[]] {
-  const waiting = state.items.find((item) => item.phase === "queued");
-  if (!waiting) {
-    return [state, []];
+const helped = (item: Item | undefined) => item?.reply?.kind === "safety";
+
+/**
+ * After any step: a message waiting for an earlier one goes as soon as none is
+ * on its way, however the earlier one ended. With saving off nothing is sent.
+ */
+export function step(state: State, event: TalkEvent): [State, Command[]] {
+  const [next, commands] = apply(state, event);
+  if (next.paused) {
+    return [next, []]; // nothing is sent or read while Talk is stopped
   }
-  return [change(state, waiting.id, { phase: "sending" }), [send(waiting.id)]];
+  const waiting = next.items.find((item) => item.phase === "queued");
+  const onItsWay = next.items.some(
+    (item) => item.phase === "sending" || item.phase === "answering",
+  );
+  if (!waiting || onItsWay) {
+    return [next, commands];
+  }
+  return [change(next, waiting.id, { phase: "sending" }), [...commands, send(waiting.id)]];
 }
 
-export function step(state: State, event: TalkEvent): [State, Command[]] {
+function apply(state: State, event: TalkEvent): [State, Command[]] {
   switch (event.type) {
     case "write": {
       if (state.items.some((item) => item.id === event.id)) {
@@ -200,12 +239,21 @@ export function step(state: State, event: TalkEvent): [State, Command[]] {
     }
     case "mark":
       return [{ ...state, highest: highest(state.highest, event.mark) }, []];
+    case "hidden":
+      return [{ ...state, hiddenAt: state.hiddenAt ?? event.now }, []];
+    case "shown":
+      return shown(state, event.now);
     case "online": {
-      const waiting = state.items.filter((item) => item.phase === "not_sent");
+      // Words that never left go by themselves; those held for a reason wait
+      // for the parent.
+      const due = (item: Item) => item.phase === "not_sent" && item.code === null;
       const items = state.items.map((item) =>
-        item.phase === "not_sent" ? { ...item, phase: "sending" as const } : item,
+        due(item) ? { ...item, phase: "sending" as const } : item,
       );
-      return [{ ...state, items }, waiting.map((item) => send(item.id))];
+      return [
+        { ...state, items },
+        [...state.items.filter(due).map((item) => send(item.id)), { type: "read", delayMs: 0 }],
+      ];
     }
     case "cancel":
       return [
@@ -217,19 +265,31 @@ export function step(state: State, event: TalkEvent): [State, Command[]] {
       ];
     case "retry": {
       const found = state.items.find((item) => item.id === event.id);
-      if (!found || found.text === null) {
+      if (!found || found.text === null || helped(found)) {
         return [state, []];
       }
-      return [
-        change(state, event.id, { phase: "sending", notice: null, code: null, unreached: 0 }),
-        [send(event.id)],
-      ];
+      const fresh = { notice: null, code: null, unreached: 0, asked: 0, heldBack: false };
+      return [change(state, event.id, { phase: "sending", ...fresh }), [send(event.id)]];
     }
     case "read":
       return read(state, event);
     default:
       return settle(state, event);
   }
+}
+
+/**
+ * The screen is in front again. After 30 minutes away it counts as opened
+ * again: what had been seen is folded. Nothing folds while it is being read.
+ */
+function shown(state: State, now: number): [State, Command[]] {
+  const reopened = state.hiddenAt !== null && now - state.hiddenAt >= FOLD_AFTER_MS;
+  const items = state.items.map((item) =>
+    item.reply === null
+      ? item
+      : { ...item, readBefore: item.readBefore || (reopened && item.seen), seen: true },
+  );
+  return [{ ...state, items, hiddenAt: null }, [{ type: "read", delayMs: 0 }]];
 }
 
 /** What a request for one message came to. */
@@ -246,27 +306,33 @@ function settle(
     const unnamed = event.reply.kind === "safety" && event.mark === null;
     const items = state.items.map((one) => {
       if (one.id === event.id) {
-        return {
-          ...one,
-          phase: "answered" as const,
-          reply: event.reply,
-          notice: null,
-          code: null,
-        };
+        // Urgent help is never replaced by anything that arrives later.
+        const reply = helped(one) && event.reply.kind !== "safety" ? one.reply : event.reply;
+        const seen = state.hiddenAt === null;
+        return { ...one, phase: "answered" as const, reply, seen, notice: null, code: null };
       }
       return unnamed ? { ...one, heldBack: true } : one;
     });
-    return release({
-      ...state,
-      items,
-      highest: highest(state.highest, event.mark),
-      conversationId: event.conversationId ?? state.conversationId,
-    });
+    return [
+      {
+        ...state,
+        items,
+        highest: highest(state.highest, event.mark),
+        conversationId: event.conversationId ?? state.conversationId,
+      },
+      [],
+    ];
+  }
+  if (helped(item)) {
+    return [state, []];
   }
   if (event.type === "unreached") {
+    if (state.paused) {
+      return [{ ...state, items: state.items.filter((one) => one.id !== item.id) }, []];
+    }
     const unreached = item.unreached + 1;
     if (event.offline) {
-      return [change(state, item.id, { phase: "not_sent", unreached }), []];
+      return [change(state, item.id, { phase: "not_sent", unreached, code: null }), []];
     }
     if (unreached === 1) {
       return [change(state, item.id, { unreached }), [send(item.id, RETRY_MS)]];
@@ -284,33 +350,58 @@ function refuse(
   const { code, reason, retryAfter } = event;
   const wait = retryAfter === undefined ? BUSY_MS : retryAfter * 1000;
   const failed = { notice: event.message, code };
-  if (code === "in_progress") {
-    if (reason !== "other_message") {
-      return [state, [send(item.id, wait)]];
-    }
-    const earlier = state.items.some((one) => one.id !== item.id && one.phase === "sending");
-    return earlier
-      ? [change(state, item.id, { phase: "queued", ...failed }), []]
-      : [state, [send(item.id, wait)]];
-  }
   if (code === "not_allowed" && reason !== undefined) {
-    // Saving is off or agreement is missing: the words are dropped, never
-    // sent later (SR-05).
-    const items = state.items.filter((one) => one.phase === "answered");
+    // Saving is off or agreement is missing: words not already on their way
+    // are dropped, never sent later (SR-05). One on its way may still bring
+    // help.
+    const items = state.items.filter(
+      (one) => one.phase === "answered" || (one.phase === "sending" && one.id !== item.id),
+    );
     return [{ ...state, items, paused: true }, []];
   }
+  if (state.paused) {
+    return [{ ...state, items: state.items.filter((one) => one.id !== item.id) }, []];
+  }
+  if (code === "in_progress") {
+    const earlier = state.items.some((one) => one.id !== item.id && one.phase === "sending");
+    if (reason === "other_message" && earlier) {
+      return [change(state, item.id, { phase: "queued", ...failed }), []];
+    }
+    const asked = item.asked + 1;
+    if (asked > MAX_ASKS) {
+      return [change(state, item.id, { phase: "no_answer", asked, ...failed }), []];
+    }
+    return [change(state, item.id, { asked }), [send(item.id, wait)]];
+  }
+  if (code === "not_found" && state.conversationId !== null && !item.restarted) {
+    // The conversation it named is gone: the words go into a new one, once.
+    const next = change(state, item.id, { restarted: true });
+    return [{ ...next, conversationId: null }, [send(item.id)]];
+  }
+  if (code === "not_signed_in" || code === "rate_limited") {
+    // Nothing goes by itself; every waiting message is shown as not sent.
+    const items = state.items.map((one) =>
+      one.id === item.id || one.phase === "queued"
+        ? { ...one, phase: "not_sent" as const, ...failed }
+        : one,
+    );
+    return [{ ...state, items }, []];
+  }
   const phase: Phase = /unavailable$/.test(code) ? "no_answer" : "refused";
-  return release(change(state, item.id, { phase, ...failed }));
+  return [change(state, item.id, { phase, ...failed }), []];
 }
 
 function read(state: State, event: Extract<TalkEvent, { type: "read" }>): [State, Command[]] {
   const already = new Map(state.items.map((item) => [item.id, item]));
   const items: Item[] = event.turns.map((turn) => {
-    const shown = already.get(turn.id);
+    const shownBefore = already.get(turn.id);
+    if (shownBefore && helped(shownBefore) && turn.reply?.kind !== "safety") {
+      return shownBefore;
+    }
     // Folding is decided when something first appears, never under the
     // parent's eyes.
-    const readBefore = shown
-      ? shown.readBefore
+    const readBefore = shownBefore
+      ? shownBefore.readBefore
       : turn.reply !== null &&
         turn.deliveredAt !== null &&
         (turn.reply.kind === "safety" || event.now - turn.deliveredAt > FOLD_AFTER_MS);
@@ -328,7 +419,8 @@ function read(state: State, event: Extract<TalkEvent, { type: "read" }>): [State
       phase,
       reply: turn.reply,
       readBefore,
-      heldBack: shown?.heldBack ?? false,
+      seen: shownBefore?.seen === true || (turn.reply !== null && state.hiddenAt === null),
+      heldBack: shownBefore?.heldBack ?? false,
       local: false,
     };
   });

@@ -126,7 +126,10 @@ describe("when it does not go well", () => {
   it("keeps words that never left, and sends them when the signal returns", () => {
     expect(item(run(write("a"), lost("a", true)).state, "a").phase).toBe("not_sent");
     const back = run(write("a"), lost("a", true), { type: "online" });
-    expect(back.commands).toEqual([{ type: "send", id: "a", delayMs: 0 }]);
+    expect(back.commands).toEqual([
+      { type: "send", id: "a", delayMs: 0 },
+      { type: "read", delayMs: 0 },
+    ]);
     expect(item(back.state, "a").phase).toBe("sending");
   });
 
@@ -182,7 +185,7 @@ describe("when it does not go well", () => {
     expect(again.commands).toEqual([{ type: "send", id: "a", delayMs: 0 }]);
   });
 
-  it.each(["invalid_input", "rate_limited", "id_reused", "not_found"])(
+  it.each(["invalid_input", "id_reused", "not_found"])(
     "shows %s and sends nothing by itself",
     (code) => {
       const { state, commands } = run(write("a"), refused("a", code));
@@ -193,7 +196,7 @@ describe("when it does not go well", () => {
 
   it("never sends by itself after the sign-in ended", () => {
     const { commands } = run(write("a"), refused("a", "not_signed_in"), { type: "online" });
-    expect(commands).toEqual([]);
+    expect(commands.filter((one) => one.type === "send")).toEqual([]);
   });
 
   it("throws away unsent words when saving is off, so nothing goes later", () => {
@@ -206,7 +209,8 @@ describe("when it does not go well", () => {
       { type: "online" },
     );
     expect(state.paused).toBe(true);
-    expect(state.items.map((one) => one.id)).toEqual(["a"]);
+    // The one already on its way stays: it may still bring help.
+    expect(state.items.map((one) => one.id)).toEqual(["a", "c"]);
     expect(unsent(state)).toEqual([]);
     expect(commands).toEqual([]);
   });
@@ -363,5 +367,162 @@ describe("reading the conversation again", () => {
   it("takes the server's answer for a message this screen was still sending", () => {
     const { state } = run(write("a"), read(turn("a", { deliveredAt: null })));
     expect(item(state, "a")).toMatchObject({ phase: "answered" });
+  });
+});
+
+const READ_TURN = (id: string, changes: Partial<ReadTurn> = {}): ReadTurn => ({
+  id,
+  text: "words",
+  childId: null,
+  receivedAt: NOW,
+  state: "answered",
+  deliveredAt: null,
+  reply: advice(),
+  ...changes,
+});
+const readAgain = (turns: ReadTurn[], safetyMark = mark("0")): TalkEvent => ({
+  type: "read",
+  turns,
+  mark: safetyMark,
+  conversationId: "c",
+  now: NOW,
+});
+const gotHelp = [write("a"), answered("a", help, mark("1"))];
+
+describe("urgent help never leaves the screen", () => {
+  it.each([
+    ["a read that has no reply for it", readAgain([READ_TURN("a", { state: "not_answered", reply: null })])],
+    ["a read that shows advice for it", readAgain([READ_TURN("a")])],
+    ["late advice for the same message", answered("a", advice())],
+    ["a late failure", refused("a", "model_unavailable")],
+    ["a lost connection", lost("a")],
+    ["a read without it", readAgain([])],
+    ["saving being off for another message", refused("b", "not_allowed", { reason: "storage_off" })],
+  ])("stays through %s", (_name, later) => {
+    const { state } = run(...gotHelp, write("b"), later);
+    expect(item(state, "a")).toMatchObject({ phase: "answered", reply: help });
+  });
+
+  it("appears for a message still on its way when saving turns out to be off", () => {
+    const { state } = run(
+      write("a"),
+      write("b"),
+      refused("b", "not_allowed", { reason: "storage_off" }),
+      answered("a", help, mark("1")),
+    );
+    expect(item(state, "a").reply).toEqual(help);
+  });
+
+  it("never sends words again once saving is off", () => {
+    const { state, commands } = run(
+      write("a"),
+      write("b"),
+      refused("b", "not_allowed", { reason: "storage_off" }),
+      lost("a"),
+    );
+    expect(commands).toEqual([]);
+    expect(state.items).toEqual([]);
+  });
+});
+
+describe("a waiting message is always sent or shown as not sent", () => {
+  const waiting = [
+    write("a"),
+    write("b"),
+    refused("b", "in_progress", { reason: "other_message" }),
+  ];
+
+  it.each<[string, TalkEvent[]]>([
+    ["the earlier one is lost twice", [lost("a"), lost("a")]],
+    ["the earlier one never left", [lost("a", true)]],
+    ["the earlier one cannot be answered", [refused("a", "model_unavailable")]],
+    ["the earlier one is refused", [refused("a", "invalid_input")]],
+    ["a read settles the earlier one", [readAgain([READ_TURN("a")])]],
+  ])("is sent when %s", (_name, events) => {
+    const { state, commands } = run(...waiting, ...events);
+    expect(commands).toContainEqual({ type: "send", id: "b", delayMs: 0 });
+    expect(item(state, "b").phase).toBe("sending");
+  });
+
+  it.each(["not_signed_in", "rate_limited"])(
+    "is kept and shown as not sent after %s",
+    (code) => {
+      const { state, commands } = run(...waiting, refused("a", code), { type: "online" });
+      expect(commands.filter((one) => one.type === "send")).toEqual([]);
+      expect(state.items.map((one) => one.phase)).toEqual(["not_sent", "not_sent"]);
+      expect(unsent(state).map((one) => one.id)).toEqual(["a", "b"]);
+      const again = run(...waiting, refused("a", code), { type: "retry", id: "a" });
+      expect(again.commands).toEqual([{ type: "send", id: "a", delayMs: 0 }]);
+    },
+  );
+
+  it("only cancels a message that is still waiting", () => {
+    const { state } = run(write("a"), answered("a", advice()), { type: "cancel", id: "a" });
+    expect(state.items.map((one) => one.id)).toEqual(["a"]);
+  });
+
+  it("stops asking about the same message and says there is no answer", () => {
+    const busy = refused("a", "in_progress", { reason: "same_message" });
+    const { state, commands } = run(write("a"), ...Array.from({ length: 16 }, () => busy));
+    expect(commands).toEqual([]);
+    expect(item(state, "a").phase).toBe("no_answer");
+  });
+
+  it("starts a new conversation once when the one it named is not there", () => {
+    const events = [write("a"), answered("a", advice()), write("b"), refused("b", "not_found")];
+    const first = run(...events);
+    expect(first.state.conversationId).toBeNull();
+    expect(first.commands).toEqual([{ type: "send", id: "b", delayMs: 0 }]);
+    const second = run(...events, refused("b", "not_found"));
+    expect(second.commands).toEqual([]);
+    expect(item(second.state, "b").phase).toBe("refused");
+    expect(unsent(second.state)).toEqual([]);
+  });
+});
+
+describe("a phone picked up again", () => {
+  const away = (ms: number): TalkEvent[] => [
+    { type: "hidden", now: NOW },
+    { type: "shown", now: NOW + ms },
+  ];
+  const read = [write("a"), answered("a", advice()), write("b"), answered("b", help, mark("0"))];
+
+  it("folds what was read, after 30 minutes away, and reads again", () => {
+    const { state, commands } = run(...read, ...away(30 * MINUTE));
+    expect(state.items.map((one) => folded(state, one))).toEqual(["earlier", "earlier"]);
+    expect(commands).toEqual([{ type: "read", delayMs: 0 }]);
+  });
+
+  it("folds nothing after a shorter break", () => {
+    const { state } = run(...read, ...away(29 * MINUTE));
+    expect(state.items.map((one) => folded(state, one))).toEqual([null, null]);
+  });
+
+  it("shows open what arrived while nobody was looking", () => {
+    const { state } = run(
+      write("a"),
+      { type: "hidden", now: NOW },
+      answered("a", help, mark("1")),
+      { type: "shown", now: NOW + 90 * MINUTE },
+    );
+    expect(folded(state, item(state, "a"))).toBeNull();
+  });
+});
+
+describe("marks and holding back after a read", () => {
+  it("folds older advice on the mark a read brings (F02-AC79)", () => {
+    const { state } = run(write("a"), answered("a", advice()), readAgain([], mark("3")));
+    expect(folded(state, item(state, "a"))).toBe("written_before");
+  });
+
+  it("keeps an answer held back when it is read again", () => {
+    const { state } = run(
+      write("a"),
+      answered("a", advice()),
+      write("b"),
+      { type: "answered", id: "b", reply: help, mark: null, conversationId: null },
+      readAgain([READ_TURN("a")]),
+    );
+    expect(folded(state, item(state, "a"))).toBe("written_before");
   });
 });
