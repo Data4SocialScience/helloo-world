@@ -399,7 +399,7 @@ def test_slice_one_has_no_application_importers():
                 }, path
 
 
-def test_F03_AC13_rules_failure_alert(caplog):
+def test_F03_AC13_rules_failure_alert(capsys):
     def broken(text):
         raise ValueError("CANARY")
 
@@ -411,5 +411,6 @@ def test_F03_AC13_rules_failure_alert(caplog):
 
     obj = replace(front(Scope(None)), rules=broken)
     asyncio.run(handle(obj, b"X", send, forbidden, forbidden))
-    assert "safety_rules_failed" in caplog.text
-    assert "CANARY" not in caplog.text
+    captured = capsys.readouterr().err
+    assert "safety_rules_failed" in captured
+    assert "CANARY" not in captured
