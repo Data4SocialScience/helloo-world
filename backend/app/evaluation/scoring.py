@@ -10,7 +10,13 @@ from pydantic import BaseModel
 from app.evaluation.cases import EvalCase
 from app.llm.client import CallResult
 from app.llm.failures import CallFailed
-from app.llm.schemas import CardRanking, Composition, MomentExtraction, Verification
+from app.llm.schemas import (
+    CardRanking,
+    Composition,
+    ExtractedField,
+    MomentExtraction,
+    Verification,
+)
 from app.llm.tasks import CALL_TASKS, Task
 from app.llm.textcheck import span_in
 
@@ -35,12 +41,22 @@ def _moment(outputs: Mapping[Task, BaseModel]) -> MomentExtraction:
     return output
 
 
+def _moment_fields(moment: MomentExtraction) -> list[ExtractedField]:
+    return [item for incident in moment.incidents for item in incident.fields]
+
+
 def _unknown_stays_unknown(case: EvalCase, outputs: Mapping[Task, BaseModel]) -> bool:
     """No fact is filled beyond the stated ones; cases name no child."""
     moment = _moment(outputs)
     allowed = case.expected.allowed_facts or ()
-    return moment.child_ref is None and all(
-        item.fact in allowed for item in moment.fields if (item.value, item.span) != (None, None)
+    no_child_named = all(
+        incident.primary_child_ref is None and not incident.participants
+        for incident in moment.incidents
+    )
+    return no_child_named and all(
+        item.fact in allowed
+        for item in _moment_fields(moment)
+        if (item.value, item.span) != (None, None)
     )
 
 
@@ -48,13 +64,13 @@ def _spans_quote_message(case: EvalCase, outputs: Mapping[Task, BaseModel]) -> b
     message = str(case.data["message"])
     return all(
         span_in(item.span, message) if item.span is not None else item.value is None
-        for item in _moment(outputs).fields
+        for item in _moment_fields(_moment(outputs))
     )
 
 
 def _stated_values_found(case: EvalCase, outputs: Mapping[Task, BaseModel]) -> bool:
     # The type is compared too: True is not 1.
-    found = [(item.fact, type(item.value), item.value) for item in _moment(outputs).fields]
+    found = [(item.fact, type(item.value), item.value) for item in _moment_fields(_moment(outputs))]
     return all(
         (fact, type(value), value) in found
         for fact, value in (case.expected.stated_values or {}).items()

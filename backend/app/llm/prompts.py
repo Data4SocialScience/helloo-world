@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 
-from app.llm.schemas import SCHEMA_VERSION
+from app.llm.schemas import TASK_SCHEMA_VERSIONS
 from app.llm.tasks import Task
 
 # The repository's prompts directory. It is not in the production image yet.
@@ -104,7 +104,7 @@ def load_prompts(root: Path, *, allow_placeholders: bool) -> PromptRegistry:
     if set(latest) != set(Task):
         raise PromptError("a task has no prompt")
     for prompt in latest.values():
-        if prompt.schema_version != SCHEMA_VERSION:
+        if prompt.schema_version != TASK_SCHEMA_VERSIONS[prompt.task]:
             raise PromptError(f"prompt is for another output schema: {prompt.task}")
         placeholder = prompt.status != _REVIEWED or any(m in prompt.body for m in _MARKERS)
         if placeholder and not allow_placeholders:

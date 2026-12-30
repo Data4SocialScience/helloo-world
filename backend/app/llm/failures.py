@@ -32,6 +32,8 @@ CALL_SAFE_FAILURE: Mapping[Call, SafeFailure] = MappingProxyType(
     {
         Call.A: SafeFailure.X03,
         Call.B: SafeFailure.X04,
+        Call.B_FAST: SafeFailure.X04,
+        Call.TAGS: SafeFailure.X04,
         Call.C: SafeFailure.X06,
         Call.D: SafeFailure.X08,
     }

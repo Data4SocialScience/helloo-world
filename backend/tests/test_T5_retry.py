@@ -29,7 +29,6 @@ from tests.t5_support import (
 )
 
 BAD = Raw("not json")
-INTENT = Task.CLASSIFY_INTENT
 
 
 def test_T5_03_D35_one_retry_then_success() -> None:
@@ -53,22 +52,22 @@ def test_T5_03_D35_second_failure_ends_the_call() -> None:
 
 
 def test_T5_03_D35_one_retry_per_reply_first_come() -> None:
-    fake = fake_for(Call.B)
-    fake.script(INTENT, BAD, ANSWERS[INTENT])
-    fake.script(Task.SAFETY_ASSESS, BAD, ANSWERS[Task.SAFETY_ASSESS])
+    fake = fake_for(Call.D)
+    fake.script(Task.SAFETY_ASSESS, BAD, ANSWERS[Task.SAFETY_ASSESS], BAD)
+    fake.script(Task.VERIFY_REPLY, ANSWERS[Task.VERIFY_REPLY])
     client = client_for(fake)
     budget = ReplyBudget(30.0)
-    first = run(client, Call.B, budget=budget)
-    later = run(client, Call.A, budget=budget)
+    first = run(client, Call.A, budget=budget)
+    later = run(client, Call.D, budget=budget)
     assert isinstance(first, CallResult) and first.attempts == 2
     assert isinstance(later, CallFailed)
     assert later.reason is FailureReason.BUDGET_EXHAUSTED
-    assert later.safe_failure is SafeFailure.X03
+    assert later.safe_failure is SafeFailure.X08
     assert len(fake.requests) == 3
 
 
 def test_T5_03_D35_calls_in_parallel_share_the_one_retry() -> None:
-    fake = fake_for(Call.B, classify_intent=BAD)
+    fake = fake_for(Call.D, verify_reply=BAD)
     fake.script(Task.SAFETY_ASSESS, BAD)
     client = client_for(fake)
     budget = ReplyBudget(30.0)
@@ -76,7 +75,7 @@ def test_T5_03_D35_calls_in_parallel_share_the_one_retry() -> None:
     async def both() -> list[object]:
         return list(
             await asyncio.gather(
-                arun(client, Call.A, budget=budget), arun(client, Call.B, budget=budget)
+                arun(client, Call.A, budget=budget), arun(client, Call.D, budget=budget)
             )
         )
 
@@ -95,8 +94,7 @@ def test_T5_03_D35_a_new_reply_has_a_new_retry() -> None:
 
 
 def test_T5_03_D35_policy_is_in_one_place(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert budget_module.RETRY_CALLS == frozenset(Call)
-    monkeypatch.setattr(budget_module, "RETRY_CALLS", frozenset({Call.A, Call.D}))
+    assert budget_module.RETRY_CALLS == frozenset({Call.A, Call.D})
     fake = fake_for(Call.B, classify_intent=BAD)
     fake.script(Task.SAFETY_ASSESS, BAD, ANSWERS[Task.SAFETY_ASSESS])
     client = client_for(fake)
@@ -106,6 +104,13 @@ def test_T5_03_D35_policy_is_in_one_place(monkeypatch: pytest.MonkeyPatch) -> No
     assert len(fake.requests) == 1 and not budget.retry_used
     a = run(client, Call.A, budget=budget)
     assert isinstance(a, CallResult) and a.attempts == 2
+
+    # Proves switching D35 to "any call, first come" remains a one-line change:
+    monkeypatch.setattr(budget_module, "RETRY_CALLS", frozenset(Call))
+    fake_any = fake_for(Call.B)
+    fake_any.script(Task.CLASSIFY_INTENT, BAD, ANSWERS[Task.CLASSIFY_INTENT])
+    b_retried = run(client_for(fake_any), Call.B, budget=ReplyBudget(30.0))
+    assert isinstance(b_retried, CallResult) and b_retried.attempts == 2
 
 
 def test_T5_03_retryable_provider_error_is_retried_once() -> None:

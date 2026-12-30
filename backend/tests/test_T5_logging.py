@@ -12,8 +12,10 @@ from typing import Any
 
 import pytest
 
+from app.llm.budget import RETRY_CALLS
 from app.llm.client import CallResult
 from app.llm.failures import CallFailed, FailureReason
+from app.llm.prompts import DEFAULT_PROMPTS_DIR, load_prompts
 from app.llm.tasks import CALL_TASKS, Call, Task
 from app.llm.transport import TransportError, TransportRequest, TransportResponse
 from testhooks.fake_llm import Raise, RaiseEcho, Raw
@@ -69,7 +71,10 @@ def test_T5_09_F02_AC38_provider_exception_echo_not_logged(
     assert isinstance(result, CallFailed)
     records = scan(capsys, caplog, result)
     calls = of(records, "llm_call")
-    assert [(r["attempt"], r["outcome"]) for r in calls] == [(1, "unavailable"), (2, "unavailable")]
+    expected = (
+        [(1, "unavailable"), (2, "unavailable")] if call in RETRY_CALLS else [(1, "unavailable")]
+    )
+    assert [(r["attempt"], r["outcome"]) for r in calls] == expected
 
 
 def test_T5_09_F02_AC38_only_provider_code_and_request_id_are_kept(
@@ -89,21 +94,28 @@ def test_T5_09_F02_AC38_free_text_as_provider_code_or_id_is_not_logged(
     scan(capsys, caplog, result)
 
 
-BAD_OUTPUTS = {
+BAD_SAFETY_OUTPUTS = {
+    "not_json": Raw(f"{CANARY} {URDU_CANARY}"),
+    "extra_key": {**ANSWERS[Task.SAFETY_ASSESS], CANARY: CANARY, URDU_CANARY: 1},
+    "bad_value": {**ANSWERS[Task.SAFETY_ASSESS], "tier": CANARY},
+    "bad_type": {**ANSWERS[Task.SAFETY_ASSESS], "rule_ids": {CANARY: URDU_CANARY}},
+}
+
+BAD_INTENT_OUTPUTS = {
     "not_json": Raw(f"{CANARY} {URDU_CANARY}"),
     "extra_key": {**ANSWERS[Task.CLASSIFY_INTENT], CANARY: CANARY, URDU_CANARY: 1},
-    "bad_value": {"intents": [CANARY, URDU_CANARY]},
-    "bad_type": {"intents": {CANARY: URDU_CANARY}},
+    "bad_value": {**ANSWERS[Task.CLASSIFY_INTENT], "intents": [CANARY, URDU_CANARY]},
+    "bad_type": {**ANSWERS[Task.CLASSIFY_INTENT], "intents": {CANARY: URDU_CANARY}},
 }
 
 
-@pytest.mark.parametrize("bad", list(BAD_OUTPUTS))
+@pytest.mark.parametrize("bad", list(BAD_SAFETY_OUTPUTS))
 def test_T5_09_F02_AC39_discarded_output_and_retry_not_logged(
     bad: str, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
 ) -> None:
-    fake = fake_for(Call.B)
-    fake.script(Task.CLASSIFY_INTENT, BAD_OUTPUTS[bad], ANSWERS[Task.CLASSIFY_INTENT])
-    result = run(client_for(fake), Call.B, data=DATA)
+    fake = fake_for(Call.A)
+    fake.script(Task.SAFETY_ASSESS, BAD_SAFETY_OUTPUTS[bad], ANSWERS[Task.SAFETY_ASSESS])
+    result = run(client_for(fake), Call.A, data=DATA)
     assert isinstance(result, CallResult) and result.attempts == 2
     calls = of(scan(capsys, caplog, result), "llm_call")
     assert [(r["attempt"], r["outcome"]) for r in calls] == [(1, "invalid_output"), (2, "ok")]
@@ -114,8 +126,8 @@ def test_T5_09_F02_AC39_discarded_output_and_retry_not_logged(
     [
         (Raw("not json"), "not_json"),
         ({}, "missing"),
-        (BAD_OUTPUTS["extra_key"], "extra_forbidden"),
-        (BAD_OUTPUTS["bad_value"], "out_of_list"),
+        (BAD_INTENT_OUTPUTS["extra_key"], "extra_forbidden"),
+        (BAD_INTENT_OUTPUTS["bad_value"], "out_of_list"),
     ],
     ids=["not_json", "missing", "extra_forbidden", "out_of_list"],
 )
@@ -136,8 +148,26 @@ def test_T5_09_parent_text_quoted_in_a_valid_answer_is_not_logged(
     capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
 ) -> None:
     answer = {
-        "fields": [{"fact": "box_colour", "value": CANARY, "span": URDU_CANARY}],
-        "child_ref": None,
+        "incidents": [
+            {
+                "entry_type": "challenge",
+                "source_label": "parent_noticed",
+                "primary_child_ref": None,
+                "participants": [],
+                "unprofiled_child_mentioned": False,
+                "stated_age": None,
+                "event_time_span": None,
+                "fields": [
+                    {
+                        "fact": "box_colour",
+                        "value": CANARY,
+                        "span": URDU_CANARY,
+                        "polarity": "affirmed",
+                        "attribution": "parent_observed",
+                    }
+                ],
+            }
+        ],
     }
     fake = fake_for(Call.B, extract_moment=answer)
     result = run(client_for(fake), Call.B, data=DATA)
@@ -149,12 +179,15 @@ def test_T5_09_parent_text_quoted_in_a_valid_answer_is_not_logged(
 def test_T5_09_call_event_has_codes_and_numbers(
     call: Call, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
 ) -> None:
+    registry = load_prompts(DEFAULT_PROMPTS_DIR, allow_placeholders=True)
     result = run(client_for(fake_for(call)), call, data=DATA)
     [record] = of(scan(capsys, caplog, result), "llm_call")
-    tasks = [t.value for t in CALL_TASKS[call]]
+    tasks = list(CALL_TASKS[call])
     assert record["call"] == call.value
-    assert record["tasks"] == ",".join(tasks)
-    assert record["prompt_versions"] == ",".join(f"{t}:v001" for t in tasks)
+    assert record["tasks"] == ",".join(t.value for t in tasks)
+    assert record["prompt_versions"] == ",".join(
+        f"{t.value}:{registry.get(t).version}" for t in tasks
+    )
     assert (record["attempt"], record["outcome"]) == (1, "ok")
     assert (record["model_id"], record["model_version"]) == ("fake-model", "fake-1")
     assert record["request_id"] == "fake-req-1"
