@@ -433,3 +433,148 @@ test("F07-S01 a role change during the final read stops an unsent decision", asy
   await expect(button(page, "Back to list")).toBeEnabled();
   expect(posts).toBe(0);
 });
+
+async function requestChange(page: Page, title: string) {
+  await button(page, title).click();
+  await button(page, "Request changes").click();
+  await page.getByLabel("Reason", { exact: true }).fill("Private practice note");
+  await button(page, "Request changes for version 2").click();
+}
+
+for (const refusal of ["403", "staff ID", "no role", "other tab"]) {
+  test("F07-X01 follow-up · unconfirmed decision on " + refusal, async ({ page, context }) => {
+    const gate = barrier();
+    const pending = refusal === "403";
+    if (pending) {
+      await page.route("**/transition", async (route) => {
+        await gate.promise;
+        await route.abort();
+      });
+    }
+    const sent = page.waitForRequest("**/transition");
+    await requestChange(page, pending ? "Amber" : "Coral");
+    await sent;
+    if (!pending) await expect(button(page, "Check again")).toBeVisible();
+    if (refusal === "other tab") {
+      const other = await context.newPage();
+      await other.goto("/staff/");
+      await button(other, "Sign out").click();
+    } else {
+      const session = refusal === "no role" ? { ...reviewer, roles: [] } :
+        { ...reviewer, staff_id: reviewer.staff_id.replace(/901$/, "902") };
+      await page.route("**/admin/session", (r) =>
+        refusal === "403" ? r.fulfill({ status: 403 }) : r.fulfill({ json: session }));
+      await resume(page);
+    }
+    try {
+      await expect(page.getByLabel("Email address")).toBeVisible();
+      await expect(page.locator(".staff")).toHaveCount(0);
+      await expect(page.locator("body")).not.toContainText(/Amber|Coral|Private practice note/);
+      await expect(page.getByText(/decision wasn’t confirmed.*Use may continue.*another clinician/)).toBeVisible();
+    } finally {
+      gate.resolve();
+    }
+  });
+}
+
+test("F07-X01 follow-up · confirmed decisions need no warning", async ({ page }) => {
+  await requestChange(page, "Amber");
+  await expect(page.getByText(/Decision recorded/)).toBeVisible();
+  await button(page, "Sign out").click();
+  await expect(page.getByLabel("Email address")).toBeVisible();
+  await expect(page.getByText(/Use may continue/)).toHaveCount(0);
+});
+
+test("F07-S01 follow-up · older access answer cannot replace newer permissions", async ({ page }) => {
+  await button(page, "Amber").click();
+  await expect(button(page, "Approve")).toBeVisible();
+  const first = barrier();
+  const ready = barrier();
+  let reads = 0;
+  await page.route("**/admin/session", async (r) => {
+    if (++reads === 1) {
+      ready.resolve();
+      await first.promise;
+      await r.fulfill({ json: reviewer });
+    } else await r.fulfill({ json: { ...reviewer, roles: ["author"] } });
+  });
+  await resume(page);
+  await ready.promise;
+  await resume(page);
+  await expect(page.getByText(/clinical reviewer assigned to class/i).first()).toBeVisible();
+  const finished = page.waitForEvent("requestfinished", (r) => r.url().endsWith("/admin/session"));
+  first.resolve();
+  await finished;
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => { resolve(); }));
+  }));
+  await expect(button(page, "Approve")).toHaveCount(0);
+});
+
+test("F07-X01 follow-up · Check again after a role change only reads", async ({ page }) => {
+  let writes = 0;
+  page.on("request", (r) => { if (r.method() === "POST") writes++; });
+  await requestChange(page, "Coral");
+  await expect(button(page, "Check again")).toBeVisible();
+  await page.route("**/admin/session", (r) => r.fulfill({ json: { ...reviewer, roles: ["author"] } }));
+  await resume(page);
+  await expect(page.getByText("author", { exact: true })).toBeVisible();
+  await button(page, "Check again").click();
+  await expect(page.getByText(/Current record loaded/)).toBeVisible();
+  expect(writes).toBe(1);
+});
+
+test("F07-S01 follow-up · no send during access check and no false role change", async ({ page }) => {
+  const read = barrier();
+  const access = barrier();
+  let posts = 0;
+  await button(page, "Amber").click();
+  await button(page, "Request changes").click();
+  await page.getByLabel("Reason", { exact: true }).fill("Practice");
+  await page.route("**/admin/cards/*", async (r) => { await read.promise; await r.fallback(); });
+  await page.route("**/admin/session", async (r) => { await access.promise; await r.fallback(); });
+  page.on("request", (r) => { if (r.method() === "POST") posts++; });
+  const started = page.waitForRequest("**/admin/cards/*");
+  await button(page, "Request changes for version 2").click();
+  await started;
+  await resume(page);
+  await expect.soft(page.getByText("Checking access…")).toBeVisible();
+  await expect(page.locator(".staff")).toBeHidden();
+  read.resolve();
+  await expect(page.locator(".staff")).toContainText(/No decision sent|Decision recorded/);
+  expect(posts).toBe(0);
+  access.resolve();
+  await expect(page.getByText(/You left the screen before it was sent. No decision sent/)).toBeVisible();
+});
+
+test("F07-S06 follow-up · safety removals first and readable list differences", async ({ page }) => {
+  const [now, old] = examples();
+  if (!now || !old || !old.fields.conditions[0] || !old.fields.variants[0] ||
+      !old.sources[0] || !old.fields.claims[0]) throw Error("Missing fixture");
+  old.fields.red_flags = ["[Removed alert]", "[Retained alert]"];
+  now.fields.red_flags = ["[Retained alert]", "[New alert]"];
+  old.fields.exclusions = ["[Earlier exclusion]"];
+  old.fields.conditions[0].value = "unknown";
+  old.fields.conditions[0].plain_words = "[Earlier condition]";
+  old.fields.variants[0].conditions = [1];
+  old.fields.claims[0].notes = "[Removed note]";
+  old.fields.claims.push({ ...old.fields.claims[0], number: 3, kind: "caution", wording: "[Earlier caution]" });
+  old.sources[0].evidence_pointers.push("/fields/claims/2/evidence");
+  await page.route("**/admin/cards/*", (r) =>
+    r.fulfill({ json: r.request().url().endsWith(now.summary.version_id) ? now : old }));
+  await button(page, "Amber").click();
+  await expect.soft(page.getByText(/Matches the answer · \[Option A\]/)).toBeVisible();
+  await button(page, "Compare versions").click();
+  const diff = page.getByRole("heading", { name: "What changed" }).locator("..");
+  await expect(diff.getByText(/Unchanged/)).toBeVisible();
+  const text = await diff.innerText();
+  expect.soft(text).toMatch(/Safety removals[\s\S]*Removed alert[\s\S]*Earlier caution[\s\S]*Statement 1 · Changed/);
+  expect.soft(text).toContain("[Earlier exclusion]");
+  expect.soft(text).toContain("[New alert]");
+  expect.soft(text).not.toMatch(/Retained alert|Source · Practice reference A|evidence_pointers/);
+  expect.soft(text).toContain("Condition 1 · [Earlier condition]");
+  expect.soft(text).toContain("Unknown");
+  expect.soft(text).toContain("[Option A]");
+  expect.soft(text).toContain("Statement 3 · Removed");
+  expect(text).toContain("[Removed note]");
+});

@@ -103,6 +103,7 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
         (action === "lift_hold" && !openHolds(current).some((h) => h.hold_id === hold)) ||
         !allowed(current, staff).includes(action)
       ) {
+        if (unknown) api.checkedHistory();
         update(current);
         choose(undefined);
         write("");
@@ -135,7 +136,9 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
     } catch (error) {
       if (error instanceof AccessInterrupted) {
         choose(undefined);
-        say("Access changed during the check. No decision sent. Review the record again.");
+        say(error.suspended
+          ? "You left the screen before it was sent. No decision sent."
+          : "Access changed during the check. No decision sent. Review the record again.");
       } else if (error instanceof Failure && error.status === 409) {
         uncertain(true);
         say("This changed while you were reading. Reload before deciding again.");

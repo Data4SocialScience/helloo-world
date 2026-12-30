@@ -41,3 +41,25 @@ export function ApprovalBlock({ card, clinical, assigned }: {
     return <p>Approval is unavailable. The server has not offered this action.</p>;
   return null;
 }
+
+export function answerRule(card: Detail, condition: Schema["Condition"]) {
+  const question = card.questions.find((q) =>
+    q.summary.version_id === condition.question_version_id &&
+    q.fields.fact?.fact_version_id === condition.fact_version_id);
+  const { operator, value } = condition;
+  if (operator === "exists") return { rule: "Matches when an answer is present", labels: [] };
+  const label = (answer: string | number | boolean | null) => {
+    const option = question?.fields.options?.find((o) => o.value === answer);
+    if (option) return option.label;
+    if (typeof answer === "number") return String(answer);
+    if (typeof answer === "boolean") return answer ? "Yes" : "No";
+    return "Answer label unavailable";
+  };
+  const rule = {
+    eq: "Matches the answer",
+    in: "Matches any of these answers",
+    gte: "Matches answers at or above",
+    lte: "Matches answers at or below",
+  };
+  return { rule: rule[operator], labels: Array.isArray(value) ? value.map(label) : [label(value)] };
+}
