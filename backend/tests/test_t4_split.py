@@ -12,6 +12,7 @@ from app.content.reads import read_card
 from app.records import FamilyScope, Role, family_transaction
 from tests.t2_support import REVISION_EXPIRY, STAFF, WORKER, connect, rejected, transaction
 from tests.test_t4_database import DENIED, bind, provision
+from tests.test_t4_fixes import SEARCH as COPY_SEARCH
 from tests.test_t4_fixes import START, copy_card, overdue, ready
 from tests.test_t4_import import CHECK, LABEL, dependency
 from tests.test_t4_lifecycle import guard, move
@@ -301,9 +302,9 @@ def test_F07_AC08_AC24_second_approval_cannot_bypass_safety():
             bind(db, publisher)
             before = guard(db, v)
             with rejected(db, DENIED):
-                move(db, ordinary, "publish", SEARCH, replaces=before, classification="error")
+                move(db, ordinary, "publish", COPY_SEARCH, replaces=before, classification="error")
             assert guard(db, v) == before
-            move(db, safety, "publish", SEARCH, replaces=before, classification="safety")
+            move(db, safety, "publish", COPY_SEARCH, replaces=before, classification="safety")
             assert guard(db, safety)["state"] == "published"
 
 
