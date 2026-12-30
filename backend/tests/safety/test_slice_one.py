@@ -40,7 +40,7 @@ def test_F03_AC01_AC09_AC14_reader():
     assert isinstance(
         read(result(Call.D, tier="tier_x", triggers=[trigger]), quiet="tier_none"), Unavailable
     )
-    assert isinstance(read(result(tier="tier_x"), quiet="tier_none"), Unavailable)
+    assert isinstance(read(result(tier="tier_x"), quiet="tier_none"), Hit)
 
 
 def front(scope, *, limited=False):
@@ -125,3 +125,214 @@ def test_F02_AC50_F03_AC04_unbound():
         asyncio.run(handle(front(scope), body, send, forbidden, forbidden))
         assert sent[-1].status == code
     assert sent[1].contacts == () and sent[1].mark is None
+
+
+def test_F03_AC01_danger_without_codes():
+    for missing in (False, True):
+        assert isinstance(
+            read(result(tier="tier_x", needs_context=missing), quiet="tier_none"), Hit
+        )
+
+
+def test_F02_AC01_clearance_binding():
+    from app.safety.reader import Binding
+    from app.llm.tasks import Task
+    from dataclasses import replace
+
+    binding = Binding(uuid4(), uuid4(), (2, 1))
+    clear = read(result(), quiet="tier_none", binding=binding)
+    assert isinstance(clear, Clear) and clear.matches(binding, Call.A)
+    for wrong in (
+        replace(binding, message=uuid4()),
+        replace(binding, family=uuid4()),
+        replace(binding, mark=(2, 2)),
+    ):
+        assert not clear.matches(wrong, Call.A)
+    assert not clear.matches(binding, Call.D)
+    assert isinstance(read(result(), quiet="tier_none"), Unavailable)
+    assert isinstance(read(result(), quiet="", binding=binding), Unavailable)
+    assert isinstance(
+        read(
+            result(resolution={"option_code": "option_1", "span": "X"}),
+            quiet="tier_none",
+            binding=binding,
+        ),
+        Unavailable,
+    )
+    clean = result(Call.D)
+    verify = clean.outputs[Task.VERIFY_REPLY]
+    outputs = {
+        **clean.outputs,
+        Task.VERIFY_REPLY: verify.model_copy(update={"passed": True, "findings": []}),
+    }
+    clean = replace(clean, outputs=outputs)
+    assert read(clean, quiet="tier_none", binding=binding).matches(binding, Call.D)
+    for call in (Call.B, Call.C):
+        assert isinstance(
+            read(replace(clean, call=call), quiet="tier_none", binding=binding), Unavailable
+        )
+    assert isinstance(
+        read(
+            replace(clean, outputs={Task.SAFETY_ASSESS: outputs[Task.SAFETY_ASSESS]}),
+            quiet="tier_none",
+            binding=binding,
+        ),
+        Unavailable,
+    )
+    danger = outputs[Task.SAFETY_ASSESS].model_copy(
+        update={"tier": "tier_x", "rule_ids": ["rule_1"]}
+    )
+    assert (
+        read(
+            replace(clean, outputs={**outputs, Task.SAFETY_ASSESS: danger}),
+            quiet="tier_none",
+            binding=binding,
+        ).reason
+        == "unlinked"
+    )
+    parent = verify.findings[0].model_copy(update={"basis": "parent_information", "span": "X"})
+    assert (
+        read(
+            replace(
+                clean,
+                outputs={
+                    **outputs,
+                    Task.VERIFY_REPLY: verify.model_copy(update={"findings": [parent]}),
+                },
+            ),
+            quiet="tier_none",
+            binding=binding,
+        ).reason
+        == "unlinked"
+    )
+
+
+def test_F03_AC16_AC28_F02_AC50_AC66():
+    from dataclasses import replace
+
+    f = Families(1).get(uuid4())
+    f.fill(f.generation(), Snapshot("on", 1))
+    sent = []
+
+    async def send(reply):
+        sent.append(reply)
+
+    async def write(hit):
+        pass
+
+    def broken(*args):
+        raise ValueError("CANARY")
+
+    base = front(Scope(f))
+    for obj, body, expected in [
+        (replace(base, rules=broken), b"Y", 503),
+        (replace(base, authenticate=broken), b"Y", 503),
+        (replace(base, limited=broken), b"Y", 503),
+        (replace(front(None), rules=broken), b"X", 401),
+        (replace(base, authenticate=broken, rules=broken), b"X" * 6001, 413),
+        (base, b"Y" * 5000, 400),
+        (front(Scope(f), limited=True), b"Y", 429),
+        (base, b"Y\xff", 400),
+        (base, b"X\xff", 200),
+        (base, b"X\xed\xa0\x80", 200),
+        (base, b"X" * 5000, 200),
+        (front(Scope(f, outage=True)), b"X", 200),
+        (front(Scope(None, (Contact("A", "000"),))), b"X", 200),
+    ]:
+        asyncio.run(handle(obj, body, send, write, write))
+        reply = sent[-1]
+        assert reply.status == expected and "CANARY" not in repr(reply)
+        if expected == 200:
+            assert reply.save_status == "failed"
+            assert reply.text == "PLACEHOLDER_UNREVIEWED" and "urgent" not in repr(reply)
+            if obj.authenticate().family:
+                assert reply.mark is not None
+            else:
+                assert not reply.contacts and reply.mark is None
+
+
+@pytest.mark.parametrize("failure", ["send", "append", "persist", "sync"])
+def test_F03_AC42_independent_writes(failure):
+    events = []
+
+    async def send(reply):
+        events.append("send")
+        if failure == "send":
+            raise OSError()
+
+    async def append(hit):
+        events.append("append")
+        if failure == "append":
+            raise OSError()
+
+    def sync(hit):
+        events.append("append")
+        raise OSError()
+
+    async def persist(hit):
+        events.append("persist")
+        if failure == "persist":
+            raise OSError()
+
+    with pytest.raises(OSError if failure == "send" else RuntimeError):
+        asyncio.run(
+            handle(
+                front(Scope(Families(1).get(uuid4()))),
+                b"X",
+                send,
+                sync if failure == "sync" else append,
+                persist,
+            )
+        )
+    assert sorted(events) == ["append", "persist", "send"]
+
+
+@pytest.mark.parametrize("phase", ["send", "writes", "stall"])
+def test_F03_AC29_disconnect_and_drain(phase):
+    from dataclasses import replace
+    from app.safety.front import Writes
+    import anyio
+
+    async def exercise():
+        writes = Writes()
+        ready = asyncio.Event()
+        release = asyncio.Event()
+        finished = []
+
+        async def send(reply):
+            if phase != "writes":
+                ready.set()
+                await asyncio.Future()
+
+        async def write(hit):
+            if phase == "writes":
+                ready.set()
+            await release.wait()
+            finished.append(hit.event)
+
+        obj = replace(
+            front(Scope(Families(1).get(uuid4()))),
+            writes=writes,
+            send_timeout=0.05 if phase == "stall" else 5,
+        )
+
+        async def request():
+            with anyio.CancelScope() as scope:
+                if phase == "send":
+                    asyncio.get_running_loop().call_soon(scope.cancel)
+                await handle(obj, b"X", send, write, write)
+
+        task = asyncio.create_task(request())
+        await asyncio.wait_for(ready.wait(), 2)
+        if phase == "writes":
+            task.cancel()
+        if phase == "stall":
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(asyncio.shield(task), 2)
+        else:
+            await asyncio.gather(task, return_exceptions=True)
+        release.set()
+        await asyncio.wait_for(writes.drain(), 2)
+        assert len(finished) == 2
+
+    asyncio.run(exercise())
