@@ -468,6 +468,20 @@ describe("a waiting message is always sent or shown as not sent", () => {
     expect(item(state, "a").phase).toBe("no_answer");
   });
 
+  it("does not restart the same message twice, even once a conversation exists again", () => {
+    const { state, commands } = run(
+      write("a"),
+      answered("a", advice()),
+      write("b"),
+      refused("b", "not_found"),
+      write("c"),
+      answered("c", advice()),
+      refused("b", "not_found"),
+    );
+    expect(commands).toEqual([]);
+    expect(item(state, "b").phase).toBe("refused");
+  });
+
   it("starts a new conversation once when the one it named is not there", () => {
     const events = [write("a"), answered("a", advice()), write("b"), refused("b", "not_found")];
     const first = run(...events);

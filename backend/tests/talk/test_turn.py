@@ -481,3 +481,28 @@ def test_only_current_advice_is_ever_sent(label: Label) -> None:
         world.opening, world.labelled = opening, label
         outcome = go(world)
         assert isinstance(outcome, Answer) and outcome.answer.blocks == (NOTICE,)
+
+
+def test_a_safety_check_that_never_returns_still_ends_the_request() -> None:
+    world = World()
+    world.opening, world.hangs = Busy(False, 1), {"lane"}
+
+    async def scenario() -> Outcome:
+        return await asyncio.wait_for(run(TURN, world.ports(), ReplyBudget(10), LIMITS), 5)
+
+    assert asyncio.run(scenario()) == Refused(409, "in_progress", "other_message", 1)
+
+
+def test_F02_AC25_an_answer_checked_after_the_deadline_is_not_saved() -> None:
+    world = World()
+    now = [0.0]
+    budget = ReplyBudget(10, clock=lambda: now[0])
+
+    async def late(turn: Turn, *rest: object) -> Checked:
+        now[0] = 11.0
+        return Checked(turn.message, DRAFT)
+
+    world.answer = late  # type: ignore[method-assign, assignment]
+    outcome = asyncio.run(run(TURN, world.ports(), budget, LIMITS))
+    assert outcome == Failed("model_unavailable")
+    assert "commit" not in world.calls
