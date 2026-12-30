@@ -74,7 +74,7 @@ export function createAccount({
   /** The client could not renew the sign-in, and remembers that. */
   let renewalFailed = false;
   /** Set while the service is asked to sign out every device. */
-  let endingAll = false;
+  const endingAll = new Map<string, Promise<unknown>>();
   const listeners = new Set<() => void>();
 
   const set = (next: AccountState) => {
@@ -99,7 +99,7 @@ export function createAccount({
   /** The parent's own sign-out, in this tab or another. */
   function leaveOnPurpose(path: string, clearDevice: boolean) {
     // Never let them believe that the other devices are signed out as well.
-    return endingAll
+    return open && endingAll.has(open.who.id)
       ? leave("/sign-in", clearDevice, "others_unknown")
       : leave(path, clearDevice);
   }
@@ -289,9 +289,14 @@ export function createAccount({
       if (!mine) {
         return "not_signed_in";
       }
-      endingAll = true;
-      const result = await signIn.signOutEverywhere(mine.who.id);
-      endingAll = false;
+      const id = mine.who.id;
+      const request = signIn.signOutEverywhere(id);
+      endingAll.set(id, request);
+      const result = await request.finally(() => {
+        if (endingAll.get(id) === request) {
+          endingAll.delete(id);
+        }
+      });
       // The parent may have left meanwhile, and someone else come.
       if (result === "done" && open === mine) {
         await leave("/", false);
