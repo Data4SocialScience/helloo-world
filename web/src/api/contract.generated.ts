@@ -211,6 +211,54 @@ export interface paths {
         patch: operations["updateChild"];
         trace?: never;
     };
+    "/api/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send one message in Talk and receive its one answer
+         * @description Order, never changed: transport size cap, sign-in checked from cached keys, deterministic safety rules, then input validation, rate limit, consent and everything else (SR-17). A rule hit is answered with the reviewed safety response before any of the later checks can reject the message, so `text` limits below apply only to a message that no rule matched. A routine answer is sent only after the input safety assessment and the output check both passed, its records are saved, and no later safety concern exists (SR-02, SR-09).
+         *
+         *     Largest body (`P_MAX_BODY_BYTES`): 65536 bytes. A larger body is refused with 413 before it is read further or checked by any rule. The value is chosen so that every message of 4000 characters fits however a client encodes it (at most 48000 bytes, when every character is written as two JSON escapes), and so that a longer message, for example in Urdu at about two bytes a letter, still reaches the safety rules instead of being refused unread.
+         *
+         *     `client_message_id` is made once for each message the parent writes and reused by every retry. The same id with the same text returns the same answer and creates nothing new (SR-10); a different text is 409 `id_reused`. An answer to a question is typed as an ordinary message. A tapped answer is not part of this version: storing one needs a database change.
+         *
+         *     Every response is `Cache-Control: private, no-store`.
+         */
+        post: operations["sendMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/conversation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the latest conversation, to show it again
+         * @description The family's latest conversation, or an empty one. Turns are in the order sent; `cursor` reads earlier ones. A reply already delivered is returned as history, with `label` saying whether it still holds. A reply whose delivery was never confirmed is delivered as current on its first read: the same serving check and safety gate as a fresh answer (SR-09 G2, G7). With `client_message_id`, `save_observation` says whether that message's answer was saved, for a safety response that reported `unconfirmed` (SR-04). Talk is paused while saving is off: 403 `storage_off`.
+         *
+         *     Every response is `Cache-Control: private, no-store`.
+         */
+        get: operations["getConversation"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/session": {
         parameters: {
             query?: never;
@@ -548,8 +596,8 @@ export interface components {
                 birth_year_min: number;
                 birth_year_max: number;
             };
-            /** @description Reserved for T6 (CR-30). Always null in T3. */
-            family_safety_mark: null;
+            /** @description Null when the family cannot be established. Unknown is never a clearance: a client keeps its highest mark when it receives null (CR-30). */
+            family_safety_mark: components["schemas"]["SafetyMark"] | null;
         };
         AccountCreate: {
             /** @description The browser's IANA time zone, for example Asia/Karachi (CR-06). Every name in the server's time zone database is accepted, including older linked names such as Asia/Calcutta. An unknown name returns 400 `invalid_input` with reason `time_zone_unknown`, so the client can fall back. */
@@ -1218,8 +1266,218 @@ export interface components {
             inventory: components["schemas"]["InventoryRow"][];
             bindings: components["schemas"]["QuestionBinding"][];
         };
+        MessageInput: {
+            /** Format: uuid */
+            client_message_id: string;
+            /**
+             * Format: uuid
+             * @description Absent starts a new conversation.
+             */
+            conversation_id?: string;
+            /**
+             * Format: uuid
+             * @description The child the parent chose. Never required: a message is never held back for a missing choice, because it must reach the safety check.
+             */
+            child_id?: string;
+            /** @description Counted in Unicode code points; in JavaScript, `[...text].length`. */
+            text: string;
+        };
+        /** @description `not_allowed` with no reason is the refusal for a reserved staff sign-in. */
+        MessageError: {
+            /** @enum {string} */
+            code: "invalid_input" | "not_signed_in" | "sign_in_unavailable" | "not_allowed" | "not_found" | "in_progress" | "id_reused" | "rate_limited" | "model_unavailable" | "search_unavailable" | "storage_unavailable";
+            message: string;
+            retry_after?: number;
+            /** @enum {string} */
+            reason?: "same_message" | "other_message" | "superseded" | "superseded_by_safety" | "session_expired" | "sign_in_method_not_allowed" | "use_email_code" | "account_required" | "consent_required" | "storage_off";
+            family_safety_mark?: components["schemas"]["SafetyMark"];
+        } & (unknown & unknown & unknown & unknown & unknown);
+        /** @description The order of safety detections. Compare as a pair of whole numbers, `boot` first. Strings keep 64-bit precision. */
+        SafetyMark: {
+            boot: string;
+            epoch: string;
+        };
+        /** @description A verified contact for the parent's declared country, rechecked for country, expiry and approval every time it is shown. */
+        Contact: {
+            name: string;
+            /** @description Present only where a callable number was verified. Never present when the family cannot be identified. */
+            number?: string;
+        };
+        SafetyStep: {
+            /** @constant */
+            type: "none";
+        } | {
+            /** @constant */
+            type: "question";
+            /** Format: uuid */
+            prompt_id: string;
+            /** Format: uuid */
+            question_version: string;
+            text: string;
+            /** @constant */
+            allow_skip: false;
+            /** @description Empty until a tapped answer can be sent. The parent types. */
+            options: components["schemas"]["QuestionOption"][];
+        } | {
+            /** @constant */
+            type: "question";
+            /** @constant */
+            purpose: "country";
+            text: string;
+            /** @constant */
+            allow_skip: true;
+        };
+        QuestionOption: {
+            option_code: string;
+            label: string;
+        };
+        SafetyReply: {
+            /** @constant */
+            kind: "safety";
+            blocks: {
+                /** @constant */
+                type: "notice";
+                /** @constant */
+                source: "locked";
+                text: string;
+            }[];
+            cards: components["schemas"]["ReplyCard"][];
+            contacts?: components["schemas"]["Contact"][];
+            next_step: components["schemas"]["SafetyStep"];
+            /**
+             * @description `not_requested`: saving is known to be off. `failed`: not saved, including when it cannot be established whether saving is allowed. `unconfirmed`: saving is allowed and was asked for, and its result is not known yet. `saved`: the message and reply are committed.
+             * @enum {string}
+             */
+            save_status: "saved" | "not_requested" | "failed" | "unconfirmed";
+            family_safety_mark?: components["schemas"]["SafetyMark"];
+            /** Format: uuid */
+            conversation_id?: string;
+            /** Format: uuid */
+            reply_id?: string;
+        } & (unknown & unknown);
+        ReplyBlock: {
+            /** @enum {string} */
+            type: "acknowledgement" | "explanation" | "wording" | "action" | "caution" | "exclusion" | "uncertainty" | "disclosure" | "question" | "notice";
+            /**
+             * @description Never shown to the parent.
+             * @enum {string}
+             */
+            source: "locked" | "adapted" | "wrapper";
+            text: string;
+            claim_ids: string[];
+        };
+        ReplyCard: {
+            /** Format: uuid */
+            version_id: string;
+            content_class: number;
+        };
+        /** @description At most one next step (SR-01). Offering to try a step arrives with plans (T10). */
+        ReplyStep: {
+            /** @constant */
+            type: "none";
+        } | {
+            /** @constant */
+            type: "question";
+            /** @constant */
+            purpose: "which_child";
+            text: string;
+        } | {
+            /** @constant */
+            type: "question";
+            /** @constant */
+            purpose: "add_child";
+            text: string;
+        } | {
+            /** @constant */
+            type: "question";
+            /** @constant */
+            purpose: "fact";
+            /** Format: uuid */
+            prompt_id: string;
+            /** Format: uuid */
+            question_version: string;
+            text: string;
+            /** @description Empty until a tapped answer or Skip can be sent. */
+            options: components["schemas"]["QuestionOption"][];
+        };
+        RoutineReply: {
+            /** @enum {string} */
+            kind: "guidance" | "clarify" | "acknowledge" | "fallback";
+            /** Format: uuid */
+            reply_id: string;
+            /** Format: uuid */
+            conversation_id: string;
+            /** Format: uuid */
+            client_message_id: string;
+            /**
+             * Format: uuid
+             * @description The child this was answered for. Null before one is known.
+             */
+            child_id: string | null;
+            blocks: components["schemas"]["ReplyBlock"][];
+            cards: components["schemas"]["ReplyCard"][];
+            next_step: components["schemas"]["ReplyStep"];
+            /**
+             * @description An ordinary answer is sent only once it is saved.
+             * @constant
+             */
+            save_status: "saved";
+            /**
+             * @description Anything but `current` is history: the client folds its advice and offers to ask again.
+             * @enum {string}
+             */
+            label: "current" | "withdrawn" | "being_reviewed" | "did_not_help" | "no_longer_fits" | "superseded";
+            /** @description A card behind it has been withdrawn (CR-21). */
+            withdrawn: boolean;
+            family_safety_mark: components["schemas"]["SafetyMark"];
+            /** @description A client that has seen a higher `family_safety_mark` shows this answer only as written before a later message (CR-28). */
+            gated_at: components["schemas"]["SafetyMark"];
+        } & (unknown & unknown);
+        SaveObservation: {
+            /** Format: uuid */
+            client_message_id: string;
+            /** @enum {string} */
+            save_status: "saved" | "failed" | "unconfirmed";
+            family_safety_mark: components["schemas"]["SafetyMark"];
+        };
+        ConversationTurn: {
+            /** Format: uuid */
+            client_message_id: string;
+            /** Format: date-time */
+            received_at: string;
+            /** @description Null once the words are no longer kept. */
+            text: string | null;
+            /** Format: uuid */
+            child_id: string | null;
+            /** @enum {string} */
+            state: "answering" | "not_answered" | "answered";
+            /**
+             * Format: date-time
+             * @description When the answer is known to have reached a device. Null means show it open: it may never have been seen.
+             */
+            delivered_at: string | null;
+            reply: components["schemas"]["RoutineReply"] | components["schemas"]["SafetyReply"] | null;
+        };
+        Conversation: {
+            /** Format: uuid */
+            conversation_id: string | null;
+            turns: components["schemas"]["ConversationTurn"][];
+            next_cursor: string | null;
+            family_safety_mark: components["schemas"]["SafetyMark"];
+            save_observation?: components["schemas"]["SaveObservation"];
+        };
     };
     responses: {
+        /** @description A refusal or a failure of Talk. `message` is the whole reviewed wording for this outcome, the safety line included, and may hold line breaks. The client shows it unchanged, whatever the status, and never replaces it with its own words. Only when no body of this shape arrives (no connection, or a proxy's page) does it show its bundled offline lines. The input is never echoed. */
+        MessageProblem: {
+            headers: {
+                "Cache-Control"?: "private, no-store";
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["MessageError"];
+            };
+        };
         /** @description The process completed start-up and is serving. */
         Healthy: {
             headers: {
@@ -1693,6 +1951,69 @@ export interface operations {
                 };
             };
             503: components["responses"]["Unavailable"];
+        };
+    };
+    sendMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MessageInput"];
+            };
+        };
+        responses: {
+            /** @description The safety response, or the ordinary answer. `kind` tells them apart. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SafetyReply"] | components["schemas"]["RoutineReply"];
+                };
+            };
+            400: components["responses"]["MessageProblem"];
+            401: components["responses"]["MessageProblem"];
+            403: components["responses"]["MessageProblem"];
+            404: components["responses"]["MessageProblem"];
+            409: components["responses"]["MessageProblem"];
+            413: components["responses"]["MessageProblem"];
+            429: components["responses"]["MessageProblem"];
+            503: components["responses"]["MessageProblem"];
+        };
+    };
+    getConversation: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description Opaque; the `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+                client_message_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The conversation. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "private, no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Conversation"];
+                };
+            };
+            400: components["responses"]["MessageProblem"];
+            401: components["responses"]["MessageProblem"];
+            403: components["responses"]["MessageProblem"];
+            503: components["responses"]["MessageProblem"];
         };
     };
     getStaffSession: {
