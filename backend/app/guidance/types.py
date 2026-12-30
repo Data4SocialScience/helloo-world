@@ -23,6 +23,10 @@ class Condition:
     revision: str
     question: str
     kind: str
+    operator: str = ""
+    operand: Value = None
+    exclusion: bool = False
+    value_type: str = ""
 
 
 @dataclass(frozen=True)
