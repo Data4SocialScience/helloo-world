@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from math import isfinite
 from typing import Any, Literal
 
+from app.core.log import log_event
 from app.safety.state import Detection, Family, Mark, Tier
 
 
@@ -45,6 +46,7 @@ class Writes:
         self._tasks.discard(task)
         if task.cancelled() or task.exception() is not None:
             self.failures += 1
+            log_event("safety_write_failed", "error")
 
     async def drain(self) -> None:
         while self._tasks:
@@ -99,15 +101,21 @@ async def handle(
     try:
         scope = front.authenticate()
     except Exception:  # noqa: BLE001 — port errors must never echo submitted values
+        log_event("safety_auth_failed", "error")
         return await deliver(Reply(503, front.unavailable))
     if scope is None:
         return await deliver(Reply(401, front.unavailable))
     text = body.decode(errors="replace")
     try:
         hit = front.rules(text)
-        valid = text.encode() == body and 1 <= len(text) <= 4000
+        valid = text.encode() == body and "\x00" not in text and 1 <= len(text) <= 4000
+    except Exception:  # noqa: BLE001 — port errors must never echo submitted values
+        log_event("safety_rules_failed", "error")
+        return await deliver(Reply(503, front.unavailable))
+    try:
         limited = hit is None and valid and front.limited()
     except Exception:  # noqa: BLE001 — port errors must never echo submitted values
+        log_event("safety_limit_failed", "error")
         return await deliver(Reply(503, front.unavailable))
     if hit is None:
         if not valid:
@@ -132,7 +140,11 @@ async def handle(
 
     async def record() -> None:
         intent = asyncio.create_task(write(append))
-        await delivered.wait()
+        # A sender can swallow cancellation. Bound the writer's wait independently.
+        try:
+            await asyncio.wait_for(delivered.wait(), front.send_timeout)
+        except TimeoutError:
+            log_event("safety_send_stalled", "error")
         results = await asyncio.gather(intent, write(persist), return_exceptions=True)
         if any(isinstance(result, BaseException) for result in results):
             raise RuntimeError("safety_write_failed")
