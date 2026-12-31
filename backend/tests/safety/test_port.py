@@ -376,3 +376,34 @@ def test_F02_AC66_invalid_model_hit_never_promises_save(tmp_path):
         assert len(calls) == 8
 
     asyncio.run(run())
+
+
+def test_F03_AC42_failed_intent_does_not_abandon_persistence(tmp_path):
+    async def run():
+        port, turn, calls = build(tmp_path, model(tier="tier_x"))
+        release = asyncio.Event()
+        started = asyncio.Event()
+
+        async def fail(hit):
+            raise OSError("CANARY")
+
+        async def persist(hit):
+            started.set()
+            await release.wait()
+            calls.append(("persist", hit))
+
+        port = replace(port, append=fail, persist=persist)
+        finding = await port.lane(turn)
+        port.help(finding).delivered()
+        await asyncio.wait_for(started.wait(), 1)
+        draining = asyncio.create_task(port.front.writes.drain())
+        try:
+            with pytest.raises(TimeoutError):
+                await asyncio.wait_for(asyncio.shield(draining), 0.05)
+        finally:
+            release.set()
+            await draining
+        assert [name for name, _ in calls] == ["persist"]
+        assert port.front.writes.failures == 1
+
+    asyncio.run(run())
