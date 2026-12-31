@@ -52,6 +52,11 @@ class Family:
         self._snapshot = UNKNOWN
         self._version = -1
 
+    def snapshot(self) -> Snapshot:
+        """Capture once before a model call. A later opt-in cannot authorise old words."""
+        with self._lock:
+            return self._snapshot
+
     def generation(self) -> int:
         with self._lock:
             return self._generation

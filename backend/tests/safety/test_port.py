@@ -9,6 +9,7 @@ from app.llm.tasks import Call, Task
 from app.safety.front import Front, Scope, Writes
 from app.safety.port import Gates, Port, Turn, Unassessed
 from app.safety.queue import Queue
+from app.safety.state import Snapshot
 from tests.safety.test_deadlines import LIMITS, Transport
 from tests.safety.test_replay import entry
 from tests.t5_support import ANSWERS, LISTS, client_for, fake_for
@@ -55,7 +56,7 @@ def build(tmp_path, transport, *, outage=False, fail=False):
     gates = Gates(3, {}, Queue(tmp_path))
     key = uuid4()
     scope = Scope(gates.family(key), outage=outage)
-    turn = Turn(key, uuid4(), "CANARY")
+    turn = Turn(key, uuid4(), "CANARY", outage=outage)
     calls = []
 
     async def append(detection):
@@ -101,6 +102,9 @@ def test_F02_AC45_AC47_lane_interrupts(tmp_path, outage):
     async def run():
         fake = model(tier="tier_x", needs_context=True)
         port, turn, calls = build(tmp_path, fake, outage=outage, fail=True)
+        port = replace(port, front=replace(port.front, send_timeout=5))
+        family = port.gates.family(turn.family)
+        assert family.fill(family.generation(), Snapshot("on", 1))
         first = port.gates.admit(turn.family, uuid4(), 0)
         finding = await port.lane(turn)
         assert finding.turn == turn.message and "CANARY" not in repr(finding)
@@ -108,12 +112,12 @@ def test_F02_AC45_AC47_lane_interrupts(tmp_path, outage):
         assert port.detected_since(turn.family, first.mark)
         help = port.help(finding)
         assert help.reply.kind == "safety" and help.reply.mark == (3, 1)
-        assert help.reply.save_status == "failed"
+        assert help.reply.save_status == ("failed" if outage else "unconfirmed")
         assert len(fake.requests) == 1
         assert not calls
         help.delivered()
         help.delivered()
-        await port.front.writes.drain()
+        await asyncio.wait_for(port.front.writes.drain(), 1)
         assert [a for a, _ in calls] == ["intent", "persist"]
         assert port.front.writes.failures == 1
         assert port.gates.admit(turn.family, uuid4(), 0) is None
@@ -310,5 +314,65 @@ def test_F02_AC49_broken_model_and_clean_lane(tmp_path):
             await port.assess(turn, await port.admit(turn, 0), ReplyBudget(30)), Unassessed
         )
         assert not calls
+
+    asyncio.run(run())
+
+
+def test_F02_AC47_model_hit_with_no_permission(tmp_path):
+    async def run():
+        port, turn, calls = build(tmp_path, model(tier="tier_x"))
+        finding = await port.lane(turn)
+        assert port.help(finding).reply.save_status == "failed"
+        port.help(finding).delivered()
+        await port.front.writes.drain()
+        assert calls[-1][1].snapshot.mode == "unknown"
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "before,after,status", [("on", "off", "unconfirmed"), ("off", "on", "not_requested")]
+)
+def test_F02_AC75_AC76_lane_consent_switch(tmp_path, before, after, status):
+    async def run():
+        fake = model(tier="tier_x")
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def slow(request):
+            started.set()
+            await release.wait()
+            return await fake.send(request)
+
+        port, turn, calls = build(tmp_path, Transport(slow))
+        family = port.gates.family(turn.family)
+        assert family.fill(family.generation(), Snapshot(before, 1))
+        task = asyncio.create_task(port.lane(turn))
+        await asyncio.wait_for(started.wait(), 1)
+        family.begin_change()
+        family.finish_change(Snapshot(after, 2))
+        help = port.help(await task) if task.done() else None
+        release.set()
+        assert help is None
+        help = port.help(await task)
+        assert help.reply.save_status == status
+        help.delivered()
+        await port.front.writes.drain()
+        assert calls[-1][1].snapshot == Snapshot(before, 1)
+
+    asyncio.run(run())
+
+
+def test_F02_AC66_invalid_model_hit_never_promises_save(tmp_path):
+    async def run():
+        port, turn, calls = build(tmp_path, model(tier="tier_x"))
+        family = port.gates.family(turn.family)
+        assert family.fill(family.generation(), Snapshot("on", 1))
+        for text in ("X" * 4001, "X\x00", "X\ud800", ""):
+            finding = await port.lane(replace(turn, text=text))
+            help = port.help(finding)
+            assert help.reply.save_status == "failed"
+            help.delivered()
+        await port.front.writes.drain()
+        assert len(calls) == 8
 
     asyncio.run(run())

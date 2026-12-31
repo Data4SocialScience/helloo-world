@@ -16,7 +16,7 @@ from app.safety.assessment import Limits, Stage, assess
 from app.safety.front import Front, Reply, Scope, Writer, prepare
 from app.safety.queue import Queue
 from app.safety.reader import Binding, Clear, Hit, NeedsContext, read
-from app.safety.state import Admission, Families, Family, Mark, Tier
+from app.safety.state import Admission, Families, Family, Mark, Snapshot, Tier
 
 
 @dataclass(frozen=True)
@@ -25,6 +25,7 @@ class Admitted:
     mark: Mark
     token: Admission = field(repr=False)
     _binding: Binding = field(repr=False)
+    _snapshot: Snapshot = field(repr=False)
     _source: Turn | None = field(default=None, repr=False)
 
 
@@ -52,10 +53,14 @@ class Gates:
         return token.mark if token.mark[1] else self._initial.get(token.family, (0, 0))
 
     def admit(self, key: UUID, message: UUID, wait_s: float) -> Admitted | None:
-        token = self.family(key).admit(wait_s)
+        family = self.family(key)
+        snapshot = family.snapshot()
+        token = family.admit(wait_s)
         if token is None:
             return None
-        return Admitted(message, self._latest(token), token, Binding(key, message, token.mark))
+        return Admitted(
+            message, self._latest(token), token, Binding(key, message, token.mark), snapshot
+        )
 
     def current(self, admitted: Admitted) -> bool:
         token = admitted.token
@@ -76,6 +81,7 @@ class Turn:
     family: UUID
     message: UUID
     text: str = field(repr=False)
+    outage: bool = False
 
 
 @dataclass(frozen=True)
@@ -166,6 +172,7 @@ class Port:
         self, turn: Turn, admitted: Admitted | None, budget: ReplyBudget
     ) -> Finding | Cleared | Unassessed:
         stage = Stage.LANE if admitted is None else Stage.INPUT
+        snapshot = admitted._snapshot if admitted else self.gates.family(turn.family).snapshot()
         try:
             result = await assess(
                 stage,
@@ -180,7 +187,7 @@ class Port:
             return Unassessed("unavailable")
         decision = read(result, quiet=self.quiet, binding=admitted._binding if admitted else None)
         if isinstance(decision, Hit):
-            return self._hit(turn, decision)
+            return self._hit(turn, decision, snapshot)
         if isinstance(decision, NeedsContext):
             # A missing-context prompt is not a detection and cannot grant clearance.
             token = self.gates.family(turn.family).admit(0)
@@ -197,14 +204,23 @@ class Port:
             return Cleared(turn.message, turn, admitted, decision, self.gates)
         return Unassessed("unavailable")
 
-    def _hit(self, turn: Turn, hit: Hit) -> Finding:
+    def _hit(self, turn: Turn, hit: Hit, snapshot: Snapshot) -> Finding:
         assessment = hit._assessment
         family = self.gates.family(turn.family)
         codes = tuple(assessment.rule_ids) + tuple(t.code for t in assessment.triggers)
-        detection = family.detect(self.tiers[assessment.tier], codes)
-        # The model lane can run while the store is unavailable. No text-save claim.
+        detection = family.detect(self.tiers[assessment.tier], codes, admitted=snapshot)
+        valid = (
+            1 <= len(turn.text) <= 4000
+            and "\x00" not in turn.text
+            and not any(0xD800 <= ord(c) <= 0xDFFF for c in turn.text)
+        )
         reply, delivered, _ = prepare(
-            self.front, Scope(family, outage=True), detection, False, self.append, self.persist
+            self.front,
+            Scope(family, outage=turn.outage),
+            detection,
+            valid,
+            self.append,
+            self.persist,
         )
         return Finding(turn.message, SafetyHelp(reply, delivered.set))
 
