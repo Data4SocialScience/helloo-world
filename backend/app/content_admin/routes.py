@@ -1,5 +1,7 @@
 """Staff endpoints. Authenticate before parsing and recheck inside each mutation."""
 
+from uuid import UUID
+
 import psycopg
 from fastapi import FastAPI, Request, Response
 from starlette.concurrency import run_in_threadpool
@@ -7,9 +9,19 @@ from starlette.concurrency import run_in_threadpool
 from app.content_admin import assets, cards, detail, queue, rights, selections
 from app.content_admin.common import Obj, blocked, identifier, require
 from app.content_admin.session import Connection, run, stop_transaction
-from app.content_admin.wire import body, canonical
+from app.content_admin.wire import body
 from app.errors import ApiError
 from app.routes import SignedIn, Wired
+
+
+def contains_null(value: object) -> bool:
+    if isinstance(value, str):
+        return "\x00" in value
+    if isinstance(value, list):
+        return any(contains_null(v) for v in value)
+    if isinstance(value, dict):
+        return any(contains_null(k) or contains_null(v) for k, v in value.items())
+    return False
 
 
 def register(app: FastAPI) -> None:
@@ -47,13 +59,17 @@ def route(
         response.headers["Cache-Control"] = "no-store"
         data: Obj = {}
         if method != "GET":
-            await run_in_threadpool(run, services, identity.subject, check)
+            # Before decoding we cannot exclude a hold or withdrawal.
+            preflight = (
+                stop_transaction if operation in ("restrictSource", "transitionCard") else run
+            )
+            await run_in_threadpool(preflight, services, identity.subject, check)
             data = await body(
                 request, limit=16384 if operation == "restrictSource" else 32 * 1024 * 1024
             )
-            require(b"\\u0000" not in canonical(data))
+            require(not contains_null(data))
 
-        def work(db: Connection, actor: Obj) -> Obj:
+        def work(db: Connection, actor: Obj) -> Obj | UUID:
             check(db, actor)
             q = dict(request.query_params)
             require(
@@ -100,21 +116,46 @@ def route(
             except psycopg.errors.SerializationFailure:
                 raise ApiError("conflict", "stale_version") from None
             except psycopg.errors.UniqueViolation:
-                raise ApiError(
-                    "conflict", "id_reused" if operation.startswith("create") else "stale_version"
-                ) from None
+                if operation == "changeDraftAccess":
+                    raise ApiError("conflict", "stale_version") from None
+                if operation.startswith("create"):
+                    raise ApiError("conflict", "id_reused") from None
+                raise blocked("duplicate", "/fields" if method == "PUT" else "/action") from None
             except (psycopg.errors.NoDataFound, psycopg.errors.ForeignKeyViolation):
                 raise ApiError("not_found") from None
             except psycopg.errors.CheckViolation as exc:
                 if exc.diag.constraint_name == "setting_sequence":
                     raise ApiError("conflict", "stale_version") from None
-                raise blocked(
-                    exc.diag.constraint_name or "incomplete_metadata", "/fields"
-                ) from None
+                pointer = "/action" if operation.startswith("transition") else "/fields"
+                code = {
+                    "invalid_snapshot": "incomplete_metadata",
+                    "search_evidence": "index_unavailable",
+                    "question_pinned": "in_use",
+                    "asset_in_use": "in_use",
+                    "template_approval": "dependency",
+                }.get(exc.diag.constraint_name or "", "invalid_input")
+                raise blocked(code, pointer) from None
             except (psycopg.DataError, psycopg.IntegrityError):
                 raise ApiError("invalid_input") from None
 
-        runner = stop_transaction if operation == "restrictSource" else run
-        return await run_in_threadpool(runner, services, identity.subject, work)
+        stopping = operation == "restrictSource" or (
+            operation == "transitionCard" and data.get("action") in ("hold", "withdraw")
+        )
+        runner = stop_transaction if stopping else run
+        result = await run_in_threadpool(runner, services, identity.subject, work)
+        if isinstance(result, dict):
+            return result
+        # A response failure cannot roll back or retry the committed decision.
+        key = result
+
+        def readback(db: Connection, actor: Obj) -> Obj:
+            check(db, actor)
+            if operation == "restrictSource":
+                return rights.current(db, key)
+            if path.startswith("assets"):
+                return assets.detail(db, actor, key)
+            return detail.detail(db, actor, key, getattr(app.state, "content_index", None))
+
+        return await run_in_threadpool(runner, services, identity.subject, readback)
 
     app.add_api_route("/api/admin/" + path, handle, methods=[method], operation_id=operation)

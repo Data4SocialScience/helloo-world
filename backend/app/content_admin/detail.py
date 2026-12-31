@@ -91,6 +91,15 @@ def detail(db: Connection, actor: Obj, vid: UUID, index: "SearchIndex | None" = 
         issues=[],
         **rights.evidence(db, vid, fields),
     )
+    for i, source in enumerate(result["sources"]):
+        for field in ("url", "citation", "licence"):
+            if source[field] == rights.MISSING:
+                result["issues"].append(
+                    dict(code="incomplete_metadata", pointer=f"/sources/{i}/{field}")
+                )
+    for field in ("description", "risk"):
+        if result.get("situation", {}).get(field) == rights.MISSING:
+            result["issues"].append(dict(code="incomplete_metadata", pointer=f"/situation/{field}"))
     state = summary["state"]
     if signer:
         result.update(approved_by=signer, approved_at=when, approver_role=role)
@@ -105,6 +114,18 @@ def detail(db: Connection, actor: Obj, vid: UUID, index: "SearchIndex | None" = 
     author = "author" in actor["roles"]
 
     def offer(action: str, allowed: bool, code: str | None = None) -> None:
+        if (
+            not allowed
+            and not matching
+            and (
+                (clinical and action in ("approve", "request_changes", "return_to_draft"))
+                or (
+                    (clinical or "reviewer" in actor["roles"])
+                    and action in ("withdraw", "classify")
+                )
+            )
+        ):
+            allowed, code = True, "review_class"
         if not allowed or code:
             result["blocks"].append(
                 dict(action=action, code=code if allowed else "role", pointer="/summary")
@@ -140,7 +161,11 @@ def detail(db: Connection, actor: Obj, vid: UUID, index: "SearchIndex | None" = 
         elif summary["synthetic"] or summary["placeholder"]:
             code = "synthetic" if summary["synthetic"] else "placeholder"
         elif unavailable:
-            code = "unresolved_hold" if active else "rights_blocked"
+            code = (
+                "unresolved_hold"
+                if any(h["origin"] != "rights" for h in active)
+                else "rights_blocked"
+            )
         offer("approve", matching and clinical, code)
     if state == "approved":
         offer("return_to_draft", publisher or (clinical and matching))
@@ -148,7 +173,11 @@ def detail(db: Connection, actor: Obj, vid: UUID, index: "SearchIndex | None" = 
         if not valid:
             reason = "approver_invalid"
         elif unavailable:
-            reason = "unresolved_hold" if active else "rights_blocked"
+            reason = (
+                "unresolved_hold"
+                if any(h["origin"] != "rights" for h in active)
+                else "rights_blocked"
+            )
         elif (str(previous) if previous else None) != summary.get("published", {}).get(
             "version_id"
         ):

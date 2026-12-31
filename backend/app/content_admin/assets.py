@@ -176,7 +176,7 @@ def validate(fields: Obj) -> None:
         require(unknown == 1 and len(codes) >= 2)
 
 
-def write(db: Connection, actor: Obj, vid: UUID | None, data: Obj, edit: bool) -> Obj:
+def write(db: Connection, actor: Obj, vid: UUID | None, data: Obj, edit: bool) -> UUID:
     if vid is None:
         shape(data, "request_id kind placeholder synthetic fields", "predecessor")
         require(data["kind"] in KINDS)
@@ -198,7 +198,7 @@ def write(db: Connection, actor: Obj, vid: UUID | None, data: Obj, edit: bool) -
         ).fetchone()
         if not row:
             raise ApiError("storage_unavailable")
-        return detail(db, actor, row[0])
+        return UUID(str(row[0]))
     shape(
         data,
         "expected fields" if edit else "action expected",
@@ -213,6 +213,11 @@ def write(db: Connection, actor: Obj, vid: UUID | None, data: Obj, edit: bool) -
     action = "edit" if edit else data["action"]
     require(action in ("edit", "submit", "approve", "request_changes", "return_to_draft"))
     require(edit == (action == "edit"))
+    if action not in old["actions"]:
+        code = next((b["code"] for b in old["blocks"] if b["action"] == action), "wrong_state")
+        if code == "role":
+            raise ApiError("not_allowed")
+        raise blocked(code, "/expected/state" if edit else "/action")
     if summary["kind"] == "rule":
         raise blocked("unavailable")
     due = None
@@ -244,4 +249,4 @@ def write(db: Connection, actor: Obj, vid: UUID | None, data: Obj, edit: bool) -
             reason,
         ),
     )
-    return detail(db, actor, vid)
+    return vid

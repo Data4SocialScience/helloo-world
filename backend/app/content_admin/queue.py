@@ -7,6 +7,17 @@ from app.content_admin.session import Connection
 
 _BANDS = {"5-8": (60, 107), "9-11": (108, 143), "12-15": (144, 191)}
 
+_USABLE = """p.review_date>(clock_timestamp() AT TIME ZONE 'UTC')::date
+    AND NOT pa.placeholder AND NOT pa.synthetic AND pa.approval_state='approved'
+    AND NOT content.blocked(p.id)
+    AND EXISTS (SELECT FROM content.card_search s WHERE s.card_version=p.id
+        AND s.reviewed_hash=pa.hash)
+    AND NOT EXISTS (SELECT FROM content.card_condition c
+        JOIN content.asset q ON q.id=c.question_version
+        WHERE (c.card_version,c.revision)=(p.id,p.snapshot_revision)
+          AND (q.approval_state<>'approved' OR q.placeholder OR q.synthetic OR q.review_date IS NULL
+             OR q.review_date<=(clock_timestamp() AT TIME ZONE 'UTC')::date))"""
+
 _SUMMARY = """
 WITH matches AS (
  SELECT v.id,v.card,v.version,v.lifecycle,v.revision,v.review_date,a.placeholder,a.synthetic,
@@ -49,19 +60,10 @@ JOIN LATERAL (SELECT id,version FROM content.card_version WHERE card=m.card
 LEFT JOIN content.card_version p ON p.card=m.card AND p.lifecycle='published'
     AND p.revision IS NOT NULL
 LEFT JOIN content.asset pa ON pa.id=p.asset
-CROSS JOIN LATERAL (SELECT p.review_date>(clock_timestamp() AT TIME ZONE 'UTC')::date
-    AND NOT pa.placeholder AND NOT pa.synthetic AND pa.approval_state='approved'
-    AND NOT content.blocked(p.id)
-    AND EXISTS (SELECT FROM content.card_search s WHERE s.card_version=p.id
-        AND s.reviewed_hash=pa.hash)
-    AND NOT EXISTS (SELECT FROM content.card_condition c
-        JOIN content.asset q ON q.id=c.question_version
-        WHERE (c.card_version,c.revision)=(p.id,p.snapshot_revision)
-          AND (q.approval_state<>'approved' OR q.placeholder OR q.synthetic OR q.review_date IS NULL
-             OR q.review_date<=(clock_timestamp() AT TIME ZONE 'UTC')::date)) AS ok) live
+CROSS JOIN LATERAL (SELECT @usable@ AS ok) live
 WHERE m.position=1 OR %(parent)s::uuid IS NOT NULL
 ORDER BY m.card,m.version DESC LIMIT %(size)s
-"""
+""".replace("@usable@", _USABLE)
 
 
 def summaries(db: Connection, q: Obj, parent: UUID | None = None) -> Obj:
@@ -89,3 +91,13 @@ def summaries(db: Connection, q: Obj, parent: UUID | None = None) -> Obj:
     if not parent and len(rows) > size:
         return dict(items=rows[:size], next_cursor=prefix + rows[size - 1]["card_id"])
     return dict(items=rows, next_cursor=None)
+
+
+def usable(db: Connection, vid: UUID) -> bool:
+    query = (
+        "SELECT 1 FROM content.card_version p JOIN content.asset pa ON pa.id=p.asset "
+        "WHERE p.id=%s AND p.lifecycle='published' AND p.revision IS NOT NULL AND @usable@".replace(
+            "@usable@", _USABLE
+        )
+    )
+    return db.execute(query, (vid,)).fetchone() is not None

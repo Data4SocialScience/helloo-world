@@ -130,9 +130,7 @@ def catalog(db: Connection, q: Obj) -> Obj:
                 "SELECT decision FROM content.rights_revision WHERE id=%s",
                 (status["rights_revision"],),
             ).fetchone()
-            if not meta.get("url"):
-                raise ApiError("storage_unavailable")
-            item = {k: meta[k] for k in ("citation", "url", "population", "limitations", "licence")}
+            item = rights.source_fields(meta)
             item.update(
                 source_version_id=vid,
                 source_key=key,

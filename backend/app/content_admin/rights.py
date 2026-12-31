@@ -6,6 +6,15 @@ from app.content_admin.common import Obj, identifier, page, require, shape
 from app.content_admin.session import Connection
 from app.errors import ApiError
 
+MISSING = "[missing]"
+
+
+def source_fields(meta: Obj) -> Obj:
+    return {
+        k: meta.get(k) or MISSING
+        for k in ("citation", "url", "population", "limitations", "licence")
+    }
+
 
 def current(db: Connection, src: UUID) -> Obj:
     row = db.execute(
@@ -32,7 +41,7 @@ def current(db: Connection, src: UUID) -> Obj:
     return result
 
 
-def restrict(db: Connection, src: UUID, data: Obj) -> Obj:
+def restrict(db: Connection, src: UUID, data: Obj) -> UUID:
     shape(data, "expected_rights_revision reason")
     expected = data["expected_rights_revision"]
     why = data["reason"]
@@ -41,7 +50,7 @@ def restrict(db: Connection, src: UUID, data: Obj) -> Obj:
         "SELECT content.stop_source(%s,%s,%s)",
         (src, identifier(expected) if expected is not None else None, why),
     )
-    return current(db, src)
+    return src
 
 
 def uses(db: Connection, src: UUID, q: Obj) -> Obj:
@@ -109,9 +118,7 @@ def evidence(db: Connection, vid: UUID, fields: Obj) -> Obj:
         (vid, sid),
     ).fetchall()
     for src, key, metadata, rid, decision, day, pointers in rows:
-        if not metadata.get("url"):
-            raise ApiError("storage_unavailable")
-        item = {k: metadata[k] for k in ("citation", "url", "population", "limitations", "licence")}
+        item = source_fields(metadata)
         item.update(
             source_version_id=src,
             source_key=key,
@@ -134,8 +141,8 @@ def situation(db: Connection, sid: UUID) -> Obj:
     row = db.execute(
         "SELECT external_key,fields FROM content.situation_revision WHERE id=%s", (sid,)
     ).fetchone()
-    if not row or not row[1].get("description") or not row[1].get("risk"):
-        raise ApiError("storage_unavailable")
+    if not row:
+        raise ApiError("not_found")
     links: list[Obj] = []
     for src, passage, location in db.execute(
         "SELECT source_id,passage,location FROM content.evidence WHERE situation=%s ORDER BY id",
@@ -145,7 +152,7 @@ def situation(db: Connection, sid: UUID) -> Obj:
     return dict(
         version_id=sid,
         external_id=row[0],
-        description=row[1]["description"],
-        risk=row[1]["risk"],
+        description=row[1].get("description") or MISSING,
+        risk=row[1].get("risk") or MISSING,
         evidence=links,
     )

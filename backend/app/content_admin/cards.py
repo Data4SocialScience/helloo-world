@@ -1,13 +1,16 @@
 """Card write boundary. Publication accepts only server-prepared search evidence."""
 
+from datetime import UTC, datetime
 from math import isfinite
 from typing import Protocol
 from uuid import UUID
 
+from psycopg.errors import NoDataFound
 from psycopg.types.json import Jsonb
 
 from app.content_admin.common import Obj, blocked, calendar, guard, identifier, require, shape
 from app.content_admin.detail import detail
+from app.content_admin.queue import usable
 from app.content_admin.session import Connection
 from app.content_admin.wire import fingerprint
 from app.errors import ApiError
@@ -76,6 +79,7 @@ def validate_fields(fields: Obj) -> None:
             and claim["kind"] in ("exclusion", "caution")
         ):
             general.add(previous)
+    seen = set()
     for i, c in enumerate(fields["conditions"]):
         shape(
             c,
@@ -83,6 +87,9 @@ def validate_fields(fields: Obj) -> None:
             "caution_claim notes",
         )
         require(type(c["number"]) is int and c["number"] > 0 and type(c["exclusion"]) is bool)
+        if c["number"] in seen:
+            raise blocked("duplicate", f"/fields/conditions/{i}/number")
+        seen.add(c["number"])
         require(c["kind"] in ("safety_critical", "personalisation", "applicability"))
         require(c["operator"] in ("in", "exists", "eq", "gte", "lte"))
         require(isinstance(c["plain_words"], str) and c["plain_words"].strip())
@@ -101,11 +108,7 @@ def validate_fields(fields: Obj) -> None:
         )
         if "caution_claim" in c:
             require(type(c["caution_claim"]) is int and c["caution_claim"] > 0)
-        if (
-            c["exclusion"]
-            and c["kind"] != "safety_critical"
-            and c.get("caution_claim") not in general
-        ):
+        if c["exclusion"] and c.get("caution_claim") not in general:
             raise blocked("general_caution_required", f"/fields/conditions/{i}/caution_claim")
     for variant in fields["variants"]:
         shape(variant, "variant conditions")
@@ -113,42 +116,68 @@ def validate_fields(fields: Obj) -> None:
         require(all(type(n) is int and n > 0 for n in variant["conditions"]))
 
 
-def create(db: Connection, actor: Obj, data: Obj) -> Obj:
+def create(db: Connection, actor: Obj, data: Obj) -> UUID:
     shape(data, BASIC + " placeholder synthetic request_id", "copy_from")
     basics(data)
     require(type(data["placeholder"]) is bool and type(data["synthetic"]) is bool)
     payload = {k: v for k, v in data.items() if k != "request_id"}
     if "copy_from" in data:
         guard(data["copy_from"])
-        digest = bytes.fromhex(data["copy_from"]["hash"])
+        try:
+            return start(db, data, payload, bytes.fromhex(data["copy_from"]["hash"]))
+        except NoDataFound:
+            raise blocked("copy_mismatch", "/copy_from") from None
     else:
         fields = {k: data[k] for k in BASIC.split()}
         fields.update(
             {k: [] for k in (ARRAYS + " claims conditions variants incompatible_cards").split()}
         )
         digest = fingerprint(fields)
+    return start(db, data, payload, digest)
+
+
+def start(db: Connection, data: Obj, payload: Obj, digest: bytes) -> UUID:
     row = db.execute(
         "SELECT content.start_item('card',%s,%s,%s,%s)",
         (identifier(data["request_id"]), Jsonb(payload), fingerprint(data), digest),
     ).fetchone()
     if not row:
         raise ApiError("storage_unavailable")
-    return detail(db, actor, row[0])
+    return UUID(str(row[0]))
 
 
-def save(db: Connection, actor: Obj, vid: UUID, data: Obj) -> Obj:
+def save(db: Connection, actor: Obj, vid: UUID, data: Obj) -> UUID:
     shape(data, "expected fields")
     guard(data["expected"], vid)
     fields = data["fields"]
     validate_fields(fields)
+    for n, claim in enumerate(fields["claims"]):
+        if (
+            "evidence" in claim
+            and not db.execute(
+                "SELECT FROM content.rights_revision WHERE source_id=%s LIMIT 1",
+                (claim["evidence"]["source_version_id"],),
+            ).fetchone()
+        ):
+            raise blocked("missing_evidence", f"/fields/claims/{n}/evidence")
+    bindings: dict[UUID, tuple[UUID, UUID]] = {}
+    for i, c in enumerate(fields["conditions"]):
+        row = db.execute(
+            "SELECT fact FROM content.fact_revision WHERE id=%s", (c["fact_version_id"],)
+        ).fetchone()
+        if not row:
+            raise blocked("question_link", f"/fields/conditions/{i}/fact_version_id")
+        pair = (identifier(c["fact_version_id"]), identifier(c["question_version_id"]))
+        if bindings.setdefault(row[0], pair) != pair:
+            raise blocked("invalid_binding", f"/fields/conditions/{i}/question_version_id")
     db.execute(
         "SELECT content.save_card(%s,%s,%s)",
         (Jsonb(data["expected"]), Jsonb(fields), fingerprint(fields)),
     )
-    return detail(db, actor, vid)
+    return vid
 
 
-def transition(db: Connection, actor: Obj, vid: UUID, data: Obj, index: SearchIndex | None) -> Obj:
+def transition(db: Connection, actor: Obj, vid: UUID, data: Obj, index: SearchIndex | None) -> UUID:
     shape(
         data,
         "expected action",
@@ -199,11 +228,23 @@ def transition(db: Connection, actor: Obj, vid: UUID, data: Obj, index: SearchIn
             covered = [identifier(x) for x in data["covered_versions"]]
             require(vid in covered and len(set(covered)) == len(covered))
         issue = identifier(data.get("hold_id")) if action == "lift_hold" else None
+        if (
+            issue
+            and not db.execute(
+                """SELECT FROM content.serving_restriction h JOIN content.card_version v
+               ON v.card=h.card WHERE v.id=%s AND h.id=%s
+               AND NOT EXISTS(SELECT FROM content.resolution WHERE restriction=h.id)
+               AND (h.all_versions OR EXISTS(SELECT FROM content.restriction_version
+                    WHERE restriction=h.id AND version=v.id))""",
+                (vid, issue),
+            ).fetchone()
+        ):
+            raise blocked("wrong_hold", "/hold_id")
         db.execute(
             "SELECT content.hold_card(%s,%s,%s,%s,%s)",
             (Jsonb(expected), data["reason"], covered, issue, action),
         )
-        return detail(db, actor, vid)
+        return vid
     if "classification" in data:
         require(
             data["classification"]
@@ -225,21 +266,31 @@ def transition(db: Connection, actor: Obj, vid: UUID, data: Obj, index: SearchIn
         guard(data["replaces"])
     if "replacement_id" in data:
         target = identifier(data["replacement_id"])
-        if not db.execute(
-            """SELECT FROM content.card_version v WHERE v.id=%s AND v.id<>%s
-            AND v.lifecycle='published' AND v.review_date>(now() AT TIME ZONE 'UTC')::date
-            AND NOT content.blocked(v.id) AND EXISTS(SELECT FROM content.card_search s
-                WHERE s.card_version=v.id)""",
-            (target, vid),
-        ).fetchone():
+        if target == vid or not usable(db, target):
             raise blocked("replacement_unavailable", "/replacement_id")
     search = None
+    if action == "withdraw":
+        # Never make a safety decision depend on rendering a detail page.
+        if expected["state"] != "published":
+            raise blocked("wrong_state", "/action")
+    else:
+        current = detail(db, actor, vid, index)
+        if any(current["summary"][k] != v for k, v in expected.items()):
+            raise ApiError("conflict", "stale_version")
+        if action not in current["actions"]:
+            code = next(
+                (b["code"] for b in current["blocks"] if b["action"] == action), "wrong_state"
+            )
+            if code in ("role", "review_class"):
+                raise ApiError("not_allowed")
+            raise blocked(
+                code, "/replaces" if code == "predecessor" and "replaces" in data else "/action"
+            )
+        if action == "approve" and calendar(data["review_date"]) <= datetime.now(UTC).date():
+            raise blocked("overdue", "/review_date")
     if action == "publish":
         if "publisher" not in actor["roles"]:
             raise ApiError("not_allowed")
-        current = detail(db, actor, vid)
-        if any(current["summary"][k] != v for k, v in expected.items()):
-            raise ApiError("conflict", "stale_version")
         item = index.prepared(vid, expected["hash"]) if index else None
         if (
             not item
@@ -250,4 +301,4 @@ def transition(db: Connection, actor: Obj, vid: UUID, data: Obj, index: SearchIn
             raise blocked("index_unavailable", "/expected")
         search = Jsonb(item)
     db.execute("SELECT content.move_card(%s,%s)", (Jsonb(data), search))
-    return detail(db, actor, vid, index)
+    return vid
