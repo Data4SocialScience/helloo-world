@@ -229,8 +229,7 @@ def test_F03_AC26_missing_context_and_invalid_boot(tmp_path):
             replace(port, tiers={})
         with pytest.raises(ValueError):
             replace(port, context_prompt="")
-        with pytest.raises(ValueError):
-            Gates(2, {turn.family: (2, 1)}, Queue(tmp_path))
+        assert port.help(finding).reply.mark == (0, 0)
 
     asyncio.run(run())
 
@@ -405,5 +404,130 @@ def test_F03_AC42_failed_intent_does_not_abandon_persistence(tmp_path):
             await draining
         assert [name for name, _ in calls] == ["persist"]
         assert port.front.writes.failures == 1
+
+    asyncio.run(run())
+
+
+def test_F02_AC45_earlier_turn_still_gets_help(tmp_path):
+    async def run():
+        port, turn, calls = build(tmp_path, model(tier="tier_x"))
+        admitted = await port.admit(turn, 0)
+        second = await port.lane(replace(turn, message=uuid4()))
+        assert port.help(second).reply.kind == "safety"
+        result = await port.assess(turn, admitted, ReplyBudget(30))
+        assert port.help(result).reply.mark == (3, 2)
+        assert not port.current(admitted)
+        port.help(second).delivered()
+        port.help(result).delivered()
+        await port.front.writes.drain()
+        assert len(calls) == 4
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("queued", [False, True])
+def test_F03_AC26_followup_gets_help_while_blocked(tmp_path, queued):
+    async def run():
+        port, turn, calls = build(tmp_path, model(needs_context=True))
+        family = port.gates.family(turn.family)
+        hit = family.detect("urgent", ("X",))
+        if queued:
+            family.flushed_offline(hit.event)
+        finding = await port.lane(turn)
+        reply = port.help(finding).reply
+        assert reply.text == port.context_prompt and reply.mark == hit.mark
+        assert not reply.cards and not calls
+        assert await port.admit(turn, 0) is None
+
+    asyncio.run(run())
+
+
+def test_F03_AC36_restart_without_database(tmp_path):
+    async def run():
+        port, turn, calls = build(tmp_path, model(tier="tier_x"), outage=True)
+        gates = Gates(3, None, Queue(tmp_path))
+        port = replace(port, gates=gates)
+        other = uuid4()
+        assert gates.admit(other, uuid4(), 0) is None
+        assert gates.detected_since(other, (0, 0))
+        finding = await port.lane(turn)
+        assert port.help(finding).reply.kind == "safety"
+        port.help(finding).delivered()
+        await port.front.writes.drain()
+        assert len(calls) == 2
+        gates.load({other: (2, 9)})
+        assert gates.admit(other, uuid4(), 0).mark == (2, 9)
+        assert not gates.detected_since(other, (2, 9))
+        assert gates.detected_since(other, (0, 0))
+        assert gates.admit(turn.family, uuid4(), 0) is None
+
+    asyncio.run(run())
+
+
+def test_F03_AC36_bad_mark_isolated(tmp_path):
+    async def run():
+        port, turn, calls = build(tmp_path, model(tier="tier_x"))
+        gates = Gates(3, {turn.family: (3, 1)}, Queue(tmp_path))
+        port = replace(port, gates=gates)
+        assert gates.admit(uuid4(), uuid4(), 0).mark == (0, 0)
+        assert await port.admit(turn, 0) is None
+        assert gates.detected_since(turn.family, (0, 0))
+        finding = await port.lane(turn)
+        assert port.help(finding).reply.kind == "safety"
+        port.help(finding).delivered()
+        await port.front.writes.drain()
+        assert len(calls) == 2
+
+    asyncio.run(run())
+
+
+def test_F02_AC45_spent_budget_still_checks(tmp_path):
+    async def run():
+        port, turn, calls = build(tmp_path, model(tier="tier_x"))
+        result = await port.assess(turn, await port.admit(turn, 0), ReplyBudget(0))
+        assert port.help(result).reply.kind == "safety"
+        port.help(result).delivered()
+        await port.front.writes.drain()
+        assert len(calls) == 2
+
+    asyncio.run(run())
+
+
+def test_F02_AC45_invalid_configuration(tmp_path):
+    port, _, _ = build(tmp_path, model())
+    with pytest.raises(ValueError):
+        replace(port, limits=replace(LIMITS, lane_s=LIMITS.minimum_s))
+    with pytest.raises(ValueError):
+        replace(port, tiers={"tier_x": "URGENT"})
+    with pytest.raises(ValueError):
+        Gates(0, {}, Queue(tmp_path))
+
+
+def test_F02_AC76_assessment_uses_original_consent(tmp_path):
+    async def run():
+        port, turn, calls = build(tmp_path, model(tier="tier_x"))
+        family = port.gates.family(turn.family)
+        assert family.fill(family.generation(), Snapshot("on", 1))
+        admitted = await port.admit(turn, 0)
+        family.begin_change()
+        family.finish_change(Snapshot("off", 2))
+        help = port.help(await port.assess(turn, admitted, ReplyBudget(30)))
+        assert help.reply.save_status == "unconfirmed"
+        help.delivered()
+        await port.front.writes.drain()
+        assert calls[-1][1].snapshot == Snapshot("on", 1)
+
+    asyncio.run(run())
+
+
+def test_F02_AC01_consume_once(tmp_path):
+    async def run():
+        port, turn, calls = build(tmp_path, model())
+        admitted = await port.admit(turn, 0)
+        cleared = await port.assess(turn, admitted, ReplyBudget(30))
+        assert cleared.consume(turn, admitted)
+        assert not cleared.consume(turn, admitted)
+        assert isinstance(await port.assess(turn, admitted, ReplyBudget(30)), Unassessed)
+        assert not calls
 
     asyncio.run(run())
