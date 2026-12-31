@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from math import isfinite
 from uuid import UUID
 
@@ -104,7 +104,9 @@ class Gates:
             raise RuntimeError("history unavailable")
         return token.mark if token.mark[1] else self._initial.get(token.family, (0, 0))
 
-    def admit(self, key: UUID, message: UUID, wait_s: float) -> Admitted | None:
+    def admit(
+        self, key: UUID, message: UUID, wait_s: float, *, source: Turn | None = None
+    ) -> Admitted | None:
         if not self._known(key):
             return None
         family = self.family(key)
@@ -113,7 +115,7 @@ class Gates:
         if token is None:
             return None
         return Admitted(
-            message, self._latest(token), token, Binding(key, message, token.mark), snapshot
+            message, self._latest(token), token, Binding(key, message, token.mark), snapshot, source
         )
 
     def current(self, admitted: Admitted) -> bool:
@@ -215,9 +217,9 @@ class Port:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + wait_s
         while True:
-            admitted = self.gates.admit(turn.family, turn.message, 0)
+            admitted = self.gates.admit(turn.family, turn.message, 0, source=turn)
             if admitted:
-                return replace(admitted, _source=turn)
+                return admitted
             left = deadline - loop.time()
             if left <= 0:
                 return None
