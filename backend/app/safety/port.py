@@ -70,6 +70,15 @@ class Gates:
             raise RuntimeError("history already loaded")
         initial = self._queued.copy()
         for key, mark in committed.items():
+            # Recovery may read a detection committed by this process during the outage.
+            if (
+                isinstance(mark, tuple)
+                and len(mark) == 2
+                and mark[0] == self._boot
+                and type(mark[1]) is int
+                and 0 < mark[1] <= self.family(key).observation().mark[1]
+            ):
+                continue
             if self._valid(mark):
                 initial[key] = max(initial.get(key, (0, 0)), mark)
             else:
@@ -240,13 +249,16 @@ class Port:
         cap, reserve, _ = self.limits.window(Stage.INPUT)
         if min(cap, budget.time_left() - reserve) < self.limits.minimum_s:
             # The ordinary deadline cannot cancel the independent safety lane.
-            return await self.lane(turn) or Unassessed("budget")
+            fallback = await self._check(
+                turn, admitted, ReplyBudget(self.limits.lane_s), lane_only=True
+            )
+            return fallback if isinstance(fallback, Finding) else Unassessed("budget")
         return await self._check(turn, admitted, budget)
 
     async def _check(
-        self, turn: Turn, admitted: Admitted | None, budget: ReplyBudget
+        self, turn: Turn, admitted: Admitted | None, budget: ReplyBudget, *, lane_only: bool = False
     ) -> Finding | Cleared | Unassessed:
-        stage = Stage.LANE if admitted is None else Stage.INPUT
+        stage = Stage.LANE if admitted is None or lane_only else Stage.INPUT
         snapshot = admitted._snapshot if admitted else self.gates.family(turn.family).snapshot()
         try:
             result = await assess(
@@ -273,7 +285,7 @@ class Port:
                     lambda: None,
                 ),
             )
-        if isinstance(decision, Clear) and admitted and self.current(admitted):
+        if isinstance(decision, Clear) and admitted and not lane_only and self.current(admitted):
             return Cleared(turn.message, turn, admitted, decision, self.gates)
         return Unassessed("unavailable")
 

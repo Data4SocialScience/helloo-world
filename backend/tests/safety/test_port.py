@@ -456,6 +456,8 @@ def test_F03_AC36_restart_without_database(tmp_path):
         await port.front.writes.drain()
         assert len(calls) == 2
         gates.load({other: (2, 9)})
+        with pytest.raises(RuntimeError):
+            gates.load({})
         assert gates.admit(other, uuid4(), 0).mark == (2, 9)
         assert not gates.detected_since(other, (2, 9))
         assert gates.detected_since(other, (0, 0))
@@ -525,9 +527,84 @@ def test_F02_AC01_consume_once(tmp_path):
         port, turn, calls = build(tmp_path, model())
         admitted = await port.admit(turn, 0)
         cleared = await port.assess(turn, admitted, ReplyBudget(30))
+        assert not cleared.consume(replace(turn, message=uuid4()), admitted)
         assert cleared.consume(turn, admitted)
         assert not cleared.consume(turn, admitted)
         assert isinstance(await port.assess(turn, admitted, ReplyBudget(30)), Unassessed)
         assert not calls
+
+    asyncio.run(run())
+
+
+def test_F03_AC26_unloaded_context_and_recovery(tmp_path):
+    async def run():
+        port, turn, calls = build(tmp_path, model(needs_context=True), outage=True)
+        gates = Gates(3, None, Queue(tmp_path))
+        port = replace(port, gates=gates)
+        reply = port.help(await port.lane(turn)).reply
+        assert reply.text == port.context_prompt and reply.mark is None
+        assert not calls
+        hit = gates.family(turn.family).detect("urgent", ("X",))
+        gates.family(turn.family).confirm(hit.event)
+        gates.load({turn.family: hit.mark})
+        assert gates.admit(turn.family, uuid4(), 0).mark == hit.mark
+        assert not gates.detected_since(turn.family, hit.mark)
+
+    asyncio.run(run())
+
+
+def test_F02_AC76_expired_budget_preserves_consent(tmp_path):
+    async def run():
+        port, turn, calls = build(tmp_path, model(tier="tier_x"))
+        family = port.gates.family(turn.family)
+        assert family.fill(family.generation(), Snapshot("off", 1))
+        admitted = await port.admit(turn, 0)
+        family.begin_change()
+        family.finish_change(Snapshot("on", 2))
+        help = port.help(await port.assess(turn, admitted, ReplyBudget(0)))
+        assert help.reply.save_status == "not_requested"
+        help.delivered()
+        await port.front.writes.drain()
+        assert calls[-1][1].snapshot == Snapshot("off", 1)
+
+    asyncio.run(run())
+
+
+def test_F02_AC74_waiters_leave_other_families_free(tmp_path):
+    async def run():
+        port, turn, _ = build(tmp_path, model())
+        family = port.gates.family(turn.family)
+        hit = family.detect("urgent", ("X",))
+        waiting = asyncio.create_task(port.admit(turn, 1))
+        await asyncio.sleep(0)
+        assert not waiting.done()
+        assert await port.admit(replace(turn, family=uuid4()), 0)
+        family.confirm(hit.event)
+        assert (await asyncio.wait_for(waiting, 1)).mark == hit.mark
+        assert await port.admit(turn, 0)
+
+    asyncio.run(run())
+
+
+def test_F02_AC49_spent_budget_cannot_release(tmp_path):
+    async def run():
+        fake = model()
+        port, turn, calls = build(tmp_path, fake)
+        result = await port.assess(turn, await port.admit(turn, 0), ReplyBudget(0))
+        assert isinstance(result, Unassessed)
+        assert len(fake.requests) == 1 and not calls
+
+    asyncio.run(run())
+
+
+def test_F03_AC26_queued_mark_without_database(tmp_path):
+    async def run():
+        port, turn, calls = build(tmp_path, model(needs_context=True))
+        queue = Queue(tmp_path)
+        queue.append(entry(4, family=turn.family, snapshot="on"))
+        port = replace(port, gates=Gates(3, None, queue))
+        reply = port.help(await port.lane(turn)).reply
+        assert reply.mark == (1, 4) and not calls
+        assert await port.admit(turn, 0) is None
 
     asyncio.run(run())
