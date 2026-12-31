@@ -40,6 +40,11 @@ its members to a minimum.
      membership or grant;
    - `GRANT sign_in_lookup TO migrator WITH INHERIT FALSE, ADMIN FALSE;`, used
      only to assign the lookup function's owner.
+   Before 0006, the administrator also creates the owner of the one function a
+   background job reads a message through, with no other attribute, membership
+   or grant:
+   - `CREATE ROLE job_reader NOLOGIN NOINHERIT NOBYPASSRLS;`
+   - `GRANT job_reader TO migrator WITH SET TRUE, INHERIT FALSE, ADMIN FALSE;`
    Before 0003, the operator creates three more confined owners in the
    authorised environment. Run once and verify all four SET-only grants.
 

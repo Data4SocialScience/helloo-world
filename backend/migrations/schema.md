@@ -507,3 +507,38 @@ Synthetic wire and digest fixture only. Intentionally reject at check because wo
 ~~~json
 {"dependencies":{"bindings":[{"condition_number":1,"definition":"fixture","fact_key":"f","options":[{"code":"a","label":"A","value":false},{"code":"b","label":"B","value":"unknown"}],"question_key":"q","source":{"card_id":"fixture","fingerprint":"04f02215cafe5faacccfb6ace328082faa75ee6a8c7dcf9fd095ecace3bdec89","version":1},"value_type":"boolean","version":1,"wording":"PLACEHOLDER_UNREVIEWED"}],"captures":[{"body":"fixture","fingerprint":"f16d05ec6b29248d2c61adb1e9263f78e4f7bace1b955014a2d17872cfe4064d","key":"a"}],"cards":[{"body":"{\"status\":\"Draft\"}","fingerprint":"04f02215cafe5faacccfb6ace328082faa75ee6a8c7dcf9fd095ecace3bdec89","key":"fixture"}],"codebook":[{"body":"{}","fingerprint":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a","key":"c"}],"inventory":[{"editors":[],"issues":[],"source":{"card_id":"fixture","fingerprint":"04f02215cafe5faacccfb6ace328082faa75ee6a8c7dcf9fd095ecace3bdec89","version":1},"status":"clear"}],"rights_register":{"body":"key,flag\na,unknown\n","fingerprint":"d3d7fe0aa9d521616dc03ad9310533d0e1f54d17592be602278f02d4d79f5d35","key":"r"},"situations":[{"body":"{}","fingerprint":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a","key":"s"}],"sources":[{"body":"{}","fingerprint":"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a","key":"a"}]},"selection":[{"card_id":"fixture","fingerprint":"04f02215cafe5faacccfb6ace328082faa75ee6a8c7dcf9fd095ecace3bdec89","version":1}],"workbook_rows":"[]"}
 ~~~
+
+## 0006 · What the record keeps (T7, with T9's three items)
+
+Founder, 31 December 2026, approved for building and testing only, to be reviewed later. Additive: no stored value is rewritten and every rule can be undone by a later migration. All rules of the foundation apply to what is new: family-qualified keys, forced row security, transaction-local family scope, no owner rights for runtime identities, erasure with the family.
+
+### Columns and values
+
+| Table | Change |
+|---|---|
+| `family.message` | `child` (the child the parent chose); `answers_prompt` (set on a tapped answer, which has no words); `recorded_at` (database time, set by trigger; NULL on rows from before) |
+| `family.prompt` | `incident`, required for a clarification asked in a reply; kind `which_child` (no child, no question version); `recorded_at` |
+| `family.extracted_field` | `source` (`parent`, `child`, `someone_else`), required on new rows, never updatable; `value_code` is a closed token; state `corrected` (`setting` only, no span) |
+| `family.moment` | `source_label` adds `someone_else_said`, which cannot be changed to another label, and whose fields must all be `someone_else` |
+| `family.derived_label` | `slot_no` in the unique key; `model_version` and `prompt_version` NULL only for code-made, abstained or parent-set rows |
+| `family.household_fact` | `value_codes` are closed tokens |
+| `family.job` | kind `deferred_tagging`, which writes what a rebuild writes |
+
+### `family.stated_fact`
+
+What the parent mentioned without being asked. It is not an answer and is kept apart from `answered_question`. `child` is NULL only for a concern whose child is not yet known. `concern` marks a possible harm; `source` says who said it; `value_code` may be NULL for a doubtful concern; a span quotes the parent's words. It depends on its source message (so deleting the message deletes it), needs an open conversation and incident and a source with words, and lives until the message's `expires_at`. When the words expire, the row keeps only that something was said: topic, value, quote, child and concern are all cleared. `app_runtime` may insert, read and end a row (`invalidated_at`, `reason_code`); it cannot change what it says. A card held for safety never opens on it.
+
+### The two times, and wordless answers
+
+- `family.latest_words_at(conversation, excluding)`: the newest words of the parent there. A tapped answer is not words. A concern event counts, so that a message the safety route took without a row still counts. Never below the conversation's `opened_at`.
+- `family.asked_at(prompt)`: the earlier of `opened_at` and `recorded_at`.
+- A message may have no text only when `answers_prompt` names a question of that conversation; it may then not have text. `answered_question` accepts such a message as the source for that question only, without a span, while unexpired, and for the question's own incident.
+- Anything that schedules expiry selects by `expires_at` or `valid_until`, never by the presence of text.
+
+### One message for a background job
+
+`family.job_message_text()` returns the text of the one message the caller's job pins, directly or through its moment. `SECURITY DEFINER`, owned by `job_reader` (NOLOGIN, no bypass), executable by `worker_runtime` only, with no column grant on message text to the worker. It refuses unless: the caller has set the role `worker_runtime`; the job named by the transaction settings is of kind `rebuild` or `deferred_tagging`, running, leased with this token and not past its lease; every source it pins is at its current version; they name exactly one message; the family has no deletion request and no tombstone on the family, the message or a pinned record; storage is on; and the message is unexpired. Each refusal carries a fixed code (`job_message_*`), never data.
+
+### Bootstrap
+
+`job_reader` is created by the administrator before this migration (`backend/db/init/05-jobs.sql`; `backend/db/SUPABASE.md`).
