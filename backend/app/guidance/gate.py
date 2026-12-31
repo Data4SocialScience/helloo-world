@@ -2,7 +2,13 @@ from datetime import date
 from math import isfinite
 
 from .checks import complete
-from .ports import InvalidRegistry, Reader
+from .ports import (
+    ConflictingBinding,
+    ContentChanged,
+    InvalidRegistry,
+    MissingGeneralCaution,
+    Reader,
+)
 from .types import (
     Assessment,
     Card,
@@ -120,15 +126,10 @@ def _bindings(state: Snapshot, reader: Reader) -> GateResult:
     return GateResult("eligible", Selection(state))
 
 
-def prepare(
-    request: Request, version: str, digest: bytes, reader: Reader, variant: str = "general"
-) -> GateResult:
-    """One version at a time from a scoped, possibly batched reader."""
-    if (
+def valid_scope(request: Request) -> bool:
+    return not (
         not isinstance(request, Request)
-        or not all(
-            map(_id, (request.family, request.child, request.incident, request.turn, version))
-        )
+        or not all(map(_id, (request.family, request.child, request.incident, request.turn)))
         or type(request.context_version) is not int
         or request.context_version < 1
         or type(request.age_months) is not int
@@ -136,6 +137,16 @@ def prepare(
         or request.band_open is not True
         or request.ordinary_allowed is not True
         or type(request.allow_placeholders) is not bool
+    )
+
+
+def prepare(
+    request: Request, version: str, digest: bytes, reader: Reader, variant: str = "general"
+) -> GateResult:
+    """One version at a time from a scoped, possibly batched reader."""
+    if (
+        not valid_scope(request)
+        or not _id(version)
         or not isinstance(digest, bytes)
         or len(digest) != 32
     ):
@@ -168,6 +179,12 @@ def prepare(
         if card.variant != variant or not _id(card.variant) or not complete(card):
             return GateResult("invalid_assembly")
         return _bindings(state, reader)
+    except ContentChanged:
+        return GateResult("content_changed")
+    except ConflictingBinding:
+        return GateResult("conflicting_binding")
+    except MissingGeneralCaution:
+        return GateResult("missing_general_caution")
     except InvalidRegistry:
         return GateResult("invalid_registry")
     except Exception:  # noqa: BLE001 - never propagate private adapter errors
