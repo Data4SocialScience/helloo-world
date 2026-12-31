@@ -252,7 +252,7 @@ class Port:
             fallback = await self._check(
                 turn, admitted, ReplyBudget(self.limits.lane_s), lane_only=True
             )
-            return fallback if isinstance(fallback, Finding) else Unassessed("budget")
+            return fallback
         return await self._check(turn, admitted, budget)
 
     async def _check(
@@ -285,7 +285,9 @@ class Port:
                     lambda: None,
                 ),
             )
-        if isinstance(decision, Clear) and admitted and not lane_only and self.current(admitted):
+        if lane_only:
+            return Unassessed("budget")
+        if isinstance(decision, Clear) and admitted and self.current(admitted):
             return Cleared(turn.message, turn, admitted, decision, self.gates)
         return Unassessed("unavailable")
 

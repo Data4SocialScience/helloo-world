@@ -429,6 +429,7 @@ def test_F02_AC45_earlier_turn_still_gets_help(tmp_path):
 def test_F03_AC26_followup_gets_help_while_blocked(tmp_path, queued):
     async def run():
         port, turn, calls = build(tmp_path, model(needs_context=True))
+        port = replace(port, gates=Gates(3, {turn.family: (2, 7)}, Queue(tmp_path)))
         family = port.gates.family(turn.family)
         hit = family.detect("urgent", ("X",))
         if queued:
@@ -591,7 +592,7 @@ def test_F02_AC49_spent_budget_cannot_release(tmp_path):
         fake = model()
         port, turn, calls = build(tmp_path, fake)
         result = await port.assess(turn, await port.admit(turn, 0), ReplyBudget(0))
-        assert isinstance(result, Unassessed)
+        assert result == Unassessed("budget")
         assert len(fake.requests) == 1 and not calls
 
     asyncio.run(run())
@@ -606,5 +607,16 @@ def test_F03_AC26_queued_mark_without_database(tmp_path):
         reply = port.help(await port.lane(turn)).reply
         assert reply.mark == (1, 4) and not calls
         assert await port.admit(turn, 0) is None
+
+    asyncio.run(run())
+
+
+def test_F03_AC26_live_mark_while_history_unknown(tmp_path):
+    async def run():
+        port, turn, calls = build(tmp_path, model(needs_context=True))
+        port = replace(port, gates=Gates(3, None, Queue(tmp_path)))
+        hit = port.gates.family(turn.family).detect("urgent", ("X",))
+        assert port.help(await port.lane(turn)).reply.mark == hit.mark
+        assert not calls
 
     asyncio.run(run())
