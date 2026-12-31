@@ -5,7 +5,7 @@ from .types import Assessment, Condition, Definition, Fact, Request, Snapshot
 
 
 class Reader(Protocol):
-    """Transaction-scoped adapter. Map owner failures to None or Unavailable.
+    """Transaction-scoped adapter. Map owner failures to None or ReaderFailure.
 
     Read current T4 published material and scoped T7 state_for results together.
     servable requires all SR-11/18 metadata, rights, dependency and hold checks.
@@ -30,5 +30,17 @@ class InvalidRegistry(Exception):
     pass
 
 
-class Unavailable(Exception):
+class ReaderFailure(Exception):
+    pass
+
+
+class ContentChanged(Exception):
+    pass
+
+
+class ConflictingBinding(Exception):
+    pass
+
+
+class MissingGeneralCaution(Exception):
     pass

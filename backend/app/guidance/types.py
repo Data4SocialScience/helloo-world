@@ -23,6 +23,10 @@ class Condition:
     revision: str
     question: str
     kind: str
+    operator: str = ""
+    operand: Value = None
+    exclusion: bool = False
+    value_type: str = ""
 
 
 @dataclass(frozen=True)
@@ -59,6 +63,26 @@ class Block:
     claim: str
     kind: str
     text: str = field(repr=False)
+
+    @property
+    def storage_kind(self) -> str:
+        """Proposed T9 projection onto reply_block. Display always uses kind."""
+        return {
+            "notice": "acknowledgement",
+            "disclosure": "caution",
+            "exclusion": "caution",
+            "uncertainty": "caution",
+            "rationale": "explanation",
+            "wording": "script",
+        }.get(self.kind, self.kind)
+
+    @property
+    def source(self) -> str:
+        return "bundle" if self.kind == "notice" else "card"
+
+    @property
+    def claim_ids(self) -> tuple[str, ...]:
+        return () if self.kind in ("notice", "disclosure") else (self.claim,)
 
 
 @dataclass(frozen=True)

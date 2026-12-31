@@ -260,13 +260,13 @@ def test_concern_without_value():
 
 
 def test_failure_and_version():
-    from app.guidance.ports import Unavailable
+    from app.guidance.ports import ReaderFailure
 
     class Broken(Reader):
         def read(self, *args):
             raise self.error
 
-    for error in (Unavailable(), RuntimeError("private")):
+    for error in (ReaderFailure(), RuntimeError("private")):
         reader = Broken()
         reader.error = error
         assert gate(reader).reason == "unavailable"
@@ -306,3 +306,36 @@ def test_variant_and_required_caution():
         snapshot, card=replace(card, blocks=blocks[:1], required_cautions=("b",))
     )
     assert gate(reader).reason == "invalid_assembly"
+
+
+def test_consistent_foreign_snapshot():
+    other = replace(request, child="another")
+    reader = Reader()
+    reader.current = replace(snapshot, request=other, evidence=(replace(fact, scope=other),))
+    assert gate(reader).reason == "context_changed"
+
+
+def test_unrecognised_owner_status():
+    class Owner(Reader):
+        def assess(self, state, facts):
+            return Assessment("invented", ("general",))
+
+    assert gate(Owner()).reason == "invalid_assessment"
+
+
+@pytest.mark.parametrize(
+    "changes,reason",
+    [
+        (dict(card=replace(card, age_max=89)), "content_changed"),
+        (dict(card=replace(card, content_class=3)), "content_changed"),
+        (dict(evidence=(replace(fact, standing=False),)), "context_changed"),
+        (dict(evidence=(replace(fact, concern=True),)), "context_changed"),
+    ],
+)
+def test_recheck_codes(changes, reason):
+    reader = Reader()
+    chosen = gate(reader).selected
+    reader.current = replace(snapshot, **changes)
+    if "card" in changes and changes["card"].content_class == 3:
+        assert gate(reader).reason == "invalid_assembly"
+    assert recheck(chosen, request, reader) == reason
