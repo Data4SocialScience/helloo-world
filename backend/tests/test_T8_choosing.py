@@ -156,3 +156,127 @@ def test_AC59():
     req, s, _, fake = setup()
     assert choose(replace(req, budget=ReplyBudget(4.05)), s) == Unavailable("ranking")
     assert not fake.requests
+
+
+def test_not_search_order():
+    req, s, _, fake = setup(order=("c1", "c0"))
+    result = choose(req, replace(s, entries=(BROKEN, LOST)))
+    assert result.cards == (("lost", 1),)
+    assert "brokenaction" not in fake.requests[-1].data
+
+
+def test_C_slow():
+    from testhooks.fake_llm import Delay
+
+    req, s, _, fake = setup()
+    fake.script(Task.RANK_CARDS, Delay(1, dict(order=["c0"])))
+    assert choose(replace(req, budget=ReplyBudget(4.4)), s) == Unavailable("ranking")
+    assert [r.call for r in fake.requests] == [Call.C]
+    assert fake.cancelled
+
+
+def test_safety_before_stale_history():
+    from app.guidance.service import SafetyHandoff
+
+    req, s, _, fake = setup()
+    fake.script(
+        Task.SAFETY_ASSESS,
+        dict(tier="hit", rule_ids=[], triggers=[], needs_context=False, resolution=None),
+    )
+    assert isinstance(choose(req, s), SafetyHandoff)
+
+
+@pytest.mark.parametrize(
+    "what", ["family", "incident", "child", "span", "duplicate", "history", "live"]
+)
+def test_scope(what):
+    req, s, _, fake = setup()
+    if what == "live":
+        s = replace(s, scope=replace(s.scope, allow_placeholders=False))
+        req = replace(req, scope=s.scope)
+    elif what == "duplicate":
+        s = replace(s, entries=(TURN, TURN))
+    elif what == "span":
+        s = replace(s, span="foreign")
+    elif what == "history":
+        s = replace(s, history=None)
+    else:
+        s = replace(s, scope=replace(s.scope, **{what: "other"}))
+    assert isinstance(choose(req, s), Unavailable)
+    assert not fake.requests
+
+
+def test_barrier_failed_step_intent_and_stop():
+    req, s, lib, fake = setup()
+    both = frozenset({"time", "cost"})
+    good = replace(BROKEN, variant="no_cost", satisfies=both)
+    lib.stopped = ("stopped",)
+    entries = (
+        replace(good, version="stopped"),
+        replace(good, version="renamed", variant="general"),
+        replace(good, version="partial", satisfies=frozenset({"time"})),
+        replace(good, version="mismatch", intent="disagreement"),
+        good,
+    )
+    result = choose(
+        req,
+        replace(s, entries=entries, failed=frozenset({("repair", "general")}), constraints=both),
+    )
+    assert result.selection.snapshot.card.variant == "no_cost"
+    assert all(
+        name not in fake.requests[0].data for name in ("stopped", "renamed", "partial", "mismatch")
+    )
+
+
+def test_nearby_held_no_question():
+    req, s, lib, _ = setup()
+    lib.held = ("turn", "lost")
+    d = choose(req, s)
+    assert d.cards == (("broken", 1),) and d.offer is None
+
+
+def test_general_and_correction_shared_cap():
+    req, s, _, _ = setup()
+    s = replace(s, entries=(), general_question=QUESTION)
+    d = choose(req, s)
+    assert d.offer == QUESTION and d.gap and len(d.blocks) == 2
+    assert choose(req, replace(s, history=(Asked("other", "f", "q", "correction"),))).offer is None
+
+
+def test_many_held_and_recheck():
+    req, s, lib, fake = setup()
+    entries = tuple(replace(BROKEN, version=str(i)) for i in range(143))
+    lib.held = tuple(c.version for c in entries)
+    scene = replace(s, entries=entries)
+    d = choose(req, scene)
+    assert d.offer == QUESTION and d.blocks and d.gap
+    assert fake.requests[-1].data.count("QUESTION_F") == 1
+    assert "WHY_F" in fake.requests[-1].data
+    assert QUESTION.display.endswith("Y\nN\nSkip")
+    assert choose(req, replace(scene, history=(Asked("child", "f", "q", "open"),))).offer is None
+
+
+def test_interleaved_offer():
+    req, s, lib, _ = setup()
+    lib.held = ("broken",)
+    reads = iter([s, replace(s, history=(Asked("child", "f", "q", "open"),))])
+    assert asyncio.run(Chooser(lambda scope: next(reads)).answer(req)) == Unavailable(
+        "context_changed"
+    )
+
+
+def test_search_outage_vs_db():
+    from app.guidance.choosing import SearchUnavailable
+
+    req, _, _, fake = setup()
+
+    def outage(scope):
+        raise SearchUnavailable
+
+    def down(scope):
+        raise RuntimeError("private")
+
+    d = asyncio.run(Chooser(outage).answer(req))
+    assert d.kind == "fallback" and not d.gap and d.offer is None
+    assert asyncio.run(Chooser(down).answer(req)) == Unavailable("dependency")
+    assert [r.call for r in fake.requests] == [Call.D]
