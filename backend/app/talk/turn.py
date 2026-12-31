@@ -72,8 +72,9 @@ class TurnLimits:
 
     admit_s: float
     open_s: float
-    lane_s: float  # the safety check alone, even when the budget is spent
+    lane_s: float  # safety's own limit for its check, even when the budget is spent
     commit_s: float
+    margin_s: float  # scheduling slack on top of a wait safety itself bounds
 
     def __post_init__(self) -> None:
         if not all(isfinite(value) and value > 0 for value in vars(self).values()):
@@ -123,8 +124,10 @@ class Failed:
 
 type Outcome = Answer | Help | Concern | Refused | Failed
 
-# Releases that outlive the request that started them.
+# Releases that outlive the request that started them, and safety checks that
+# go on when their request is gone.
 _late: set[asyncio.Task[None]] = set()
+_checks: set[asyncio.Future[object]] = set()
 
 
 def _log(stage: str, error: Exception) -> None:
@@ -138,6 +141,21 @@ async def _bounded(stage: str, work: Awaitable[None], seconds: float) -> None:
         await asyncio.wait_for(work, seconds)
     except Exception as error:  # noqa: BLE001
         _log(stage, error)
+
+
+def _finished(check: asyncio.Future[object]) -> None:
+    _checks.discard(check)
+    if not check.cancelled():
+        check.exception()  # read it, so no words reach the loop's own report
+
+
+async def _safely[T](work: Awaitable[T], seconds: float) -> T:
+    """Waits for a safety check without ever cancelling it: a concern found
+    after the parent has gone is still recorded."""
+    check = asyncio.ensure_future(work)
+    _checks.add(check)  # type: ignore[arg-type]
+    check.add_done_callback(_finished)  # type: ignore[arg-type]
+    return await asyncio.wait_for(asyncio.shield(check), seconds)
 
 
 def _help(ports: Ports, finding: Finding, then: After = _nothing) -> Help | Concern:
@@ -158,11 +176,19 @@ def _help(ports: Ports, finding: Finding, then: After = _nothing) -> Help | Conc
 
 
 async def _unassessed(
-    turn: Turn, ports: Ports, limits: TurnLimits, otherwise: Refused | Failed
+    turn: Turn,
+    ports: Ports,
+    limits: TurnLimits,
+    otherwise: Refused | Failed,
+    *,
+    outage: bool = False,
 ) -> Outcome:
     """Words that will get no routine answer are still checked for safety."""
     try:
-        finding = await asyncio.wait_for(ports.safety.lane(turn), limits.lane_s)
+        finding = await _safely(
+            ports.safety.lane(turn, outage=turn.outage or outage),
+            limits.lane_s + limits.margin_s,
+        )
     except Exception as error:  # noqa: BLE001 - not assessed, so it is resent
         _log("lane", error)
         return otherwise
@@ -190,12 +216,17 @@ def _free_when_opened(
 
 async def run(turn: Turn, ports: Ports, budget: ReplyBudget, limits: TurnLimits) -> Outcome:
     admitted: Admitted | None = None
+    failed = False
     try:
-        admitted = await asyncio.wait_for(ports.safety.admit(turn), limits.admit_s)
+        admitted = await asyncio.wait_for(
+            ports.safety.admit(turn, limits.admit_s), limits.admit_s + limits.margin_s
+        )
     except Exception as error:  # noqa: BLE001 - nothing may leave this boundary
         _log("admit", error)
+        failed = True
     if admitted is None:
-        return await _unassessed(turn, ports, limits, Failed("storage_unavailable"))
+        unreachable = Failed("storage_unavailable")
+        return await _unassessed(turn, ports, limits, unreachable, outage=failed)
     opening_task = asyncio.ensure_future(ports.records.open(turn, admitted))
     try:
         opening = await asyncio.wait_for(asyncio.shield(opening_task), limits.open_s)
@@ -205,7 +236,8 @@ async def run(turn: Turn, ports: Ports, budget: ReplyBudget, limits: TurnLimits)
     except Exception as error:  # noqa: BLE001
         _log("open", error)
         _free_when_opened(opening_task, turn, ports, limits)
-        return await _unassessed(turn, ports, limits, Failed("storage_unavailable"))
+        unreachable = Failed("storage_unavailable")
+        return await _unassessed(turn, ports, limits, unreachable, outage=True)
     match opening:
         case Opened():
             return await _process(turn, admitted, opening, ports, budget, limits)
@@ -239,6 +271,7 @@ async def _again(
             label=label,
             notice=ports.guidance.notice(label),
             current=ports.safety.current,
+            detected_since=lambda gated: ports.safety.detected_since(turn.family.family_id, gated),
             selected=None if turn.child is None else str(turn.child),
         )
     except Exception as error:  # noqa: BLE001
@@ -292,7 +325,11 @@ async def _process(
             pending = ports.understanding.start(turn)
         except Exception as error:  # noqa: BLE001 - the safety check goes on
             _log("understanding", error)
-        assessment = await asyncio.wait_for(ports.safety.assess(turn), budget.time_left())
+        # Never cut off by a spent budget: safety then uses its own lane.
+        assessment = await _safely(
+            ports.safety.assess(turn, admitted, budget),
+            max(budget.time_left(), 0) + limits.lane_s + limits.margin_s,
+        )
         if isinstance(assessment, Finding):
             holding = False
             return _help(ports, assessment, free)

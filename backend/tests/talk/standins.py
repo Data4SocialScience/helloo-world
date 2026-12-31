@@ -33,7 +33,7 @@ NOTICE = Block("notice", "bundle", (), "PLACEHOLDER_UNREVIEWED")
 DRAFT = Draft("guidance", (ADVICE,), (("version", 1),), "child", None, (), False)
 HELP = object()
 OPENED = Opened(uuid4(), uuid4(), 0)
-LIMITS = TurnLimits(admit_s=0.2, open_s=0.2, lane_s=0.2, commit_s=0.2)
+LIMITS = TurnLimits(admit_s=0.2, open_s=0.2, lane_s=0.2, commit_s=0.2, margin_s=0.05)
 
 
 class World:
@@ -50,13 +50,16 @@ class World:
         self.answering: object = None
         self.commitment: Commitment | None = None
         self.is_current = True
-        self.mark: Mark = (1, 0)
+        self.mark: Mark = (0, 0)
         self.labelled: Label = "current"
         self.cancelled = 0
         self.hangs: set[str] = set()
         self.wait: asyncio.Event | None = None
         self.given: dict[str, object] = {}
         self.delivered = 0
+        self.since = False
+        self.used = 0
+        self.consumable = True
 
     def ports(self) -> Ports:
         return Ports(safety=self, understanding=self, guidance=self, records=self)
@@ -71,19 +74,28 @@ class World:
         if name in self.hangs:
             await asyncio.Event().wait()
 
+    def cleared(self, turn: UUID) -> Cleared:
+        return Cleared(turn, "none", self._consume)
+
+    def _consume(self) -> bool:
+        self.used += 1
+        return self.consumable and self.used == 1
+
     # safety
-    async def admit(self, turn: Turn) -> Admitted | None:
+    async def admit(self, turn: Turn, wait_s: float) -> Admitted | None:
         await self._step("admit")
         return Admitted(turn.message, self.mark, object()) if self.admits else None
 
-    async def assess(self, turn: Turn) -> Assessment:
+    async def assess(self, turn: Turn, admitted: Admitted, budget: ReplyBudget) -> Assessment:
         await self._step("assess")
+        self.given["assess"] = (admitted, budget)
         if self.wait is not None:
             await self.wait.wait()
-        return self.assessment or Cleared(turn.message, "none")
+        return self.assessment or self.cleared(turn.message)
 
-    async def lane(self, turn: Turn) -> Finding | None:
+    async def lane(self, turn: Turn, *, outage: bool) -> Finding | None:
         await self._step("lane")
+        self.given["outage"] = outage
         return Finding(turn.message, "lane") if self.lane_finds else None
 
     def help(self, finding: Finding) -> SafetyHelp:
@@ -97,6 +109,10 @@ class World:
     def current(self, admitted: Admitted) -> bool:
         self._call("current")
         return self.is_current
+
+    def detected_since(self, family: UUID, gated: Mark) -> bool:
+        self._call("detected_since")
+        return self.since
 
     # understanding
     def start(self, turn: Turn) -> World:

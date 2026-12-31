@@ -18,7 +18,8 @@ import {
 
 const NOW = Date.UTC(2026, 0, 1, 12);
 const MINUTE = 60_000;
-const mark = (epoch: string, boot = "1") => ({ boot, epoch });
+/** As the server sends them: (0, 0) with no detection, else both above zero. */
+const mark = (epoch: string, boot = epoch === "0" ? "0" : "1") => ({ boot, epoch });
 
 const advice = (gatedAt = mark("0")): Reply => ({
   kind: "guidance",

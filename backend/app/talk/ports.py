@@ -43,6 +43,8 @@ class Turn:
     text: str
     conversation: UUID | None = None
     child: UUID | None = None
+    # The front door already knows that saving cannot be reached.
+    outage: bool = False
 
 
 @dataclass(frozen=True)
@@ -63,6 +65,9 @@ class Cleared:
 
     turn: UUID
     held_tier: Literal["none", "concern"]
+    # Safety's own single use: True once, at the gate, and only while the
+    # admission and the message are still the ones assessed.
+    consume: Callable[[], bool] = field(repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -241,15 +246,18 @@ type Commitment = Committed | LeaseLost | SafetyMoved | Changed | Removed
 
 
 class Safety(Protocol):
-    async def admit(self, turn: Turn) -> Admitted | None:
+    async def admit(self, turn: Turn, wait_s: float) -> Admitted | None:
         """None when an earlier concern is not yet safely recorded."""
         ...
 
-    async def assess(self, turn: Turn) -> Assessment: ...
+    async def assess(self, turn: Turn, admitted: Admitted, budget: ReplyBudget) -> Assessment:
+        """Safety falls back to its own lane when the budget is spent."""
+        ...
 
-    async def lane(self, turn: Turn) -> Finding | None:
+    async def lane(self, turn: Turn, *, outage: bool) -> Finding | None:
         """The safety check alone, for words that get no routine answer. It
-        needs no storage and uses context only where it can be read."""
+        needs no storage and uses context only where it can be read. `outage`
+        means saving is known to be out."""
         ...
 
     def help(self, finding: Finding) -> SafetyHelp:
@@ -259,6 +267,11 @@ class Safety(Protocol):
 
     def current(self, admitted: Admitted) -> bool:
         """No concern since this message was admitted. No waiting, no I/O."""
+        ...
+
+    def detected_since(self, family: UUID, gated: Mark) -> bool:
+        """For a saved answer: a concern, one still being recorded, or history
+        that cannot be read. No waiting, no I/O."""
         ...
 
 

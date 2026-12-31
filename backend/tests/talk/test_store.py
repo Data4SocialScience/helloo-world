@@ -122,7 +122,7 @@ def checked(turn: Turn, home: Home, card: tuple[str, str]) -> Checked:
 
 
 def admitted(turn: Turn) -> Admitted:
-    return Admitted(turn.message, (1, 0), object())
+    return Admitted(turn.message, (0, 0), object())
 
 
 def open_(records: Store, turn: Turn) -> Any:
@@ -170,7 +170,7 @@ def test_a_message_sent_twice_creates_nothing_twice(card: tuple[str, str]) -> No
     assert isinstance(again, Stored)
     assert again.blocks == checked(turn, home, card).draft.blocks
     assert again.cards == ((card[0], 1),) and again.child == str(home.child)
-    assert again.gated == (1, 0) and not again.superseded
+    assert again.gated == (0, 0) and not again.superseded
     for table in ("conversation", "message", "reply", "moment"):
         assert home.count(table) == 1, table
 

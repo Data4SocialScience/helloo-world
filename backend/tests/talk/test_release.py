@@ -23,8 +23,8 @@ DRAFT = Draft("guidance", (ADVICE,), (("version", 1),), "child", None, (), False
 def parts(**changes: Any) -> dict[str, Any]:
     checked = Checked(TURN, DRAFT)
     return {
-        "admitted": Admitted(TURN, (1, 0), object()),
-        "cleared": Cleared(TURN, "none"),
+        "admitted": Admitted(TURN, (0, 0), object()),
+        "cleared": Cleared(TURN, "none", lambda: True),
         "checked": checked,
         "committed": Committed(TURN, uuid4(), uuid4(), checked),
         "label": "current",
@@ -99,7 +99,7 @@ def stored(**changes: Any) -> Stored:
         "blocks": (ADVICE,),
         "cards": (("version", 1),),
         "child": "child",
-        "gated": (1, 0),
+        "gated": (0, 0),
         "superseded": False,
         **changes,
     }
@@ -108,9 +108,10 @@ def stored(**changes: Any) -> Stored:
 
 def again(record: object, **changes: Any) -> Releasable | Withheld:
     values: dict[str, Any] = {
-        "admitted": Admitted(TURN, (1, 0), object()),
+        "admitted": Admitted(TURN, (0, 0), object()),
         "label": "current",
         "current": lambda admitted: True,
+        "detected_since": lambda gated: False,
         **changes,
     }
     return release_stored(TURN, stored=record, notice=WITHDRAWN, **values)
@@ -126,7 +127,7 @@ def test_a_saved_answer_is_replayed_only_through_the_same_gate() -> None:
 
 @pytest.mark.parametrize(
     ("record", "latest"),
-    [(stored(superseded=True), (1, 0)), (stored(), (1, 1)), (stored(), (2, 0))],
+    [(stored(superseded=True), (0, 0)), (stored(), (1, 1)), (stored(), (2, 1))],
     ids=["marked", "detected_since", "detected_in_a_later_run"],
 )
 def test_advice_from_before_a_safety_concern_is_never_replayed(
@@ -148,7 +149,7 @@ def test_only_the_release_module_can_build_an_answer() -> None:
             cards=(),
             child=None,
             label="current",
-            gated=(1, 0),
+            gated=(0, 0),
             seal=object(),
         )
 
@@ -167,3 +168,28 @@ def test_an_answer_for_a_child_the_parent_did_not_choose_is_withheld() -> None:
     assert fresh(selected="other") == Withheld("another_child")
     assert again(stored(), selected="other") == Withheld("another_child")
     assert isinstance(again(stored(), selected="child"), Releasable)
+
+
+@pytest.mark.parametrize("answer", [False, None, 1])
+def test_a_clearance_that_is_not_accepted_releases_nothing(answer: object) -> None:
+    cleared = Cleared(TURN, "none", lambda: answer)  # type: ignore[arg-type, return-value]
+    assert fresh(cleared=cleared) == Withheld("assessment")
+
+
+def test_a_clearance_is_not_spent_on_an_answer_the_gate_refuses() -> None:
+    spent: list[bool] = []
+    cleared = Cleared(TURN, "none", lambda: not spent.append(True))
+    assert isinstance(fresh(cleared=cleared, current=lambda admitted: False), Withheld)
+    assert spent == []
+
+
+@pytest.mark.parametrize("answer", [True, None, 1])
+def test_a_replay_needs_history_to_say_nothing_was_detected(answer: object) -> None:
+    asked: list[object] = []
+
+    def since(gated: object) -> object:
+        asked.append(gated)
+        return answer
+
+    assert again(stored(), detected_since=since) == Withheld("safety_unsettled")
+    assert asked == [(0, 0)]

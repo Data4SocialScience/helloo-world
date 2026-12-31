@@ -55,6 +55,7 @@ def test_one_message_in_order_ends_with_the_gate() -> None:
         "label",
         "current",
     ]
+    assert world.used == 1
 
 
 @pytest.mark.parametrize(
@@ -62,7 +63,7 @@ def test_one_message_in_order_ends_with_the_gate() -> None:
     [
         ({"admits": False}, Failed("storage_unavailable")),
         ({"assessment": Unassessed("timeout")}, Failed("model_unavailable")),
-        ({"assessment": Cleared(uuid4(), "none")}, Failed("model_unavailable")),
+        ({"assessment": Cleared(uuid4(), "none", lambda: True)}, Failed("model_unavailable")),
         ({"assessment": "clear"}, Failed("model_unavailable")),
         ({"answering": NoAnswer("output_check")}, Failed("model_unavailable")),
         ({"answering": DRAFT}, Failed("model_unavailable")),
@@ -93,7 +94,7 @@ def test_without_each_step_no_advice_comes_out(change: dict[str, Any], expected:
 
 @pytest.mark.parametrize(
     "assessment",
-    [{"assessment": Unassessed("x")}, {"assessment": Cleared(uuid4(), "none")}],
+    [{"assessment": Unassessed("x")}, {"assessment": Cleared(uuid4(), "none", lambda: True)}],
     ids=["failed", "another_message"],
 )
 def test_nothing_is_composed_or_saved_without_a_clearance(assessment: dict[str, Any]) -> None:
@@ -224,7 +225,7 @@ def stored(**changes: Any) -> Stored:
         "blocks": (ADVICE,),
         "cards": (("version", 1),),
         "child": "child",
-        "gated": (1, 0),
+        "gated": (0, 0),
         "superseded": False,
         **changes,
     }
@@ -236,13 +237,13 @@ def test_a_retry_replays_the_saved_answer_without_calling_a_model() -> None:
     world.opening = stored()
     outcome = go(world)
     assert isinstance(outcome, Answer)
-    assert world.calls == ["admit", "open", "label", "current"]
+    assert world.calls == ["admit", "open", "label", "detected_since", "current"]
     assert world.given["label"] == DRAFT.cards
 
 
 @pytest.mark.parametrize(
     ("latest", "gated", "marked", "writes"),
-    [((1, 2), (1, 1), False, 1), ((2, 0), (1, 1), False, 1), ((1, 1), (1, 1), True, 0)],
+    [((1, 2), (1, 1), False, 1), ((2, 1), (1, 1), False, 1), ((1, 1), (1, 1), True, 0)],
     ids=["found_since", "found_in_a_later_run", "already_marked"],
 )
 def test_a_retry_never_replays_advice_from_before_a_concern(
@@ -506,3 +507,93 @@ def test_F02_AC25_an_answer_checked_after_the_deadline_is_not_saved() -> None:
     outcome = asyncio.run(run(TURN, world.ports(), budget, LIMITS))
     assert outcome == Failed("model_unavailable")
     assert "commit" not in world.calls
+
+
+def test_history_that_cannot_be_read_hides_an_answer_without_marking_it() -> None:
+    world = World()
+    world.opening, world.since = stored(), True
+    assert go(world) == Failed("model_unavailable")
+    assert "mark_superseded" not in world.calls
+
+
+@pytest.mark.parametrize(
+    ("change", "outage"),
+    [
+        ({"broken": {"open"}}, True),
+        ({"hangs": {"open"}}, True),
+        ({"broken": {"admit"}}, True),
+        ({"admits": False}, False),
+        ({"opening": Busy(False, 1)}, False),
+    ],
+    ids=["open_fails", "open_hangs", "admit_fails", "admission_blocked", "busy"],
+)
+def test_the_safety_check_is_told_when_saving_is_known_to_be_out(
+    change: dict[str, Any], outage: bool
+) -> None:
+    world = World()
+    for name, value in change.items():
+        setattr(world, name, value)
+    go(world)
+    assert world.given["outage"] is outage
+
+    known = World()
+    known.opening = Busy(False, 1)
+    go(known, turn=Turn(TURN.family, TURN.message, CANARY, outage=True))
+    assert known.given["outage"] is True
+
+
+def test_the_assessment_gets_the_same_admission_and_budget() -> None:
+    world = World()
+    budget = ReplyBudget(10)
+    outcome = asyncio.run(run(TURN, world.ports(), budget, LIMITS))
+    assert isinstance(outcome, Answer)
+    admitted, given = world.given["assess"]  # type: ignore[misc]
+    assert given is budget and admitted.turn == TURN.message
+
+
+def test_a_spent_budget_does_not_cut_off_the_safety_check() -> None:
+    world = World()
+
+    async def late(*_: object) -> Finding:
+        await asyncio.sleep(0.1)
+        return Finding(TURN.message, "hit")
+
+    world.assess = late  # type: ignore[method-assign]
+    assert isinstance(go(world, budget=0), Help)
+
+
+@pytest.mark.parametrize("port", ["assess", "lane"])
+def test_the_safety_check_goes_on_when_the_request_is_abandoned(port: str) -> None:
+    world = World()
+    if port == "lane":
+        world.opening = Busy(False, 1)
+    finished = []
+
+    async def scenario() -> None:
+        go_on = asyncio.Event()
+
+        async def slow(*_: object, **__: object) -> None:
+            world.calls.append(port)
+            await go_on.wait()
+            finished.append(port)
+
+        setattr(world, port, slow)
+        task = asyncio.create_task(run(TURN, world.ports(), ReplyBudget(10), LIMITS))
+        while port not in world.calls:
+            await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        go_on.set()
+        for _ in range(10):
+            await asyncio.sleep(0)
+
+    asyncio.run(scenario())
+    assert finished == [port]
+
+
+def test_a_clearance_releases_one_answer_only() -> None:
+    world = World()
+    world.consumable = False
+    assert go(world) == Failed("model_unavailable")
+    assert world.used == 1

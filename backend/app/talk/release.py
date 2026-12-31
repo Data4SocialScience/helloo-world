@@ -104,6 +104,7 @@ def release(
         admitted,
         current,
         selected,
+        cleared.consume,
     )
 
 
@@ -115,6 +116,7 @@ def release_stored(
     label: Label,
     notice: Block,
     current: Callable[[Admitted], bool],
+    detected_since: Callable[[Mark], bool],
     selected: str | None = None,
 ) -> Releasable | Withheld:
     """A saved answer sent again for the same message."""
@@ -126,6 +128,9 @@ def release_stored(
     # pass advice written before it. A detection since raises the mark.
     if stored.superseded or admitted.mark > stored.gated:
         return Withheld("superseded_by_safety")
+    if detected_since(stored.gated) is not False:
+        # Still being recorded, or history unreadable: hidden, not marked.
+        return Withheld("safety_unsettled")
     return _gate(
         turn,
         stored.reply_id,
@@ -140,6 +145,7 @@ def release_stored(
         admitted,
         current,
         selected,
+        None,
     )
 
 
@@ -157,6 +163,7 @@ def _gate(
     admitted: Admitted,
     current: Callable[[Admitted], bool],
     selected: str | None,
+    consume: Callable[[], bool] | None,
 ) -> Releasable | Withheld:
     if selected is not None and child is not None and child != selected:
         return Withheld("another_child")
@@ -165,6 +172,9 @@ def _gate(
         blocks, cards, step = (notice,), (), None
     if current(admitted) is not True:
         return Withheld("superseded_by_safety")
+    # A fresh answer spends its clearance here, once.
+    if consume is not None and consume() is not True:
+        return Withheld("assessment")
     return Releasable(
         turn,
         reply_id,
