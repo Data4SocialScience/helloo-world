@@ -19,7 +19,13 @@ type Connection = psycopg.Connection[Any]
 type Session = dict[str, Any]
 
 
-def run[T](services: Services, subject: UUID, work: Callable[[Connection, Session], T]) -> T:
+def run[T](
+    services: Services,
+    subject: UUID,
+    work: Callable[[Connection, Session], T],
+    *,
+    retry: bool = True,
+) -> T:
     connector = services.staff_database
     if connector is None:
         raise ApiError("storage_unavailable")
@@ -55,7 +61,7 @@ def run[T](services: Services, subject: UUID, work: Callable[[Connection, Sessio
                         raise ApiError("storage_unavailable")
                 return result
         except (psycopg.errors.DeadlockDetected, psycopg.errors.LockNotAvailable):
-            if attempt or monotonic() >= deadline:
+            if not retry or attempt or monotonic() >= deadline:
                 raise ApiError("storage_unavailable") from None
         except psycopg.errors.InsufficientPrivilege:
             raise ApiError("not_allowed") from None
