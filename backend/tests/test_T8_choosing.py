@@ -280,3 +280,147 @@ def test_search_outage_vs_db():
     assert d.kind == "fallback" and not d.gap and d.offer is None
     assert asyncio.run(Chooser(down).answer(req)) == Unavailable("dependency")
     assert [r.call for r in fake.requests] == [Call.D]
+
+
+def test_gap_closed_codes(capsys):
+    import json
+
+    req, s, _, _ = setup(message="Private words", event="private", order=())
+    d = choose(replace(req, intent="secret"), s)
+    assert d.gap
+    log = capsys.readouterr().err
+    assert "Private" not in log and "secret" not in log and "private" not in log
+    rows = [json.loads(line) for line in log.splitlines()]
+    (row,) = [r for r in rows if r["code"] == "guidance_gap"]
+    assert (
+        row["event_type"] == "unknown" and row["intent"] == "unclear" and row["age_band"] == "5_8"
+    )
+    assert set(row) == {"ts", "level", "code", "event_type", "intent", "age_band"}
+
+
+def test_gap_log_failure(monkeypatch):
+    from app.guidance import gaps
+
+    calls = []
+
+    def fail(code, *args, **kwargs):
+        calls.append(code)
+        raise OSError()
+
+    monkeypatch.setattr(gaps, "log_event", fail)
+    req, s, _, _ = setup(order=())
+    assert choose(req, s).gap
+    assert calls == ["guidance_gap", "guidance_gap_failed"]
+
+
+def test_withdrawn_replacement():
+    req, s, lib, fake = setup()
+
+    def withdraw():
+        lib.stopped = ("broken",)
+        return req.scope
+
+    result = choose(replace(req, current_scope=withdraw), s)
+    assert result.kind == "fallback" and not result.gap and not result.cards
+    assert [r.call for r in fake.requests] == [Call.C, Call.D, Call.D]
+    assert "PLACEHOLDER_broken" not in fake.requests[-1].data
+
+
+def test_no_adjacent_situation():
+    req, s, lib, fake = setup()
+    lib.held = ("broken",)
+    wrong = replace(BROKEN, situation="broken_on_purpose")
+    result = choose(req, replace(s, entries=(wrong,), situation="accident"))
+    assert result.gap and result.offer is None
+    assert [r.call for r in fake.requests] == [Call.D]
+
+
+def test_wrong_registry_and_missing_purpose():
+    req, s, lib, fake = setup()
+    lib.held = ("broken",)
+    for q in (replace(QUESTION, version="old"), replace(QUESTION, purpose="")):
+        assert choose(req, replace(s, entries=(BROKEN,), questions=(q,))) == Unavailable("registry")
+    assert not fake.requests
+
+
+def test_unconfirmed_correction_and_open():
+    req, s, lib, _ = setup()
+    lib.held = ("broken",)
+    for result in ("open", "correction", "uncertain", "skipped"):
+        assert (
+            choose(
+                req, replace(s, entries=(BROKEN,), history=(Asked("child", "f", "q", result, 9),))
+            ).offer
+            is None
+        )
+    assert (
+        choose(
+            req,
+            replace(
+                s,
+                entries=(BROKEN,),
+                history=(
+                    Asked("child", "f", "q", "answered", 8),
+                    Asked("child", "f", "q", "answered", 9),
+                ),
+            ),
+        ).offer
+        is None
+    )
+
+
+def test_verified_question_to_talk():
+    from types import SimpleNamespace as NS
+    from uuid import uuid4
+
+    from app.guidance.talk import TalkGuidance
+
+    req, s, _, fake = setup()
+    key = uuid4()
+    q = replace(QUESTION, version=str(key))
+    scene = replace(s, entries=(), general_question=q)
+    ports = NS(Checked=NS, Block=NS, Draft=NS, NoAnswer=NS, Step=NS)
+    turn = NS(
+        message=uuid4(),
+        family=NS(family_id=req.scope.family),
+        child=req.scope.child,
+        text=req.message,
+    )
+    adapter = TalkGuidance(ports, Chooser(lambda _: scene), lambda *args: req, None, True)
+    reply = asyncio.run(
+        adapter.answer(turn, None, NS(turn=turn.message, held_tier="none"), req.budget)
+    )
+    assert reply.draft.step.text == q.display
+    assert reply.draft.step.question_version == key and reply.draft.step.prompt_id
+    assert "WHY_F" in fake.requests[-1].data
+
+
+def test_disabled_before_scene_read():
+    req, s, _, _ = setup()
+    calls = []
+
+    def read(scope):
+        calls.append(scope)
+        return replace(s, scope=scope)
+
+    req = replace(req, scope=replace(req.scope, allow_placeholders=False))
+    assert asyncio.run(Chooser(read).answer(req)) == Unavailable("scope")
+    assert not calls
+
+
+def test_equal_bindings_only():
+    _, s, _, _ = setup()
+    other = replace(QUESTION, fact="a", version="q2")
+    scene = replace(s, questions=(QUESTION, other))
+    assert scene.clarification([("a", "q2"), ("f", "q"), ("f", "q")]) == QUESTION
+    assert scene.clarification([("a", "q2"), ("f", "q"), ("f", "older")]) == other
+
+
+@pytest.mark.parametrize("cap", [3, 5, 10, 16])
+def test_recall_at_cap(cap):
+    req, s, _, fake = setup(message="Khilona toot gaya")
+    distractors = tuple(replace(LOST, version="other" + str(i)) for i in range(15))
+    scene = replace(s, entries=(*distractors, BROKEN))
+    d = asyncio.run(Chooser(lambda _: scene, limit=cap).answer(req))
+    assert d.cards == (("broken", 1),)
+    assert fake.requests[0].data.count("PLACEHOLDER_") == cap * 2

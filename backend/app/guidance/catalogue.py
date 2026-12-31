@@ -21,6 +21,7 @@ class Entry:
     step: str
     variant: str = "general"
     satisfies: frozenset[str] = frozenset()
+    situation: str = ""
 
 
 @dataclass(frozen=True, repr=False)
@@ -57,11 +58,13 @@ class Scene:
     failed: frozenset[tuple[str, str]] = frozenset()
     constraints: frozenset[str] = frozenset()
     general_question: Question | None = None
+    situation: str = ""
 
     def permits(self, entry: Entry, intent: str) -> bool:
         return (
             bool(entry.step.strip())
             and entry.intent == intent
+            and (not entry.situation or entry.situation == self.situation)
             and (entry.step, entry.variant) not in self.failed
             and self.constraints <= entry.satisfies
         )

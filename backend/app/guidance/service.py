@@ -151,7 +151,7 @@ async def _answer(request: AnswerRequest, candidate: tuple[str, bytes] | None) -
         return Unavailable("dependency")
 
 
-async def verify(request: AnswerRequest, draft: Draft) -> Outcome:
+async def verify(request: AnswerRequest, draft: Draft, stage: Stage = Stage.VERIFY) -> Outcome:
     """Check every visible word, including the exact single optional step."""
     try:
         ids = frozenset(claim for b in draft.blocks for claim in b.claim_ids)
@@ -181,7 +181,7 @@ async def verify(request: AnswerRequest, draft: Draft) -> Outcome:
         if draft.offer is not None:
             data["question"] = draft.offer.display
         result = await assess(
-            Stage.VERIFY, request.client, request.budget, request.limits, data=data, lists=lists
+            stage, request.client, request.budget, request.limits, data=data, lists=lists
         )
         if not isinstance(result, CallResult) or result.call != Call.D:
             return Unavailable("output_check")

@@ -8,9 +8,11 @@ from math import isfinite
 from app.llm.client import CallResult
 from app.llm.schemas import CardRanking, ClosedLists, Composition
 from app.llm.tasks import Call, Task
+from app.safety.assessment import Stage
 
 from .catalogue import Question, Scene
 from .checks import check_blocks
+from .gaps import count_gap
 from .gate import prepare, valid_scope
 from .retrieval import Candidate, shortlist
 from .service import AnswerRequest, Draft, Outcome, Unavailable, verify
@@ -49,7 +51,7 @@ def _draft(
             req.scope.child,
             None,
             req.context,
-            reason != "search_unavailable",
+            reason in ("held", "no_match"),
             reason,
             offer=offer,
         )
@@ -75,6 +77,7 @@ def _draft(
 class Chooser:
     read: Callable[[Request], Scene]
     limit: int = 10
+    event_codes: frozenset[str] = frozenset()
 
     def _pool(self, req: AnswerRequest) -> Pool | Unavailable:
         scene = self.read(req.scope)
@@ -195,11 +198,19 @@ class Chooser:
                 if isinstance(ranked, Unavailable):
                     return ranked
                 winner = ranked
-            offer = pool.scene.clarification(pool.held) if pool.held or winner is None else None
+            try:
+                offer = pool.scene.clarification(pool.held) if pool.held or winner is None else None
+            except ValueError:
+                return Unavailable("registry")
             draft = _draft(req, winner, offer, "held" if pool.held else "no_match")
             if isinstance(draft, Unavailable):
                 return draft
             outcome = await verify(req, draft)
+            if outcome == Unavailable("content_changed") and winner is not None:
+                replacement = _draft(req, None, None, "withdrawn")
+                if isinstance(replacement, Unavailable):
+                    return replacement
+                return await verify(req, replacement, Stage.REPLACEMENT)
             if isinstance(outcome, Draft):
                 async with asyncio.timeout(req.budget.time_left() - limits.commit_s):
                     fresh = await asyncio.to_thread(self._pool, req)
@@ -207,6 +218,8 @@ class Chooser:
                     return Unavailable("context_changed")
                 if req.budget.time_left() <= limits.commit_s:
                     return Unavailable("deadline")
+                if outcome.gap:
+                    count_gap(pool.scene.event, req.scope.age_months, req.intent, self.event_codes)
             return outcome
         except TimeoutError:
             return Unavailable("deadline")
