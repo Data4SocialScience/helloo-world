@@ -99,8 +99,8 @@ def evidence(db: Connection, vid: UUID, fields: Obj) -> Obj:
             SELECT s.fields#>'{handoff,inventory,prior_review}'
             FROM content.draft_revision d JOIN content.situation_revision s
             ON s.id=(d.fields->>'situation_version_id')::uuid
-            WHERE d.card_version=%s AND d.revision=1 AND d.hash=
-              decode(s.fields#>>'{handoff,original,fingerprint}','hex')
+            WHERE d.card_version=%s AND d.revision=1 AND encode(d.hash,'hex')=
+              s.fields#>>'{handoff,original,fingerprint}'
             """,
             (vid,),
         ).fetchone()

@@ -43,8 +43,8 @@ def test_F07_AC03_AC16_all_defects_at_once():
     report = prepare(file).report
     assert len(report["blocked"]) == 12
     assert len(report["omitted"]) == 1
-    captures={i["pointer"] for i in report["issues"] if i["code"]=="capture_too_short"}
-    assert captures=={"/dependencies/captures/3/body","/dependencies/captures/4/body"}
+    captures = {i["pointer"] for i in report["issues"] if i["code"] == "capture_too_short"}
+    assert captures == {"/dependencies/captures/3/body", "/dependencies/captures/4/body"}
     codes = {i["code"] for i in report["issues"]}
     assert {"question_link", "capture_too_short", "ambiguous_binding", "omitted"} <= codes
 
@@ -196,11 +196,12 @@ def test_F07_AC03_refuse_unreachable_answer_and_workbook_edit():
 
 def test_F07_AC16_situation_passage_points_to_the_source_document():
     from app.content_admin.intake import prepare
-    file=batch(1)
-    situations=file["dependencies"]["situations"]
-    record=decode(situations[0]["body"])
-    record["evidence"][0]["passage"]="absent from this capture"
-    situations[0]=document(situations[0]["key"],record)
-    issue=next(i for i in prepare(file).issues if i["code"]=="unverified_passage")
-    assert issue["pointer"]=="/dependencies/situations/0/body/evidence/0/passage"
-    assert issue["affected_cards"]==["CARD-001"]
+
+    file = batch(1)
+    situations = file["dependencies"]["situations"]
+    record = decode(situations[0]["body"])
+    record["evidence"][0]["passage"] = "absent from this capture"
+    situations[0] = document(situations[0]["key"], record)
+    issue = next(i for i in prepare(file).issues if i["code"] == "unverified_passage")
+    assert issue["pointer"] == "/dependencies/situations/0/body/evidence/0/passage"
+    assert issue["affected_cards"] == ["CARD-001"]

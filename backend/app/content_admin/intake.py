@@ -63,6 +63,7 @@ class Plan:
     questions: dict[str, Obj] = field(default_factory=dict)
     question_versions: dict[str, int] = field(default_factory=dict)
     graph: dict[str, str] = field(default_factory=dict)
+    paths: dict[tuple[str, str], str] = field(default_factory=dict)
     refs: dict[str, set[str]] = field(default_factory=dict)
     held: set[str] = field(default_factory=set)
     conflict: bool = False
@@ -171,6 +172,7 @@ def prepare(file: Obj) -> Plan:
             if key in docs[group] or not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*", key):
                 plan.problem("duplicate_or_invalid_key", path + "/key")
                 continue
+            plan.paths[group, key] = path + "/body"
             docs[group][key] = doc
             raw = doc["body"]
             if sha256(raw.encode()).hexdigest() != doc["fingerprint"]:
@@ -188,6 +190,7 @@ def prepare(file: Obj) -> Plan:
                             or len(value["situations"]) != 1
                         ):
                             raise ValueError
+                        plan.paths[group, key] += "/situations/0"
                         value = value["situations"][0]
                     invalid = list(errors(name, value))
                     if invalid:
@@ -230,6 +233,7 @@ def prepare(file: Obj) -> Plan:
                     {key} if key in plan.selected else None,
                 )
             elif group == "inventory":
+                plan.paths[group, key] = f"/dependencies/inventory/{n}"
                 if key in inventory:
                     plan.problem("duplicate", f"/dependencies/inventory/{n}", {key})
                 inventory[key] = row
@@ -338,10 +342,10 @@ def prepare(file: Obj) -> Plan:
             date.fromisoformat(lines[1][10:])
             date.fromisoformat(source["accessed_on"])
         except ValueError:
-            plan.problem("capture_header", "/dependencies/captures", users)
+            plan.problem("capture_header", plan.paths["captures", sid], users)
         captures[sid] = normal("\n".join(lines[4:] if lines[3:4] == ["---"] else lines[3:]))
         if len(captures[sid]) < 500:
-            plan.problem("capture_too_short", "/dependencies/captures", users)
+            plan.problem("capture_too_short", plan.paths["captures", sid], users)
         digest = docs["sources"][sid]["fingerprint"]
         src = source_ids[sid] = uid("source", sid, digest)
         for key in users:
@@ -444,15 +448,16 @@ def card_plan(
     c = data["card"]
 
     def fail(code: str, field: str) -> None:
-        plan.problem(
-            code,
-            "/dependencies/cards/" + str(list(docs["cards"]).index(key)) + "/body/" + field,
-            {key},
-        )
+        path = plan.paths["cards", key]
+        if field.startswith("situation/"):
+            path = plan.paths["situations", c["situation_id"]]
+            field = field.removeprefix("situation/")
+        plan.problem(code, path + "/" + field.lstrip("/"), {key})
 
     if not inventory:
         plan.problem("inventory_mismatch", "/dependencies/inventory", {key})
         return
+    inventory_path = plan.paths["inventory", key]
     held = inventory["status"] == "held"
     issues = inventory["issues"]
     markers = []
@@ -469,10 +474,10 @@ def card_plan(
         or len({x["reference"] for x in issues}) != len(issues)
         or len(set(inventory["editors"])) != len(inventory["editors"])
     ):
-        plan.problem("inventory_mismatch", "/dependencies/inventory", {key})
+        plan.problem("inventory_mismatch", inventory_path, {key})
     if held:
         plan.held.add(key)
-        plan.problem("held_import", "/dependencies/inventory", {key}, information=True)
+        plan.problem("held_import", inventory_path, {key}, information=True)
     sid = c["situation_id"]
     situation = situations.get(sid)
     if not situation:
