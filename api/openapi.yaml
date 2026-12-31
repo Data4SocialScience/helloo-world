@@ -2506,14 +2506,15 @@ components:
       description: >-
         The order of safety detections. Compare as a pair of whole numbers,
         `boot` first. Strings keep 64-bit precision. A verified family with no
-        detection has `boot` "0" and `epoch` "0". A restart keeps the highest
-        mark detected; only a detection raises it, so a restart alone never
-        folds an earlier answer.
+        detection has `boot` "0" and `epoch` "0"; every detection has both
+        above zero. A restart keeps the highest mark detected; only a
+        detection raises it, so a restart alone never folds an earlier answer.
       properties:
         boot: { type: string, pattern: '^(0|[1-9][0-9]*)$' }
         epoch: { type: string, pattern: '^(0|[1-9][0-9]*)$' }
       if: { properties: { boot: { const: '0' } } }
       then: { properties: { epoch: { const: '0' } } }
+      else: { properties: { epoch: { pattern: '^[1-9][0-9]*$' } } }
     Contact:
       type: object
       additionalProperties: false

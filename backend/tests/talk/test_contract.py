@@ -13,7 +13,7 @@ from openapi_spec_validator.readers import read_from_filename
 from tests.support import CONTRACT
 
 SPEC: dict[str, Any] = dict(read_from_filename(str(CONTRACT))[0])
-MARK = {"boot": "1", "epoch": "0"}
+MARK = {"boot": "1", "epoch": "1"}
 
 
 def ok(schema: str, value: object) -> bool:
@@ -153,7 +153,8 @@ def test_talk_operations_need_sign_in_and_are_never_cached() -> None:
 
 def test_a_family_with_no_concern_has_the_zero_mark_and_no_other_boot_zero() -> None:
     assert ok("SafetyMark", {"boot": "0", "epoch": "0"})
-    assert ok("SafetyMark", {"boot": "2", "epoch": "0"})
+    assert ok("SafetyMark", {"boot": "2", "epoch": "1"})
+    assert not ok("SafetyMark", {"boot": "2", "epoch": "0"})
     assert not ok("SafetyMark", {"boot": "0", "epoch": "1"})
     assert not ok("SafetyMark", {"boot": "01", "epoch": "0"})
 

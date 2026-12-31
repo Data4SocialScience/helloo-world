@@ -1292,7 +1292,7 @@ export interface components {
             reason?: "same_message" | "other_message" | "superseded" | "superseded_by_safety" | "session_expired" | "sign_in_method_not_allowed" | "use_email_code" | "account_required" | "consent_required" | "storage_off";
             family_safety_mark?: components["schemas"]["SafetyMark"];
         } & (unknown & unknown & unknown & unknown & unknown);
-        /** @description The order of safety detections. Compare as a pair of whole numbers, `boot` first. Strings keep 64-bit precision. A verified family with no detection has `boot` "0" and `epoch` "0". A restart keeps the highest mark detected; only a detection raises it, so a restart alone never folds an earlier answer. */
+        /** @description The order of safety detections. Compare as a pair of whole numbers, `boot` first. Strings keep 64-bit precision. A verified family with no detection has `boot` "0" and `epoch` "0"; every detection has both above zero. A restart keeps the highest mark detected; only a detection raises it, so a restart alone never folds an earlier answer. */
         SafetyMark: {
             boot: string;
             epoch: string;
