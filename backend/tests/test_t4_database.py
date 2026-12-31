@@ -124,6 +124,8 @@ def test_F07_AC02_every_owner_function_has_explicit_callers():
     # and T3 tests. A new definer requires a new explicit permission decision.
     allowed = {
         "family.signed_in_family": {APP},
+        # 0006, founder 31 Dec: a background job may read the one message it is for.
+        "family.job_message_text": {WORKER},
         "ops.log_gap": {APP},
         "content.staff_reserved": {APP},
         "content.current_staff": {STAFF},

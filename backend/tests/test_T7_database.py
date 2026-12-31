@@ -548,7 +548,7 @@ def test_T7_the_mark_survives_expiry(monkeypatch):
 @pytest.mark.parametrize(
     "change",
     [
-        {"field_code": "behaviour", "value_code": "home"},
+        {"field_code": "antecedent", "value_code": "home"},
         {"field_code": "setting"},
         {"field_code": "setting", "value_code": "home", "span_start": 0, "span_end": 1},
     ],
