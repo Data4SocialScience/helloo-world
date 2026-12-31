@@ -169,6 +169,11 @@ class Family:
             previous, self._changed = self._changed, signal
         previous.set()
 
+    def observation(self) -> Admission:
+        """Read the current order even during a hold. This does not grant admission."""
+        with self._lock:
+            return Admission(self._key, (self._boot, self._epoch))
+
     def admit(self, wait_s: float) -> Admission | None:
         """Blocking caller only. None means pending timeout or replay required."""
         deadline = monotonic() + wait_s

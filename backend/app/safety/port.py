@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from math import isfinite
 from uuid import UUID
 
 from app.core.log import log_event
@@ -27,32 +28,76 @@ class Admitted:
     _binding: Binding = field(repr=False)
     _snapshot: Snapshot = field(repr=False)
     _source: Turn | None = field(default=None, repr=False)
+    _attempt: asyncio.Event = field(default_factory=asyncio.Event, repr=False, compare=False)
 
 
 class Gates:
-    """Create once, before admission, from a complete durable high-water read."""
+    """Seed before serving. None means durable history is still unavailable."""
 
-    def __init__(self, boot: int, committed: Mapping[UUID, Mark], queue: Queue):
+    def __init__(self, boot: int, committed: Mapping[UUID, Mark] | None, queue: Queue):
+        if boot <= 0:
+            raise ValueError("invalid boot")
+        self._boot = boot
         self._families = Families(boot)
-        self._initial = dict(committed)
+        self._initial: dict[UUID, Mark] | None = None
+        self._queued: dict[UUID, Mark] = {}
+        self._bad: set[UUID] = set()
         for item in queue.ordered():
-            self._initial[item.family] = max(
-                self._initial.get(item.family, (0, 0)), (item.boot, item.epoch)
-            )
-        if boot <= 0 or any(
-            mark != (0, 0) and not (0 < mark[0] < boot and mark[1] > 0)
-            for mark in self._initial.values()
-        ):
-            raise ValueError("invalid detection order")
+            mark = (item.boot, item.epoch)
+            if self._valid(mark):
+                self._queued[item.family] = max(self._queued.get(item.family, (0, 0)), mark)
+            else:
+                self._quarantine(item.family)
         queue.seed(self._families)
+        if committed is not None:
+            self.load(committed)
+
+    def _valid(self, mark: Mark) -> bool:
+        return (
+            isinstance(mark, tuple)
+            and len(mark) == 2
+            and all(type(value) is int for value in mark)
+            and (mark == (0, 0) or (0 < mark[0] < self._boot and mark[1] > 0))
+        )
+
+    def _quarantine(self, key: UUID) -> None:
+        self._bad.add(key)
+        log_event("safety_mark_invalid", "error")
+
+    def load(self, committed: Mapping[UUID, Mark]) -> None:
+        """Publish a complete startup snapshot once, on the service loop."""
+        if self._initial is not None:
+            raise RuntimeError("history already loaded")
+        initial = self._queued.copy()
+        for key, mark in committed.items():
+            if self._valid(mark):
+                initial[key] = max(initial.get(key, (0, 0)), mark)
+            else:
+                self._quarantine(key)
+        self._initial = initial
+
+    def _known(self, key: UUID) -> bool:
+        return self._initial is not None and key not in self._bad
+
+    def observed_mark(self, key: UUID) -> Mark | None:
+        token = self.family(key).observation()
+        if token.mark[1]:
+            return token.mark
+        if not self._known(key):
+            return self._queued.get(key) if key not in self._bad else None
+        return self._latest(token)
 
     def family(self, key: UUID) -> Family:
         return self._families.get(key)
 
     def _latest(self, token: Admission) -> Mark:
+        if self._initial is None:
+            raise RuntimeError("history unavailable")
         return token.mark if token.mark[1] else self._initial.get(token.family, (0, 0))
 
     def admit(self, key: UUID, message: UUID, wait_s: float) -> Admitted | None:
+        if not self._known(key):
+            return None
         family = self.family(key)
         snapshot = family.snapshot()
         token = family.admit(wait_s)
@@ -65,13 +110,16 @@ class Gates:
     def current(self, admitted: Admitted) -> bool:
         token = admitted.token
         return (
-            admitted._binding == Binding(token.family, admitted.turn, token.mark)
+            self._known(token.family)
+            and admitted._binding == Binding(token.family, admitted.turn, token.mark)
             and admitted.mark == self._latest(token)
             and self.family(token.family).current(token)
         )
 
     def detected_since(self, family: UUID, gated: Mark) -> bool:
         # A pending record or a future mark also prevents replay.
+        if not self._known(family):
+            return True
         token = self.family(family).admit(0)
         return token is None or self._latest(token) != gated
 
@@ -91,6 +139,15 @@ class Cleared:
     _admission: Admitted = field(repr=False)
     _clear: Clear = field(repr=False)
     _gates: Gates = field(repr=False)
+
+    _used: asyncio.Event = field(default_factory=asyncio.Event, repr=False, compare=False)
+
+    def consume(self, turn: Turn, admitted: Admitted) -> bool:
+        """Single release on the admitting event loop."""
+        if self._used.is_set() or not self.matches(turn, admitted):
+            return False
+        self._used.set()
+        return True
 
     def matches(self, turn: Turn, admitted: Admitted) -> bool:
         return (
@@ -134,7 +191,9 @@ class Port:
 
     def __post_init__(self) -> None:
         if (
-            not self.context_prompt.strip()
+            self.limits.lane_s <= self.limits.minimum_s
+            or any(tier not in ("concern", "urgent", "emergency") for tier in self.tiers.values())
+            or not self.context_prompt.strip()
             or not self.quiet
             or set(self.tiers) | {self.quiet} != self.lists.tiers
             or self.quiet in self.tiers
@@ -142,8 +201,19 @@ class Port:
             raise ValueError("incomplete tier mapping")
 
     async def admit(self, turn: Turn, wait_s: float) -> Admitted | None:
-        admitted = await asyncio.to_thread(self.gates.admit, turn.family, turn.message, wait_s)
-        return replace(admitted, _source=turn) if admitted else None
+        if not isfinite(wait_s) or wait_s < 0:
+            raise ValueError("invalid admission wait")
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + wait_s
+        while True:
+            admitted = self.gates.admit(turn.family, turn.message, 0)
+            if admitted:
+                return replace(admitted, _source=turn)
+            left = deadline - loop.time()
+            if left <= 0:
+                return None
+            # Never occupy a worker needed by a safety write.
+            await asyncio.sleep(min(left, 0.01))
 
     def current(self, admitted: Admitted) -> bool:
         return self.gates.current(admitted)
@@ -163,9 +233,14 @@ class Port:
             admitted._source != turn
             or admitted.turn != turn.message
             or admitted.token.family != turn.family
-            or not self.current(admitted)
+            or admitted._attempt.is_set()
         ):
             return Unassessed("stale")
+        admitted._attempt.set()
+        cap, reserve, _ = self.limits.window(Stage.INPUT)
+        if min(cap, budget.time_left() - reserve) < self.limits.minimum_s:
+            # The ordinary deadline cannot cancel the independent safety lane.
+            return await self.lane(turn) or Unassessed("budget")
         return await self._check(turn, admitted, budget)
 
     async def _check(
@@ -190,13 +265,11 @@ class Port:
             return self._hit(turn, decision, snapshot)
         if isinstance(decision, NeedsContext):
             # A missing-context prompt is not a detection and cannot grant clearance.
-            token = self.gates.family(turn.family).admit(0)
-            if token is None:
-                return Unassessed("pending")
+            mark = self.gates.observed_mark(turn.family)
             return Finding(
                 turn.message,
                 SafetyHelp(
-                    Reply(200, self.context_prompt, "safety", self.gates._latest(token)),
+                    Reply(200, self.context_prompt, "safety", mark),
                     lambda: None,
                 ),
             )
