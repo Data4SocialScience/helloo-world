@@ -521,62 +521,77 @@ def test_context_signal_survives_unavailable_router():
     assert result.route == "needs_context"
     assert asyncio.run(answer(replace(example(), route=broken))) == Unavailable("route_unavailable")
 
-@pytest.mark.parametrize("stage",["initial","final"])
+
+@pytest.mark.parametrize("stage", ["initial", "final"])
 def test_worker_deadlines(stage):
     from threading import Event
-    release=Event()
-    started=Event()
-    req=example()
+
+    release = Event()
+    started = Event()
+    req = example()
+
     def wait():
         with pytest.raises(RuntimeError):
             asyncio.get_running_loop()
         started.set()
         release.wait(2)
+
     def slow_reader():
         wait()
         return req.reader()
+
     def slow_scope():
         wait()
         return req.scope
+
     async def check():
-        budget=ReplyBudget(0.35 if stage=="initial" else 0.5)
-        limits=Limits(1,1,0.2,0.1,0.1,0.05,0.01)
-        change=dict(reader=slow_reader) if stage=="initial" else dict(current_scope=slow_scope)
+        budget = ReplyBudget(0.35 if stage == "initial" else 0.5)
+        limits = Limits(1, 1, 0.2, 0.1, 0.1, 0.05, 0.01)
+        change = dict(reader=slow_reader) if stage == "initial" else dict(current_scope=slow_scope)
         try:
-            result=await asyncio.wait_for(answer(replace(req,budget=budget,limits=limits,**change)),1.3)
+            result = await asyncio.wait_for(
+                answer(replace(req, budget=budget, limits=limits, **change)), 1.3
+            )
             assert started.is_set()
-            assert result==Unavailable("deadline")
+            assert result == Unavailable("deadline")
         finally:
             release.set()
+
     asyncio.run(check())
 
 
 def test_author_error_is_reported(capsys):
     from app.guidance.ports import ConflictingBinding
-    req=example()
+
+    req = example()
     with req.reader() as reader:
+
         def fail(*args):
             raise ConflictingBinding("private")
-        reader.read=fail
-    assert asyncio.run(answer(req))==Unavailable("conflicting_binding")
-    log=capsys.readouterr().err
+
+        reader.read = fail
+    assert asyncio.run(answer(req)) == Unavailable("conflicting_binding")
+    log = capsys.readouterr().err
     assert "conflicting_binding" in log and "private" not in log
 
 
 def test_origin_bridge():
     from app.guidance.content import evidence_for
-    from app.understanding.types import FactOrigin,Known,Unclear,Declined
+    from app.understanding.types import Declined, FactOrigin, Known, Unclear
     from tests.test_T8_gate import definition
-    d=replace(definition,question_version_id=str(Q))
+
+    d = replace(definition, question_version_id=str(Q))
+
     def bridge(state):
-        return evidence_for(request,d,state,latest_words_at=STAMP)
-    for origin in (FactOrigin.PROFILE_OR_HOUSEHOLD,FactOrigin.VOLUNTEERED):
-        item=bridge(Known(True,origin,stands_to=STAMP,question_version_id=Q))
-        assert item.origin=="volunteered" and not item.standing
-    assert bridge(Unclear("model_uncertain",concern_signal=True)).concern
-    assert bridge(Declined(uuid4(),Q)).origin=="declined"
-    known=Known(False,FactOrigin.PROMPTED_TEXT,stands_to=STAMP,question_version_id=Q)
+        return evidence_for(request, d, state, latest_words_at=STAMP)
+
+    for origin in (FactOrigin.PROFILE_OR_HOUSEHOLD, FactOrigin.VOLUNTEERED):
+        item = bridge(Known(True, origin, stands_to=STAMP, question_version_id=Q))
+        assert item.origin == "volunteered" and not item.standing
+    assert bridge(Unclear("model_uncertain", concern_signal=True)).concern
+    assert bridge(Declined(uuid4(), Q)).origin == "declined"
+    known = Known(False, FactOrigin.PROMPTED_TEXT, stands_to=STAMP, question_version_id=Q)
     assert bridge(known).standing
-    assert not bridge(replace(known,stands_to=STAMP-timedelta(seconds=1))).standing
-    assert not bridge(replace(known,question_version_id=uuid4())).standing
-    assert not bridge(replace(known,requires_confirmation=True)).standing
+    assert not bridge(replace(known, stands_to=STAMP - timedelta(seconds=1))).standing
+    assert not bridge(replace(known, question_version_id=uuid4())).standing
+    assert not bridge(replace(known, requires_confirmation=True)).standing

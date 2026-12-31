@@ -341,19 +341,24 @@ def test_recheck_codes(changes, reason):
     assert recheck(chosen, request, reader) == reason
 
 
-@pytest.mark.parametrize("age",[89,107])
+@pytest.mark.parametrize("age", [89, 107])
 def test_concern_precedes_age_and_decline(age):
-    reader=Reader()
-    other=replace(condition,key="g",question="q2",revision="r2")
-    reader.current=replace(snapshot,card=replace(card,conditions=(condition,other),age_max=age),
-        definitions=(definition,Definition("g","r2","q2",True)),
-        evidence=(replace(fact,value=None,origin="declined",standing=False),
-                  replace(fact,revision="r2",question="q2",concern=True)))
-    assert gate(reader).reason=="concern"
-    assert gate(reader).questions==(("g","q2"),)
+    reader = Reader()
+    other = replace(condition, key="g", question="q2", revision="r2")
+    reader.current = replace(
+        snapshot,
+        card=replace(card, conditions=(condition, other), age_max=age),
+        definitions=(definition, Definition("g", "r2", "q2", True)),
+        evidence=(
+            replace(fact, value=None, origin="declined", standing=False),
+            replace(fact, revision="r2", question="q2", concern=True),
+        ),
+    )
+    assert gate(reader).reason == "concern"
+    assert gate(reader).questions == (("g", "q2"),)
 
 
 def test_unprompted_cannot_stand():
-    reader=Reader()
-    reader.current=replace(snapshot,evidence=(replace(fact,origin="volunteered"),))
-    assert gate(reader).reason=="invalid_origin"
+    reader = Reader()
+    reader.current = replace(snapshot, evidence=(replace(fact, origin="volunteered"),))
+    assert gate(reader).reason == "invalid_origin"
