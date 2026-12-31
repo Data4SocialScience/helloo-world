@@ -1,0 +1,167 @@
+import asyncio
+from dataclasses import replace
+from uuid import uuid4
+
+import pytest
+
+from app.llm.budget import ReplyBudget
+from app.llm.tasks import Call, Task
+from app.safety.front import Front, Scope, Writes
+from app.safety.port import Gates, Port, Turn, Unassessed
+from app.safety.queue import Queue
+from tests.safety.test_deadlines import LIMITS, Transport
+from tests.safety.test_replay import entry
+from tests.t5_support import ANSWERS, LISTS, client_for, fake_for
+
+
+def test_F02_AC79_F03_AC36_restart_marks(tmp_path):
+    key, other = uuid4(), uuid4()
+    queue = Queue(tmp_path)
+    saved = entry(3, family=key, snapshot="on")
+    queue.append(saved)
+    gates = Gates(4, {key: (2, 9)}, queue)
+    assert gates.admit(key, uuid4(), 0) is None
+    fresh = gates.admit(other, uuid4(), 0)
+    assert fresh.mark == (0, 0)
+    assert not gates.detected_since(other, (0, 0))
+    gates.family(key).confirm(queue.confirm(saved))
+    old = gates.admit(key, uuid4(), 0)
+    assert old.mark == (2, 9)
+    assert not gates.detected_since(key, old.mark)
+    assert gates.detected_since(key, (1, 3))
+    assert not gates.current(replace(old, turn=uuid4()))
+    hit = gates.family(key).detect("urgent", ("X",))
+    assert not gates.current(old)
+    assert gates.detected_since(key, old.mark)
+    gates.family(key).confirm(hit.event)
+    assert gates.admit(key, uuid4(), 0).mark == (4, 1)
+    assert gates.current(fresh)
+    assert not gates.detected_since(key, hit.mark)
+    assert gates.detected_since(key, (99, 1))
+    assert Gates(5, {key: hit.mark}, Queue(tmp_path)).admit(key, uuid4(), 0).mark == hit.mark
+
+
+def test_F03_AC36_queued_highest(tmp_path):
+    q = Queue(tmp_path)
+    item = entry(8, snapshot="on")
+    q.append(item)
+    gates = Gates(3, {}, q)
+    assert gates.detected_since(item.family, (0, 0))
+    gates.family(item.family).confirm(q.confirm(item))
+    assert gates.admit(item.family, uuid4(), 0).mark == (1, 8)
+
+
+def build(tmp_path, transport, *, outage=False, fail=False):
+    gates = Gates(3, {}, Queue(tmp_path))
+    key = uuid4()
+    scope = Scope(gates.family(key), outage=outage)
+    turn = Turn(key, uuid4(), "CANARY")
+    calls = []
+
+    async def append(detection):
+        calls.append(("intent", detection))
+
+    async def persist(detection):
+        calls.append(("persist", detection))
+        if fail:
+            raise OSError("CANARY")
+
+    front = Front(
+        65536,
+        lambda: scope,
+        lambda _: None,
+        lambda: False,
+        "PLACEHOLDER_UNREVIEWED",
+        "PLACEHOLDER_UNREVIEWED",
+        Writes(),
+        0.05,
+    )
+    port = Port(
+        gates,
+        front,
+        client_for(transport),
+        LISTS,
+        LIMITS,
+        "tier_none",
+        {"tier_x": "urgent"},
+        append,
+        persist,
+    )
+    return port, turn, calls
+
+
+def model(**fields):
+    data = {**ANSWERS[Task.SAFETY_ASSESS], "triggers": [], "resolution": None, **fields}
+    return fake_for(Call.A, safety_assess=data)
+
+
+@pytest.mark.parametrize("outage", [True, False])
+def test_F02_AC45_AC47_lane_interrupts(tmp_path, outage):
+    async def run():
+        fake = model(tier="tier_x", needs_context=True)
+        port, turn, calls = build(tmp_path, fake, outage=outage, fail=True)
+        first = port.gates.admit(turn.family, uuid4(), 0)
+        finding = await port.lane(turn)
+        assert finding.turn == turn.message and "CANARY" not in repr(finding)
+        assert not port.gates.current(first)
+        help = port.help(finding)
+        assert help.reply.kind == "safety" and help.reply.mark == (3, 1)
+        assert help.reply.save_status == "failed"
+        assert len(fake.requests) == 1
+        assert not calls
+        help.delivered()
+        help.delivered()
+        await port.front.writes.drain()
+        assert [a for a, _ in calls] == ["intent", "persist"]
+        assert port.front.writes.failures == 1
+        assert port.gates.admit(turn.family, uuid4(), 0) is None
+
+    asyncio.run(run())
+
+
+def test_F02_AC49_failed_lane_never_clears(tmp_path):
+    async def hang(request):
+        await asyncio.Future()
+
+    async def run():
+        port, turn, calls = build(tmp_path, Transport(hang))
+        port = replace(port, limits=replace(LIMITS, lane_s=0.05, minimum_s=0.01))
+        assert await asyncio.wait_for(port.lane(turn), 1) is None
+        assert not calls
+        assert isinstance(
+            await port.assess(turn, port.gates.admit(turn.family, turn.message, 0), ReplyBudget(0)),
+            Unassessed,
+        )
+
+    asyncio.run(run())
+
+
+def test_F02_AC01_one_message_only(tmp_path):
+    async def run():
+        port, turn, calls = build(tmp_path, model())
+        admitted = port.gates.admit(turn.family, turn.message, 0)
+        clear = await port.assess(turn, admitted, ReplyBudget(30))
+        assert clear.matches(turn, admitted)
+        for wrong in (
+            replace(turn, message=uuid4()),
+            replace(turn, family=uuid4()),
+            replace(turn, text="OTHER"),
+        ):
+            assert not clear.matches(wrong, admitted)
+            assert isinstance(await port.assess(wrong, admitted, ReplyBudget(30)), Unassessed)
+        port.gates.family(turn.family).detect("urgent", ("X",))
+        assert not clear.matches(turn, admitted)
+        assert not calls
+
+    asyncio.run(run())
+
+
+def test_F03_AC29_help_without_callback(tmp_path):
+    async def run():
+        port, turn, calls = build(tmp_path, model(tier="tier_x"))
+        finding = await port.lane(turn)
+        assert port.help(finding).reply.kind == "safety"
+        await asyncio.wait_for(port.front.writes.drain(), 1)
+        assert [a for a, _ in calls] == ["intent", "persist"]
+
+    asyncio.run(run())
