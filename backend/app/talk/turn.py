@@ -45,6 +45,7 @@ from app.talk.ports import (
     Removed,
     Reused,
     Safety,
+    SafetyHelp,
     SafetyMoved,
     Stored,
     StoredSafety,
@@ -158,9 +159,9 @@ async def _safely[T](work: Awaitable[T], seconds: float) -> T:
     return await asyncio.wait_for(asyncio.shield(check), seconds)
 
 
-def _help(ports: Ports, finding: Finding, then: After = _nothing) -> Help | Concern:
+def _shown(build: Callable[[], SafetyHelp], then: After = _nothing) -> Help | Concern:
     try:
-        made = ports.safety.help(finding)
+        made = build()
     except Exception as error:  # noqa: BLE001 - the concern must still be shown
         _log("help", error)
         return Concern(then)
@@ -173,6 +174,10 @@ def _help(ports: Ports, finding: Finding, then: After = _nothing) -> Help | Conc
         await then()
 
     return Help(made.reply, sent)
+
+
+def _help(ports: Ports, finding: Finding, then: After = _nothing) -> Help | Concern:
+    return _shown(lambda: ports.safety.help(finding), then)
 
 
 async def _unassessed(
@@ -244,7 +249,7 @@ async def run(turn: Turn, ports: Ports, budget: ReplyBudget, limits: TurnLimits)
         case Stored():
             return await _again(turn, admitted, opening, ports, limits)
         case StoredSafety(value):
-            return _help(ports, Finding(turn.message, value))
+            return _shown(lambda: ports.safety.replay(value))
         case Busy(True, wait):
             # The request holding the slot is checking these same words.
             return Refused(409, "in_progress", "same_message", wait)

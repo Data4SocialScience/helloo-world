@@ -481,6 +481,23 @@ def test_a_busy_slot_is_learnt_without_waiting_for_its_holders_commit(
     assert other == [Busy(False, 1)]
 
 
+def test_a_message_never_waits_for_an_expired_slot_that_is_being_committed(
+    card: tuple[str, str],
+) -> None:
+    home = Home()
+    other: list[object] = []
+
+    def during_commit(tx: FamilyTransaction, answer: object) -> bool:
+        other.append(open_(store(lock_ms=500), home.turn()))
+        return True
+
+    turn = home.turn()
+    opened = open_(store(lease_s=0, still_current=during_commit), turn)
+    records = store(lease_s=0, still_current=during_commit)
+    assert isinstance(commit(records, turn, opened, checked(turn, home, card)), Committed)
+    assert other == [Busy(False, 1)]
+
+
 def test_a_request_that_finished_while_this_one_waited_is_replayed(
     card: tuple[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

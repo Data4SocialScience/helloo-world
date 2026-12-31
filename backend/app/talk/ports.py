@@ -265,6 +265,11 @@ class Safety(Protocol):
         waiting and no I/O: help is never held back by a save."""
         ...
 
+    def replay(self, stored: object) -> SafetyHelp:
+        """A saved help reply shown again, its contacts rechecked. It is
+        history: no new concern is raised and nothing is recorded."""
+        ...
+
     def current(self, admitted: Admitted) -> bool:
         """No concern since this message was admitted. No waiting, no I/O."""
         ...

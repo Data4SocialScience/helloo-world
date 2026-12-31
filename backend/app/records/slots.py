@@ -38,6 +38,14 @@ def take(
     if row is not None:
         if row[2]:
             return Held(row[1])
+        # An expired lease whose holder is committing right now stays held:
+        # nothing here waits for another request's lock.
+        free = tx.execute(
+            "SELECT 1 FROM family.processing_slot WHERE lease_token = %s FOR UPDATE SKIP LOCKED",
+            (row[0],),
+        ).fetchone()
+        if free is None:
+            return Held(row[1])
         tx.execute(
             "DELETE FROM family.processing_slot WHERE lease_token = %s"
             " AND lease_expires_at <= clock_timestamp()",

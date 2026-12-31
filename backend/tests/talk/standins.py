@@ -102,6 +102,11 @@ class World:
         self._call("help")
         return SafetyHelp(HELP, self._delivered)
 
+    def replay(self, stored: object) -> SafetyHelp:
+        self._call("replay")
+        self.given["replay"] = stored
+        return SafetyHelp(HELP, self._delivered)
+
     def _delivered(self) -> None:
         self._call("help_delivered")
         self.delivered += 1

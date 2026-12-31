@@ -266,11 +266,13 @@ def test_a_restart_with_no_new_concern_replays_the_answer(latest: tuple[int, int
     assert isinstance(go(world), Answer)
 
 
-def test_a_retry_of_a_message_that_got_help_gets_help_again() -> None:
+def test_a_retry_of_a_message_that_got_help_is_shown_it_not_detected_again() -> None:
     world = World()
     world.opening = StoredSafety("recorded")
-    assert isinstance(go(world), Help)
-    assert world.calls == ["admit", "open", "help"]
+    outcome = go(world)
+    assert isinstance(outcome, Help) and outcome.reply is HELP
+    assert world.calls == ["admit", "open", "replay"]
+    assert world.given["replay"] == "recorded"
 
 
 @pytest.mark.parametrize(
@@ -345,7 +347,7 @@ def test_a_concern_survives_a_failing_help_step(
     where: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
     world = World()
-    world.broken = {"help"}
+    world.broken = {"replay"} if where == "stored" else {"help"}
     if where == "assessment":
         world.assessment = Finding(TURN.message, "hit")
     elif where == "draft":
