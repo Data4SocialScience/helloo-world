@@ -5,6 +5,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Any
+from uuid import UUID, uuid4
 
 from app.llm.budget import ReplyBudget
 
@@ -58,6 +59,14 @@ class TalkGuidance:
             p.Block(kind=b.kind, source=b.source, claim_ids=b.claim_ids, text=b.text)
             for b in result.blocks
         )
+        step = None
+        if result.offer is not None:
+            step = p.Step(
+                purpose="fact",
+                text=result.offer.display,
+                prompt_id=uuid4(),
+                question_version=UUID(result.offer.version),
+            )
         draft = p.Draft(
             kind=result.kind,
             blocks=blocks,
@@ -66,7 +75,7 @@ class TalkGuidance:
             selection=result.selection,
             context=result.context,
             gap=result.gap,
-            step=None,
+            step=step,
         )
         return p.Checked(turn=turn.message, draft=draft)
 
