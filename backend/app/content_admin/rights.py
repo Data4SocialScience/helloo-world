@@ -93,6 +93,23 @@ def evidence(db: Connection, vid: UUID, fields: Obj) -> Obj:
     sid = fields.get("situation_version_id")
     if sid:
         result["situation"] = situation(db, sid)
+        # Outside comments are context only, pinned to the original imported draft.
+        review = db.execute(
+            """
+            SELECT s.fields#>'{handoff,inventory,prior_review}'
+            FROM content.draft_revision d JOIN content.situation_revision s
+            ON s.id=(d.fields->>'situation_version_id')::uuid
+            WHERE d.card_version=%s AND d.revision=1 AND d.hash=
+              decode(s.fields#>>'{handoff,original,fingerprint}','hex')
+            """,
+            (vid,),
+        ).fetchone()
+        if (
+            review
+            and isinstance(review[0], list)
+            and all(isinstance(x, str) and x for x in review[0])
+        ):
+            result["prior_review"] = review[0]
     # A claim and a situation can cite the same source at different decisions.
     # Resolve pointers by the immutable evidence row, never by source alone.
     rows = db.execute(

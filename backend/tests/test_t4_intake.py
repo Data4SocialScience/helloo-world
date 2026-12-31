@@ -76,6 +76,7 @@ def test_F07_AC03_AC16_receipt_and_actor():
         denied = client(db, publisher)
         for http in (api, outsider, denied):
             register_imports(http.app)
+            http.app.state.services.settings.commit_budget_s = 30
         file = batch(143)
         for row in file["dependencies"]["bindings"]:
             row["question_key"] = key

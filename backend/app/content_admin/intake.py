@@ -561,7 +561,7 @@ def card_plan(
             pair = condition["fact_version_id"], condition["question_version_id"]
             if facts.setdefault(cond["fact"], pair) != pair:
                 fail("invalid_binding", f"conditions/{i}/fact")
-            if cond["fact"] in c["exclusions"] and not condition["exclusion"]:
+            if (cond["fact"] in c["exclusions"]) != condition["exclusion"]:
                 fail("exclusion_pair_required", f"conditions/{i}")
             conditions.append(condition)
         except (ValueError, ApiError):
@@ -692,6 +692,13 @@ def bind_question(plan: Plan, key: str, c: Obj, b: Obj) -> Obj:
         key=name, category="clinical", fact=definition, wording=b["wording"], options=b["options"]
     )
     assets.validate(fields)
+    answers = [o["value"] for o in b["options"] if o["value"] != "unknown"]
+    if op == "eq" and value not in answers:
+        raise ValueError
+    if op == "in" and (len(set(value)) != len(value) or not set(value) <= set(answers)):
+        raise ValueError
+    if (op == "gte" and max(answers) < value) or (op == "lte" and min(answers) > value):
+        raise ValueError
     if any(
         isinstance(o["value"], str)
         and o["value"] != "unknown"

@@ -175,7 +175,12 @@ def transfer(db: Connection, plan: Plan, key: UUID) -> UUID:
             raise ApiError("conflict", "id_reused")
         return key
     known = compare(db, plan)
-    if plan.failed or plan.omitted or len(plan.items) != len(plan.selected):
+    if (
+        plan.failed
+        or plan.omitted
+        or len(plan.items) != len(plan.selected)
+        or any(x["severity"] == "blocking" for x in plan.issues)
+    ):
         raise rejected_file(plan)
     path = "/dependencies"
     try:
@@ -214,7 +219,7 @@ def transfer(db: Connection, plan: Plan, key: UUID) -> UUID:
             raise ApiError("conflict", "id_reused") from None
         raise ApiError("conflict") from None
     except psycopg.errors.ForeignKeyViolation as error:
-        if "staff" in (error.diag.constraint_name or ""):
+        if error.diag.constraint_name == "contributor_verified_editor_fkey":
             raise blocked("unknown_editor", "/dependencies/inventory") from None
         raise blocked("missing_dependency", path) from None
     except (psycopg.errors.CheckViolation, psycopg.errors.NoDataFound, psycopg.DataError) as error:
