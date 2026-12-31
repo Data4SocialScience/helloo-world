@@ -5,7 +5,10 @@ from hashlib import sha256
 from app.content_admin.wire import canonical
 
 PASSAGE = "Invented fixture passage."
-HEAD = "Source,Flag,Cards using it,Which cards,Where it is,Title,Link,Licence note,Decision,Decided by,Decision date,Your notes"
+HEAD = (
+    "Source,Flag,Cards using it,Which cards,Where it is,Title,Link,"
+    "Licence note,Decision,Decided by,Decision date,Your notes"
+)
 
 
 def document(key, content):
