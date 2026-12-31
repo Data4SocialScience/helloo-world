@@ -129,7 +129,7 @@ def test_F02_AC49_failed_lane_never_clears(tmp_path):
         assert await asyncio.wait_for(port.lane(turn), 1) is None
         assert not calls
         assert isinstance(
-            await port.assess(turn, port.gates.admit(turn.family, turn.message, 0), ReplyBudget(0)),
+            await port.assess(turn, await port.admit(turn, 0), ReplyBudget(0)),
             Unassessed,
         )
 
@@ -139,7 +139,7 @@ def test_F02_AC49_failed_lane_never_clears(tmp_path):
 def test_F02_AC01_one_message_only(tmp_path):
     async def run():
         port, turn, calls = build(tmp_path, model())
-        admitted = port.gates.admit(turn.family, turn.message, 0)
+        admitted = await port.admit(turn, 0)
         clear = await port.assess(turn, admitted, ReplyBudget(30))
         assert clear.matches(turn, admitted)
         for wrong in (
@@ -163,5 +163,61 @@ def test_F03_AC29_help_without_callback(tmp_path):
         assert port.help(finding).reply.kind == "safety"
         await asyncio.wait_for(port.front.writes.drain(), 1)
         assert [a for a, _ in calls] == ["intent", "persist"]
+
+    asyncio.run(run())
+
+
+def test_F02_AC47_pending_and_failed_open(tmp_path):
+    async def run():
+        port, turn, calls = build(tmp_path, model(tier="tier_x"), outage=True)
+        port.gates.family(turn.family).detect("urgent", ("X",))
+        assert await port.admit(turn, 0) is None
+        finding = await port.lane(turn)
+        assert port.help(finding).reply.mark == (3, 2)
+        port.help(finding).delivered()
+        await port.front.writes.drain()
+        assert len(calls) == 2
+
+    asyncio.run(run())
+
+
+def test_F02_AC45_slow_ordinary_work_and_failing_help_writer(tmp_path):
+    async def run():
+        port, turn, calls = build(tmp_path, model(tier="tier_x"))
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def stalled(hit):
+            started.set()
+            await release.wait()
+            raise OSError("CANARY")
+
+        port = replace(port, append=stalled)
+        admitted = await port.admit(turn, 0)
+        finding = await port.assess(turn, admitted, ReplyBudget(30))
+        assert not port.current(admitted)
+        help = port.help(finding)
+        assert help.reply.kind == "safety"
+        await asyncio.wait_for(started.wait(), 1)
+        assert not calls
+        help.delivered()
+        await asyncio.wait_for(asyncio.sleep(0), 1)
+        release.set()
+        await port.front.writes.drain()
+        assert [name for name, _ in calls] == ["persist"]
+        assert port.front.writes.failures == 1
+
+    asyncio.run(run())
+
+
+def test_F03_AC26_missing_context_and_invalid_boot(tmp_path):
+    async def run():
+        port, turn, calls = build(tmp_path, model(needs_context=True))
+        finding = await port.lane(turn)
+        assert port.help(finding).reply.kind == "safety"
+        assert not calls
+        assert not port.detected_since(turn.family, (0, 0))
+        with pytest.raises(ValueError):
+            Gates(2, {turn.family: (2, 1)}, Queue(tmp_path))
 
     asyncio.run(run())
