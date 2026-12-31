@@ -86,6 +86,7 @@ def build(tmp_path, transport, *, outage=False, fail=False):
         {"tier_x": "urgent"},
         append,
         persist,
+        "PLACEHOLDER_UNREVIEWED_CONTEXT",
     )
     return port, turn, calls
 
@@ -104,6 +105,7 @@ def test_F02_AC45_AC47_lane_interrupts(tmp_path, outage):
         finding = await port.lane(turn)
         assert finding.turn == turn.message and "CANARY" not in repr(finding)
         assert not port.gates.current(first)
+        assert port.detected_since(turn.family, first.mark)
         help = port.help(finding)
         assert help.reply.kind == "safety" and help.reply.mark == (3, 1)
         assert help.reply.save_status == "failed"
@@ -142,6 +144,8 @@ def test_F02_AC01_one_message_only(tmp_path):
         admitted = await port.admit(turn, 0)
         clear = await port.assess(turn, admitted, ReplyBudget(30))
         assert clear.matches(turn, admitted)
+        assert not clear.matches(turn, replace(admitted))
+        assert not port.current(replace(admitted, mark=(1, 1)))
         for wrong in (
             replace(turn, message=uuid4()),
             replace(turn, family=uuid4()),
@@ -218,6 +222,93 @@ def test_F03_AC26_missing_context_and_invalid_boot(tmp_path):
         assert not calls
         assert not port.detected_since(turn.family, (0, 0))
         with pytest.raises(ValueError):
+            replace(port, tiers={})
+        with pytest.raises(ValueError):
+            replace(port, context_prompt="")
+        with pytest.raises(ValueError):
             Gates(2, {turn.family: (2, 1)}, Queue(tmp_path))
+
+    asyncio.run(run())
+
+
+def test_F02_AC45_detection_during_assessment(tmp_path):
+    async def run():
+        started, release = asyncio.Event(), asyncio.Event()
+        fake = model()
+
+        async def slow(request):
+            started.set()
+            await release.wait()
+            return await fake.send(request)
+
+        port, turn, calls = build(tmp_path, Transport(slow))
+        admitted = await port.admit(turn, 0)
+        task = asyncio.create_task(port.assess(turn, admitted, ReplyBudget(30)))
+        await asyncio.wait_for(started.wait(), 1)
+        other = replace(port, client=client_for(model(tier="tier_x")))
+        finding = await other.lane(replace(turn, message=uuid4()))
+        assert other.help(finding).reply.kind == "safety"
+        other.help(finding).delivered()
+        release.set()
+        assert isinstance(await task, Unassessed)
+        await port.front.writes.drain()
+        assert len(calls) == 2
+
+    asyncio.run(run())
+
+
+def test_F03_AC26_context_prompt_is_separate(tmp_path):
+    async def run():
+        port, turn, calls = build(tmp_path, model(needs_context=True))
+        port = replace(port, context_prompt="PLACEHOLDER_UNREVIEWED_CONTEXT")
+        result = await port.lane(turn)
+        assert port.help(result).reply.text == "PLACEHOLDER_UNREVIEWED_CONTEXT"
+        assert not calls
+
+    asyncio.run(run())
+
+
+def test_F02_AC47_outage_queues_without_words(tmp_path):
+    async def run():
+        port, turn, calls = build(tmp_path, model(tier="tier_x"), outage=True, fail=True)
+        queue = Queue(tmp_path)
+
+        async def write(hit):
+            item = entry(hit.mark[1], family=hit.family, snapshot=hit.snapshot.mode)
+            item = item.model_copy(update={"event": hit.event, "boot": hit.mark[0]})
+            assert queue.append(item).status == "flushed"
+            port.gates.family(hit.family).flushed_offline(hit.event)
+
+        port = replace(port, append=write)
+        finding = await port.lane(turn)
+        help = port.help(finding)
+        assert help.reply.save_status == "failed"
+        help.delivered()
+        await port.front.writes.drain()
+        assert b"CANARY" not in queue.path.read_bytes()
+        assert len(queue.ordered()) == 1
+        assert [name for name, _ in calls] == ["persist"]
+        restarted = Gates(4, {}, Queue(tmp_path))
+        assert restarted.admit(turn.family, uuid4(), 0) is None
+        assert restarted.detected_since(turn.family, (0, 0))
+
+    asyncio.run(run())
+
+
+def test_F02_AC49_broken_model_and_clean_lane(tmp_path):
+    async def run():
+        port, turn, calls = build(tmp_path, model())
+        assert await port.lane(turn) is None
+        assert not calls
+
+        async def broken(request):
+            raise RuntimeError("CANARY")
+
+        port = replace(port, client=client_for(Transport(broken)))
+        assert await port.lane(turn) is None
+        assert isinstance(
+            await port.assess(turn, await port.admit(turn, 0), ReplyBudget(30)), Unassessed
+        )
+        assert not calls
 
     asyncio.run(run())

@@ -124,10 +124,12 @@ class Port:
     tiers: Mapping[str, Tier]
     append: Writer
     persist: Writer
+    context_prompt: str
 
     def __post_init__(self) -> None:
         if (
-            not self.quiet
+            not self.context_prompt.strip()
+            or not self.quiet
             or set(self.tiers) | {self.quiet} != self.lists.tiers
             or self.quiet in self.tiers
         ):
@@ -187,7 +189,7 @@ class Port:
             return Finding(
                 turn.message,
                 SafetyHelp(
-                    Reply(200, self.front.help_text, "safety", self.gates._latest(token)),
+                    Reply(200, self.context_prompt, "safety", self.gates._latest(token)),
                     lambda: None,
                 ),
             )
