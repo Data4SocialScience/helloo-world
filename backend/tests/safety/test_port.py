@@ -56,7 +56,7 @@ def build(tmp_path, transport, *, outage=False, fail=False):
     gates = Gates(3, {}, Queue(tmp_path))
     key = uuid4()
     scope = Scope(gates.family(key), outage=outage)
-    turn = Turn(key, uuid4(), "CANARY", outage=outage)
+    turn = Turn(key, uuid4(), "CANARY", outage=outage, held_tier="none")
     calls = []
 
     async def append(detection):
@@ -620,3 +620,329 @@ def test_F03_AC26_live_mark_while_history_unknown(tmp_path):
         assert not calls
 
     asyncio.run(run())
+
+
+def test_F02_AC45_partial_budget_retries_safety_only(tmp_path):
+    async def run():
+        fake = model(tier="tier_x")
+        calls_made = 0
+
+        async def slow_first(request):
+            nonlocal calls_made
+            calls_made += 1
+            if calls_made == 1:
+                await asyncio.Future()
+            return await fake.send(request)
+
+        port, turn, calls = build(tmp_path, Transport(slow_first))
+        port = replace(port, limits=replace(LIMITS, minimum_s=0.01, lane_s=0.5))
+        admitted = await port.admit(turn, 0)
+        result = await port.assess(turn, admitted, ReplyBudget(6.06))
+        assert port.help(result).reply.kind == "safety"
+        assert calls_made == 2
+        port.help(result).delivered()
+        await port.front.writes.drain()
+        assert len(calls) == 2
+
+    asyncio.run(run())
+
+
+def test_F03_AC36_unavailable_history_never_waits(tmp_path):
+    async def run():
+        port, turn, _ = build(tmp_path, model(tier="tier_x"))
+        for marks in (None, {turn.family: (4, 2)}):
+            gates = Gates(3, marks, Queue(tmp_path))
+            service = replace(port, gates=gates)
+            assert await asyncio.wait_for(service.admit(turn, 5), 0.2) is None
+            finding = await service.lane(turn)
+            assert service.help(finding).reply.kind == "safety"
+            service.help(finding).delivered()
+            await service.front.writes.drain()
+
+    asyncio.run(run())
+
+
+def test_F03_AC36_queued_mark_wins_and_zero_is_invalid(tmp_path):
+    q = Queue(tmp_path)
+    item = entry(5, snapshot="on").model_copy(update={"boot": 2})
+    q.append(item)
+    bad = entry(0, snapshot="on").model_copy(update={"boot": 0})
+    q.append(bad)
+    gates = Gates(3, {item.family: (2, 3)}, q)
+    for row in (item, bad):
+        gates.family(row.family).confirm(q.confirm(row))
+    assert gates.admit(item.family, uuid4(), 0).mark == (2, 5)
+    assert gates.detected_since(item.family, (2, 3))
+    assert gates.admit(bad.family, uuid4(), 0) is None
+    assert gates.observed_mark(bad.family) is None
+
+
+def test_F02_AC01_fresh_admission_rejects_changed_words(tmp_path):
+    async def run():
+        fake = model()
+        port, turn, calls = build(tmp_path, fake)
+        admitted = await port.admit(turn, 0)
+        assert await port.assess(
+            replace(turn, text="OTHER"), admitted, ReplyBudget(30)
+        ) == Unassessed("stale")
+        assert not fake.requests and not calls
+        assert (await port.assess(turn, admitted, ReplyBudget(30))).matches(turn, admitted)
+
+    asyncio.run(run())
+
+
+def test_F03_AC08_held_support_and_clearance(tmp_path):
+    async def run():
+        port, turn, calls = build(tmp_path, model())
+        for held in ("none", "concern", "urgent", "emergency"):
+            current = replace(turn, held_tier=held)
+            admitted = await port.admit(current, 0)
+            result = await port.assess(current, admitted, ReplyBudget(30))
+            if held in ("none", "concern"):
+                assert result.held_tier == held and result.consume(current, admitted)
+            else:
+                assert port.help(result).reply.kind == "safety"
+                assert port.help(result).reply.mark == (0, 0)
+                assert port.help(result).reply.text == port.front.help_text
+            assert not calls
+
+    asyncio.run(run())
+
+
+def test_F03_AC09_output_handoff(tmp_path):
+    from tests.safety.test_slice_one import result
+
+    async def run():
+        port, turn, calls = build(tmp_path, model())
+        admitted = await port.admit(turn, 0)
+        clear = await port.assess(turn, admitted, ReplyBudget(30))
+        paired = await asyncio.to_thread(result, Call.D, tier="tier_x", rule_ids=["rule_1"])
+        assessment = paired.outputs[Task.SAFETY_ASSESS]
+        verdict = paired.outputs[Task.VERIFY_REPLY]
+        finding = verdict.findings[0].model_copy(
+            update={"basis": "parent_information", "code": "safety_flag", "span": "CANARY"}
+        )
+        verified = verdict.model_copy(update={"findings": [finding]})
+        assert port.route(assessment, verified, turn.text) == "hit"
+        assert port.route(assessment, verified, "OTHER") == "unavailable"
+        assert port.route(assessment, verdict, turn.text) == "unavailable"
+        assert (
+            port.route(
+                assessment,
+                verified.model_copy(update={"findings": [finding, verdict.findings[0]]}),
+                turn.text,
+            )
+            == "unavailable"
+        )
+        assert (
+            port.route(assessment.model_copy(update={"needs_context": True}), verified, turn.text)
+            == "hit"
+        )
+        assert (
+            port.route(assessment.model_copy(update={"needs_context": True}), verdict, turn.text)
+            == "needs_context"
+        )
+        context = port.handoff(
+            turn,
+            admitted,
+            "needs_context",
+            assessment.model_copy(update={"needs_context": True}),
+            verdict,
+        )
+        assert port.help(context).reply.text == port.context_prompt
+        assert not calls
+        assert isinstance(
+            port.handoff(replace(turn, text="OTHER"), admitted, "hit", assessment, verified),
+            Unassessed,
+        )
+        late = port.handoff(turn, admitted, "hit", assessment, verified)
+        assert not clear.matches(turn, admitted)
+        assert isinstance(port.handoff(turn, admitted, "hit", assessment, verified), Unassessed)
+        assert port.help(late).reply.kind == "safety"
+        assert not port.help(late).reply.cards
+        port.help(late).delivered()
+        await port.front.writes.drain()
+        assert [name for name, _ in calls] == ["intent", "persist"]
+
+    asyncio.run(run())
+
+
+def test_F02_AC79_replay_is_history(tmp_path):
+    from app.safety.port import StoredHelp
+
+    port, turn, calls = build(tmp_path, model())
+    stored = StoredHelp(turn.family, turn.message, "PLACEHOLDER_UNREVIEWED_CONTEXT")
+    with pytest.raises(ValueError):
+        port.replay(turn, replace(stored, text=" "))
+    before = port.gates.observed_mark(turn.family)
+    for _ in range(2):
+        help = port.replay(turn, stored)
+        assert help.reply.text == stored.text and help.reply.save_status == "saved"
+        assert help.reply.mark == before and not help.reply.contacts
+        help.delivered()
+    assert not calls and port.gates.observed_mark(turn.family) == before
+    with pytest.raises(ValueError):
+        port.replay(replace(turn, family=uuid4()), stored)
+    with pytest.raises(ValueError):
+        port.replay(replace(turn, message=uuid4()), stored)
+
+
+def test_F02_AC01_front_pass_only_on_valid_scoped_miss(tmp_path):
+    from app.safety.front import Passed, check
+
+    port, turn, calls = build(tmp_path, model())
+    front = port.front
+    passed = check(front, turn.text.encode())
+    assert isinstance(passed, Passed) and passed.text == turn.text
+    assert "CANARY" not in repr(passed)
+    assert check(front, b"\xff").status == 400
+    assert check(replace(front, limited=lambda: True), b"Y").status == 429
+    assert check(replace(front, authenticate=lambda: Scope(None)), b"Y").status == 503
+    assert check(replace(front, authenticate=lambda: None), b"Y").status == 401
+    assert not calls
+
+
+def test_F03_AC09_real_t8_handoff_and_context(tmp_path):
+    from app.guidance.service import SafetyHandoff
+    from tests.test_T8_answer import answer, example
+
+    async def run():
+        port, turn, calls = build(tmp_path, model())
+        admitted = await port.admit(turn, 0)
+        assert (await port.assess(turn, admitted, ReplyBudget(30))).matches(turn, admitted)
+        for needs in (True, False):
+            fake = fake_for(
+                Call.D,
+                safety_assess=dict(
+                    tier="tier_x", rule_ids=[], triggers=[], needs_context=needs, resolution=None
+                ),
+                verify_reply=dict(
+                    passed=False,
+                    findings=[
+                        dict(
+                            code="safety_flag",
+                            basis="parent_information",
+                            span="CANARY" if not needs else "OTHER",
+                        )
+                    ],
+                ),
+            )
+            request = replace(
+                example(), message=turn.text, route=port.route, client=client_for(fake), lists=LISTS
+            )
+            handoff = await answer(request)
+            assert isinstance(handoff, SafetyHandoff)
+            outcome = port.handoff(
+                turn, admitted, handoff.route, handoff.assessment, handoff.verification
+            )
+            help = port.help(outcome)
+            assert help.reply.kind == "safety" and not help.reply.cards
+            assert help.reply.text == (port.context_prompt if needs else port.front.help_text)
+            help.delivered()
+            await port.front.writes.drain()
+            assert len(calls) == (0 if needs else 2)
+
+    asyncio.run(run())
+
+
+def test_F02_AC52_d_source_and_rejected_drafts(tmp_path):
+    from tests.safety.test_slice_one import result
+
+    port, turn, calls = build(tmp_path, model())
+    paired = result(Call.D, tier="tier_x")
+    assessment = paired.outputs[Task.SAFETY_ASSESS]
+    verdict = paired.outputs[Task.VERIFY_REPLY]
+    finding = verdict.findings[0].model_copy(
+        update={"basis": "parent_information", "span": "PARENT"}
+    )
+    verified = verdict.model_copy(update={"findings": [finding]})
+    assert port.route(assessment, verified, turn.text, prior_parent_turns=("PARENT",)) == "hit"
+    assert port.route(assessment, verified, turn.text) == "unavailable"
+    assert port.route(assessment, verified, "PAR", prior_parent_turns=("ENT",)) == "unavailable"
+    assert port.route(assessment, verified, "PARENT\u0301") == "unavailable"
+    assert port.route(assessment, verified, "PARENT", prior_parent_turns=()) == "hit"
+    assert port.route(assessment, verdict, "PARENT") == "unavailable"
+    assert (
+        port.route(assessment.model_copy(update={"tier": "tier_none"}), verified, "PARENT")
+        == "unavailable"
+    )
+    assert (
+        port.route(assessment.model_copy(update={"tier": "bad"}), verified, "PARENT")
+        == "unavailable"
+    )
+    assert (
+        port.route(
+            assessment,
+            verified.model_copy(
+                update={"findings": [finding.model_copy(update={"basis": "reviewed_text_fit"})]}
+            ),
+            "PARENT",
+        )
+        == "unavailable"
+    )
+    assert not calls
+
+
+def test_F02_AC01_front_handle_continues_once(tmp_path):
+    from app.safety.front import Passed, handle
+
+    async def run():
+        port, turn, calls = build(tmp_path, model())
+        sent = []
+
+        async def send(reply):
+            sent.append(reply)
+
+        passed = await handle(port.front, turn.text.encode(), send, port.append, port.persist)
+        assert isinstance(passed, Passed) and passed.family is port.gates.family(turn.family)
+        assert not sent and not calls
+        front = replace(port.front, rules=lambda _: RuleHit("urgent", ("X",)))
+        assert await handle(front, turn.text.encode(), send, port.append, port.persist) is None
+        assert len(sent) == 1 and sent[0].kind == "safety" and len(calls) == 2
+
+    from app.safety.front import RuleHit
+
+    asyncio.run(run())
+
+
+def test_F03_AC08_unknown_held_state_waits_for_context(tmp_path):
+    async def run():
+        port, turn, calls = build(tmp_path, model())
+        turn = replace(turn, held_tier=None)
+        result = await port.assess(turn, await port.admit(turn, 0), ReplyBudget(30))
+        assert port.help(result).reply.text == port.context_prompt
+        assert not calls
+
+    asyncio.run(run())
+
+
+def test_F02_AC52_output_clear_requires_full_pass(tmp_path):
+    from tests.safety.test_slice_one import result
+
+    port, turn, _ = build(tmp_path, model())
+    pair = result(Call.D)
+    assessment = pair.outputs[Task.SAFETY_ASSESS]
+    verdict = pair.outputs[Task.VERIFY_REPLY]
+    clean = verdict.model_copy(update={"passed": True, "findings": []})
+    assert port.route(assessment, clean, turn.text) == "clear"
+    assert port.route(assessment, verdict, turn.text) == "unavailable"
+    assert (
+        port.route(assessment.model_copy(update={"tier": "tier_x"}), clean, turn.text)
+        == "unavailable"
+    )
+    assert (
+        port.route(assessment.model_copy(update={"rule_ids": ["rule_1"]}), clean, turn.text)
+        == "unavailable"
+    )
+    assert (
+        port.route(assessment.model_copy(update={"resolution": object()}), clean, turn.text)
+        == "unavailable"
+    )
+    assert (
+        port.route(assessment, clean.model_copy(update={"passed": False}), turn.text)
+        == "unavailable"
+    )
+    assert (
+        port.route(assessment, clean.model_copy(update={"findings": verdict.findings}), turn.text)
+        == "unavailable"
+    )
