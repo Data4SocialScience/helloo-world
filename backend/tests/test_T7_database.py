@@ -106,6 +106,7 @@ def tap(s, db, key, **overrides):
         version=1,
         answers_prompt=s.prompt,
         child=s.child,
+        text_hash=DIGEST,  # the caller's fingerprint of question and option
     )
     s.add(db, "message", id=key, **(values | overrides))
 
@@ -200,6 +201,29 @@ def test_T7_a_tap_is_kept_without_words_and_answers_its_own_question():
         assert db.execute(
             "SELECT text,answers_prompt,child FROM family.message WHERE id=%s", (key,)
         ).fetchone() == (None, s.prompt, s.child)
+        # The fingerprint is set once: a different tap cannot be written over it.
+        with rejected(db, CHECK, reason="message_text_expired"):
+            db.execute("UPDATE family.message SET text_hash=%s WHERE id=%s", (b"x" * 32, key))
+
+
+def test_T7_a_taps_fingerprint_goes_when_words_would(monkeypatch):
+    monkeypatch.setattr(t2_support, "END", NOW + timedelta(hours=1))
+    s, key = asked(), uuid4()
+    with scoped(APP, s.family) as db:
+        tap(s, db, key)
+    job = queue(s, "expiry", key)
+    with scoped(WORKER, s.family) as db:
+        claim(db, job)
+        s.add(db, "job_effect", job=job, effect_key=uuid4(), applied_at=NOW)
+        db.execute("UPDATE family.message SET text=NULL,text_hash=NULL WHERE id=%s", (key,))
+        db.execute(
+            "UPDATE family.job SET state='done',lease_token=NULL,lease_until=NULL WHERE id=%s",
+            (job,),
+        )
+    with scoped(APP, s.family) as db:
+        assert db.execute(
+            "SELECT text_hash FROM family.message WHERE id=%s", (key,)
+        ).fetchone() == (None,)
 
 
 @pytest.mark.parametrize(
@@ -209,8 +233,15 @@ def test_T7_a_tap_is_kept_without_words_and_answers_its_own_question():
         ({"text": "words", "text_hash": DIGEST}, "message_tap_words"),
         ({"child": "sibling"}, "message_tap_question"),
         ({"answers_prompt": "elsewhere"}, "message_tap_question"),
+        ({"text_hash": None}, "message_tap_fingerprint"),
     ],
-    ids=["wordless_without_question", "tap_with_words", "other_child", "other_conversation"],
+    ids=[
+        "wordless_without_question",
+        "tap_with_words",
+        "other_child",
+        "other_conversation",
+        "no_fingerprint",
+    ],
 )
 def test_T7_a_wordless_message_is_only_a_tap_on_its_own_question(change, reason):
     s, elsewhere = asked(), uuid4()
@@ -927,6 +958,16 @@ def tap_with_words(s, db):
     tap(s, db, uuid4(), text="words", text_hash=DIGEST)
 
 
+def tap_without_a_fingerprint(s, db):
+    tap(s, db, uuid4(), text_hash=None)
+
+
+def without_either_rule_against_words(db):
+    """Words on a tap are refused twice: on admission and by the table."""
+    replace_in(db, ADMISSION, "NEW.text IS NOT NULL", "false")
+    db.execute("ALTER TABLE family.message DROP CONSTRAINT message_check")
+
+
 def tap_for_the_other_child(s, db):
     tap(s, db, uuid4(), child=s.sibling)
 
@@ -970,7 +1011,8 @@ def relabel_a_report(s, db):
 @pytest.mark.parametrize(
     ("remove", "act"),
     [
-        (rewrite(ADMISSION, "NEW.text IS NOT NULL OR NEW.text_hash IS NOT NULL"), tap_with_words),
+        (without_either_rule_against_words, tap_with_words),
+        (rewrite(ADMISSION, "NEW.text_hash IS NULL"), tap_without_a_fingerprint),
         (rewrite(ADMISSION, "p.child = NEW.child", "true"), tap_for_the_other_child),
         (
             rewrite("family.answer_scope()", "m.answers_prompt = NEW.prompt", "true"),
@@ -987,6 +1029,7 @@ def relabel_a_report(s, db):
     ],
     ids=[
         "tap_with_words",
+        "tap_without_fingerprint",
         "tap_other_child",
         "tap_other_question",
         "answer_other_incident",

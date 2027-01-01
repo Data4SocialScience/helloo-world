@@ -15,6 +15,13 @@ ALTER TABLE family.message
         DEFERRABLE INITIALLY DEFERRED,
     ADD FOREIGN KEY (family_id, answers_prompt) REFERENCES family.prompt (family_id, id)
         DEFERRABLE INITIALLY DEFERRED;
+-- T9's column review: a tap keeps a fingerprint of its question and option, so a
+-- retry carrying a different tap can be refused. The foundation's "words and
+-- fingerprint together" rule therefore speaks of ordinary messages only.
+ALTER TABLE family.message DROP CONSTRAINT message_check;
+ALTER TABLE family.message ADD CONSTRAINT message_check CHECK (
+    (answers_prompt IS NULL AND (text IS NULL) = (text_hash IS NULL))
+    OR (answers_prompt IS NOT NULL AND text IS NULL));
 CREATE INDEX ON family.message (family_id, child);
 CREATE INDEX ON family.message (family_id, answers_prompt);
 -- A tap has no words, so whatever schedules expiry must not select by text.
@@ -388,8 +395,11 @@ BEGIN
             RAISE check_violation USING CONSTRAINT = 'message_text_required';
         END IF;
     ELSE
-        IF NEW.text IS NOT NULL OR NEW.text_hash IS NOT NULL THEN
+        IF NEW.text IS NOT NULL THEN
             RAISE check_violation USING CONSTRAINT = 'message_tap_words';
+        END IF;
+        IF NEW.text_hash IS NULL THEN
+            RAISE check_violation USING CONSTRAINT = 'message_tap_fingerprint';
         END IF;
         IF NOT EXISTS (SELECT FROM family.prompt p WHERE p.family_id = NEW.family_id
                 AND p.id = NEW.answers_prompt AND p.conversation = NEW.conversation

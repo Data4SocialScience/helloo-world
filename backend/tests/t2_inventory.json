@@ -4804,7 +4804,7 @@
    ],
    "constraints": [
     "message_check1: CHECK ((expires_at >= received_at))",
-    "message_check: CHECK (((text IS NULL) = (text_hash IS NULL)))",
+    "message_check: CHECK ((((answers_prompt IS NULL) AND ((text IS NULL) = (text_hash IS NULL))) OR ((answers_prompt IS NOT NULL) AND (text IS NULL))))",
     "message_family_id_answers_prompt_fkey: FOREIGN KEY (family_id, answers_prompt) REFERENCES family.prompt(family_id, id) DEFERRABLE INITIALLY DEFERRED",
     "message_family_id_child_fkey: FOREIGN KEY (family_id, child) REFERENCES family.child(family_id, id) DEFERRABLE INITIALLY DEFERRED",
     "message_family_id_client_message_id_key: UNIQUE (family_id, client_message_id)",
