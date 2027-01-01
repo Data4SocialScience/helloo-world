@@ -139,6 +139,16 @@ def test_advice_whose_label_cannot_be_told_is_not_shown() -> None:
     assert shown["reply"] is None and shown["text"] == "PLACEHOLDER_WORDS"
 
 
+@pytest.mark.parametrize(("slow", "status"), [("history", 503), ("label", 200)])
+def test_reading_never_waits_for_a_part_beyond_its_time(slow: str, status: int) -> None:
+    world = World()
+    world.hangs = {slow}
+    reading = read(world, past(delivered=True))
+    assert reading.status == status
+    if status == 200:
+        assert only(reading)["reply"] is None
+
+
 @pytest.mark.parametrize("answering", [True, False])
 def test_a_message_with_no_answer_says_whether_it_is_being_worked_on(answering: bool) -> None:
     shown = only(read(World(), past(answered=False, answering=answering)))

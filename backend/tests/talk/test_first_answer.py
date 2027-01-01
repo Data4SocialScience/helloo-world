@@ -29,13 +29,13 @@ from app.llm.tasks import Task
 from app.records import FamilyScope, Role, children, family_transaction
 from app.talk.reads import Reading, conversation
 from app.talk.store import Checks, Store
-from app.talk.turn import Answer, Help, Outcome, Ports, Refused, run
+from app.talk.turn import Answer, Help, Outcome, Ports, Refused, TurnLimits, run
 from app.talk.wire import respond
 from tests.safety.test_deadlines import LIMITS as CHECK_LIMITS
 from tests.support import CONTRACT
 from tests.t2_support import REVISION_EXPIRY, connect
 from tests.t5_support import LISTS, client_for
-from tests.talk.test_adapters import CLEAR, HIT, LIMITS
+from tests.talk.test_adapters import CLEAR, HIT
 from tests.talk.test_adapters import Home as SafetyHome
 from tests.talk.test_store import Home, scoped
 from tests.talk.test_wire import Reviewed
@@ -45,6 +45,8 @@ pytestmark = pytest.mark.database
 
 SPEC: dict[str, Any] = dict(read_from_filename(str(CONTRACT))[0])
 GENERAL = "PLACEHOLDER_UNREVIEWED"
+# Room for a slow database: these tests are about what happens, not how fast.
+LIMITS = TurnLimits(admit_s=5, open_s=15, lane_s=2.5, commit_s=15, margin_s=0.5)
 
 
 def fits(schema: str, value: object) -> None:

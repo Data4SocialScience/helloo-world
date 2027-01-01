@@ -8,6 +8,7 @@ found while the rest was being read folds what came before it.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 from uuid import UUID
@@ -53,7 +54,7 @@ async def conversation(
     limit: int,
 ) -> Reading:
     try:
-        history = await records.history(family, limit)
+        history = await asyncio.wait_for(records.history(family, limit), limits.open_s)
         if history.paused is not None:
             return Reading(*refusal("not_allowed", words, history.paused))
         family_mark = safety.latest_mark(family.family_id)
@@ -140,7 +141,7 @@ async def _read(
     child = None if stored.child is None else UUID(stored.child)
     turn = Turn(family, past.message, past.text or "", conversation_id, child)
     try:
-        label = await guidance.label(stored.cards, turn)
+        label = await asyncio.wait_for(guidance.label(stored.cards, turn), limits.commit_s)
         notice = guidance.notice(label)
         if past.delivered_at is None and past.text is not None:
             admitted = await safety.admit(turn, 0)
