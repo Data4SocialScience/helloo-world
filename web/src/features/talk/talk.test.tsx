@@ -206,3 +206,36 @@ describe("reading again", () => {
     expect(await box()).toBeDefined();
   });
 });
+
+describe("marks from elsewhere", () => {
+  it("folds earlier advice on the mark an error brings", async () => {
+    const app = openTalk();
+    await say(app, "one");
+    await screen.findByRole("heading", { name: "One thing to try" });
+    app.fake.plan(SEND, {
+      status: 503,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        code: "model_unavailable",
+        message: "Reviewed words from server.",
+        family_safety_mark: { boot: "1", epoch: "1" },
+      }),
+    });
+    await say(app, "two");
+    expect(await screen.findByText("Written before your later message")).toBeDefined();
+  });
+
+  it("F02-AC78 folds advice in this tab when another tab gets help", async () => {
+    const fake = new FakeServices();
+    const first = openTalk("FAM-A", fake);
+    await say(first, "one");
+    await first.tab.findByRole("heading", { name: "One thing to try" });
+    const second = openApp("/talk", { fake, as: first.as });
+    await second.tab.findByText("one");
+    fake.talkNext = ["help"];
+    await second.user.type(await second.tab.findByLabelText("Your message"), "two");
+    await second.user.click(second.tab.getByRole("button", { name: "Send" }));
+    await second.tab.findByText(PRACTICE_HELP);
+    expect(await first.tab.findByText("Written before your later message")).toBeDefined();
+  });
+});

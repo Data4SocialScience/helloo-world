@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import UUID, uuid4
@@ -16,6 +16,7 @@ from uuid import UUID, uuid4
 import psycopg
 
 from app.records import (
+    FamilyScope,
     FamilyTransaction,
     Role,
     family_transaction,
@@ -32,10 +33,12 @@ from app.talk.ports import (
     Commitment,
     Committed,
     Gone,
+    History,
     Kind,
     LeaseLost,
     Opened,
     Opening,
+    Past,
     Paused,
     Removed,
     Reused,
@@ -96,6 +99,65 @@ class Store:
     ) -> Commitment:
         return await asyncio.to_thread(self._commit, turn, opened, checked, understood, admitted)
 
+    async def history(self, family: FamilyScope, limit: int) -> History:
+        return await asyncio.to_thread(self._history, family, limit)
+
+    def _history(self, family: FamilyScope, limit: int) -> History:
+        def work(tx: FamilyTransaction) -> History:
+            if messages.deletion_requested(tx):
+                return History(None, ())
+            reason = self.checks.refusal(tx)
+            if reason is None and messages.current_consent(tx) is None:
+                reason = "storage_off"
+            if reason is not None:
+                return History(None, (), cast(Any, reason))
+            conversation, sent = messages.latest(tx, limit)
+            busy = slots.answering(tx)
+            turns = tuple(
+                self._past(tx, cast(UUID, conversation), m, busy == m.client_message_id)
+                for m in sent
+            )
+            return History(conversation, turns)
+
+        return self._in(family, work)
+
+    def _past(
+        self, tx: FamilyTransaction, conversation: UUID, sent: messages.Sent, busy: bool
+    ) -> Past:
+        past = Past(sent.client_message_id, sent.received_at, sent.text, busy)
+        reply = replies.read(tx, sent.id)
+        if reply is None:
+            return past
+        past = replace(past, answering=False, reply_id=reply.id, delivered_at=reply.delivered)
+        if reply.kind == "safety":
+            return replace(past, helped=True, help=tuple(part.text for part in reply.parts))
+        if reply.gated is None or not reply.parts:
+            return past  # expired words: the message stays, its answer is gone
+        try:
+            answer = self._stored(tx, sent.client_message_id, conversation, reply)
+        except LookupError:
+            return past  # a card that can no longer be read: the rest is still shown
+        return replace(past, answer=answer)
+
+    def _stored(
+        self,
+        tx: FamilyTransaction,
+        message: UUID,
+        conversation: UUID,
+        reply: replies.Reply,
+    ) -> Stored:
+        return Stored(
+            message,
+            reply.id,
+            conversation,
+            cast(Kind, reply.kind),
+            tuple(Block(p.kind, p.source, p.claim_ids, p.text) for p in reply.parts),
+            tuple((str(card), self.checks.card_class(tx, card)) for card in reply.cards),
+            None if reply.child is None else str(reply.child),
+            cast("tuple[int, int]", reply.gated),
+            reply.superseded,
+        )  # a saved question's step is derived when questions are served
+
     async def release(self, turn: Turn, opened: Opened) -> None:
         await asyncio.to_thread(self._in_family, turn, lambda tx: slots.release(tx, opened.lease))
 
@@ -110,6 +172,9 @@ class Store:
         )
 
     def _in_family[T](self, turn: Turn, work: Callable[[FamilyTransaction], T]) -> T:
+        return self._in(turn.family, work)
+
+    def _in[T](self, family: FamilyScope, work: Callable[[FamilyTransaction], T]) -> T:
         expires = datetime.now(UTC) + self.retention
         with self.connect() as conn:
             conn.execute(
@@ -117,7 +182,7 @@ class Store:
                 " set_config('lock_timeout', %s, false)",
                 (str(self.statement_timeout_ms), str(self.lock_timeout_ms)),
             )
-            with family_transaction(conn, Role.APP, turn.family, expires) as tx:
+            with family_transaction(conn, Role.APP, family, expires) as tx:
                 return work(tx)
 
     def _open(self, turn: Turn) -> Opening:
@@ -188,17 +253,7 @@ class Store:
             return StoredSafety(reply.id)
         if reply.gated is None or not reply.parts:
             return Gone()
-        return Stored(
-            turn.message,
-            reply.id,
-            found.conversation,
-            cast(Kind, reply.kind),
-            tuple(Block(p.kind, p.source, p.claim_ids, p.text) for p in reply.parts),
-            tuple((str(card), self.checks.card_class(tx, card)) for card in reply.cards),
-            None if reply.child is None else str(reply.child),
-            reply.gated,
-            reply.superseded,
-        )  # a saved question's step is derived when questions are served
+        return self._stored(tx, turn.message, found.conversation, reply)
 
     def _commit(
         self,

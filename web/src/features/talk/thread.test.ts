@@ -290,6 +290,14 @@ describe("safety", () => {
     expect(folded(state, item(state, "b"))).toBeNull();
   });
 
+  it("folds advice the server says a concern overtook, as written before", () => {
+    const { state } = run(
+      write("a"),
+      answered("a", { ...advice(), label: "superseded" } as Reply),
+    );
+    expect(folded(state, item(state, "a"))).toBe("written_before");
+  });
+
   it("folds an answer that no longer holds, whatever its mark", () => {
     const { state } = run(
       write("a"),
@@ -630,6 +638,7 @@ describe("a read that is behind, and words kept through a reload", () => {
 
   it("never replaces a message on screen with kept words", () => {
     const { state } = run(write("a", "now"), kept);
+    expect(state.items).toHaveLength(1);
     expect(item(state, "a")).toMatchObject({ phase: "sending", text: "now" });
   });
 });

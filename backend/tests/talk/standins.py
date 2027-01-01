@@ -7,6 +7,7 @@ import asyncio
 from uuid import UUID, uuid4
 
 from app.llm.budget import ReplyBudget
+from app.records import FamilyScope
 from app.talk.ports import (
     Admitted,
     Assessment,
@@ -17,6 +18,7 @@ from app.talk.ports import (
     Committed,
     Draft,
     Finding,
+    History,
     Label,
     Mark,
     NoAnswer,
@@ -60,6 +62,9 @@ class World:
         self.since = False
         self.used = 0
         self.consumable = True
+        self.past = History(None, ())
+        self.latest: Mark | None = (0, 0)
+        self.confirmed: list[UUID] = []
 
     def ports(self) -> Ports:
         return Ports(safety=self, understanding=self, guidance=self, records=self)
@@ -119,6 +124,13 @@ class World:
         self._call("detected_since")
         return self.since
 
+    def latest_mark(self, family: UUID) -> Mark | None:
+        return self.latest
+
+    async def history(self, family: FamilyScope, limit: int) -> History:
+        await self._step("history")
+        return self.past
+
     # understanding
     def start(self, turn: Turn) -> World:
         self._call("start")
@@ -173,3 +185,4 @@ class World:
     async def mark_delivered(self, turn: Turn, reply_id: UUID) -> None:
         await self._step("mark_delivered")
         self.given["delivered"] = reply_id
+        self.confirmed.append(reply_id)

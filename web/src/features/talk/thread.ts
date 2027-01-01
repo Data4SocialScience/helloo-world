@@ -192,7 +192,8 @@ export type Fold =
 export function folded(state: State, item: Item): Fold | null {
   const { reply } = item;
   if (reply && reply.kind !== "safety") {
-    if (item.heldBack || (state.highest !== null && newer(state.highest, reply.gatedAt))) {
+    const overtaken = state.highest !== null && newer(state.highest, reply.gatedAt);
+    if (item.heldBack || overtaken || reply.label === "superseded") {
       return "written_before";
     }
     if (reply.label !== "current") {

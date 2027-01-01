@@ -554,3 +554,42 @@ def test_F02_AC36_every_part_of_an_answer_reads_the_same_after_reopening(
     again = open_(records, home.turn(turn.message))
     assert isinstance(again, Stored)
     assert shown(again.blocks) == shown(parts)
+
+
+def test_nothing_of_the_conversation_is_read_with_saving_off() -> None:
+    home = Home(storage_on=False)
+    history = asyncio.run(store().history(FamilyScope(home.family), 100))
+    assert history.paused == "storage_off" and history.turns == ()
+
+
+def test_history_is_the_latest_messages_in_order_and_another_family_sees_none() -> None:
+    home, records = Home(), store()
+    first = home.turn()
+    opened = open_(records, first)
+    asyncio.run(records.release(first, opened))
+    second = home.turn(text="ZZ-SECOND", conversation=opened.conversation_id)
+    open_(records, second)
+    history = asyncio.run(records.history(FamilyScope(home.family), 100))
+    assert [turn.message for turn in history.turns] == [first.message, second.message]
+    assert [turn.answering for turn in history.turns] == [False, True]
+    assert asyncio.run(records.history(FamilyScope(home.family), 1)).turns[0].message == (
+        second.message
+    )
+    assert asyncio.run(records.history(FamilyScope(Home().family), 100)).turns == ()
+
+
+def test_a_card_that_can_no_longer_be_read_leaves_the_message_in_the_history(
+    card: tuple[str, str],
+) -> None:
+    home, records = Home(), store()
+    turn = home.turn()
+    assert isinstance(
+        commit(records, turn, open_(records, turn), checked(turn, home, card)), Committed
+    )
+
+    def gone(tx: FamilyTransaction, version: UUID) -> int:
+        raise LookupError("card")
+
+    history = asyncio.run(store(card_class=gone).history(FamilyScope(home.family), 100))
+    (past,) = history.turns
+    assert past.text == WORDS and past.answer is None and past.reply_id is not None

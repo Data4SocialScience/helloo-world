@@ -65,6 +65,8 @@ class Reply:
     child: UUID | None
     gated: tuple[int, int] | None
     superseded: bool
+    # When the answer is known to have reached a device.
+    delivered: datetime | None = None
 
 
 def add(
@@ -148,13 +150,13 @@ def add_moment(tx: FamilyTransaction, message: UUID, child: UUID, moment: Moment
 def read(tx: FamilyTransaction, message: UUID) -> Reply | None:
     """The message's reply, or None. Expired words read back as no parts."""
     row = tx.execute(
-        "SELECT id, kind, gated_boot, gated_epoch, superseded_by_safety FROM family.reply"
-        " WHERE message = %s",
+        "SELECT id, kind, gated_boot, gated_epoch, superseded_by_safety, delivery_confirmed_at"
+        " FROM family.reply WHERE message = %s",
         (message,),
     ).fetchone()
     if row is None:
         return None
-    reply, kind, boot, epoch, superseded = row
+    reply, kind, boot, epoch, superseded, delivered = row
     claims: dict[int, list[str]] = {}
     for position, claim in tx.execute(
         "SELECT position, claim FROM family.block_claim WHERE reply = %s ORDER BY position, claim",
@@ -200,6 +202,7 @@ def read(tx: FamilyTransaction, message: UUID) -> Reply | None:
         subject[0][0] if len(subject) == 1 else None,
         None if boot is None else (boot, epoch),
         superseded,
+        delivered,
     )
 
 

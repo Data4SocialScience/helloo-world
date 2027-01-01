@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Literal, Protocol
 from uuid import UUID
 
@@ -219,6 +220,31 @@ class Gone:
 type Opening = Opened | Stored | StoredSafety | Paused | Busy | Reused | Gone
 
 
+@dataclass(frozen=True)
+class Past:
+    """One message of the conversation, with the answer saved for it, if any.
+    `answer` is None for an unanswered message, for help, and once the answer's
+    words expired."""
+
+    message: UUID
+    received_at: datetime
+    text: str | None = field(repr=False)
+    answering: bool
+    answer: Stored | None = None
+    reply_id: UUID | None = None
+    help: tuple[str, ...] = field(default=(), repr=False)  # saved words of help
+    helped: bool = False
+    delivered_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class History:
+    conversation_id: UUID | None
+    turns: tuple[Past, ...]
+    # Why Talk is stopped: saving is off, or agreement is missing. Nothing is read.
+    paused: Literal["account_required", "consent_required", "storage_off"] | None = None
+
+
 # Why a commit saved nothing.
 
 
@@ -324,4 +350,8 @@ class Records(Protocol):
 
     async def mark_delivered(self, turn: Turn, reply_id: UUID) -> None:
         """The answer was written to the parent's device (DR-25)."""
+        ...
+
+    async def history(self, family: FamilyScope, limit: int) -> History:
+        """The latest conversation, oldest message first."""
         ...
