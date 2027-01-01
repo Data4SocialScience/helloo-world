@@ -7,11 +7,11 @@ is built from (the child, the incident, the facts) waits for understanding.
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal, cast
+from typing import cast
 from uuid import UUID
 
+from app.guidance.service import SafetyHandoff
 from app.llm.budget import ReplyBudget
 from app.safety import port as safety
 from app.talk.ports import (
@@ -21,25 +21,21 @@ from app.talk.ports import (
     Finding,
     Mark,
     SafetyHelp,
+    SavedHelp,
     Turn,
     Unassessed,
 )
 from app.talk.turn import TurnLimits
 
 
-class NoDoorIntoHelp(Exception):
-    """Safety cannot yet make help from this. The caller shows the bundled urgent help."""
-
-
-type Held = Callable[[UUID], Literal["none", "concern"]]
+class NotAFinding(Exception):
+    """Help is made only from safety's own finding. The caller shows the bundled
+    urgent help."""
 
 
 @dataclass(frozen=True)
 class Safety:
     port: safety.Port
-    # Whether a concern is still held for the family. No default: an answer must
-    # never pass as if none were held because nobody supplied this.
-    held: Held
     # Talk must wait at least as long as safety's own check may take.
     limits: TurnLimits
 
@@ -60,8 +56,7 @@ class Safety:
         if isinstance(found, safety.Finding):
             return Finding(turn.message, found)
         if isinstance(found, safety.Cleared):
-            held = self.held(turn.family.family_id)
-            return Cleared(turn.message, held, lambda: found.consume(theirs, token))
+            return Cleared(turn.message, found.held_tier, lambda: found.consume(theirs, token))
         return Unassessed(found.reason)
 
     async def lane(self, turn: Turn, *, outage: bool) -> Finding | None:
@@ -69,15 +64,23 @@ class Safety:
         return None if found is None else Finding(turn.message, found)
 
     def help(self, finding: Finding) -> SafetyHelp:
-        # A concern found by the check of the finished answer has no door into
-        # T6's help yet, so nothing is recorded for it.
         if not isinstance(finding.value, safety.Finding):
-            raise NoDoorIntoHelp
+            raise NotAFinding
         made = self.port.help(finding.value)
         return SafetyHelp(made.reply, made.delivered)
 
-    def replay(self, stored: object) -> SafetyHelp:
-        raise NoDoorIntoHelp  # T6 is adding the saved reply shown again
+    def late(self, turn: Turn, admitted: Admitted, finding: Finding) -> Finding | Unassessed:
+        theirs, token = _token(admitted)
+        found = cast(SafetyHandoff, finding.value)
+        made = self.port.handoff(theirs, token, found.route, found.assessment, found.verification)
+        if isinstance(made, safety.Finding):
+            return Finding(turn.message, made)
+        return Unassessed(made.reason)
+
+    def replay(self, turn: Turn, stored: SavedHelp) -> SafetyHelp:
+        kept = safety.StoredHelp(turn.family.family_id, turn.message, stored.text)
+        made = self.port.replay(_theirs(turn, turn.outage), kept)
+        return SafetyHelp(made.reply, made.delivered)
 
     def current(self, admitted: Admitted) -> bool:
         return self.port.current(_token(admitted)[1])
@@ -91,7 +94,9 @@ class Safety:
 
 
 def _theirs(turn: Turn, outage: bool) -> safety.Turn:
-    return safety.Turn(turn.family.family_id, turn.message, turn.text, outage)
+    return safety.Turn(
+        turn.family.family_id, turn.message, turn.text, outage, turn.held, turn.prior
+    )
 
 
 def _token(admitted: Admitted) -> tuple[safety.Turn, safety.Admitted]:

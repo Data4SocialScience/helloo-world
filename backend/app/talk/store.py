@@ -44,6 +44,7 @@ from app.talk.ports import (
     Removed,
     Reused,
     SafetyMoved,
+    SavedHelp,
     Stored,
     StoredSafety,
     Turn,
@@ -253,7 +254,10 @@ class Store:
         if reply is None:
             return None  # never answered: process it (again)
         if reply.kind == "safety":
-            return StoredSafety(reply.id)
+            if not reply.parts:
+                return Gone()  # its words expired
+            text = "\n".join(part.text for part in reply.parts)
+            return StoredSafety(SavedHelp(reply.id, found.conversation, text))
         if reply.gated is None or not reply.parts:
             return Gone()
         return self._stored(tx, turn.message, found.conversation, reply)

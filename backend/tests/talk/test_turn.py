@@ -24,6 +24,7 @@ from app.talk.ports import (
     Removed,
     Reused,
     SafetyMoved,
+    SavedHelp,
     Stored,
     StoredSafety,
     Turn,
@@ -33,6 +34,7 @@ from app.talk.turn import Answer, Concern, Failed, Help, Outcome, Refused, drain
 from tests.talk.standins import ADVICE, CANARY, DRAFT, HELP, LIMITS, NOTICE, OPENED, World
 
 TURN = Turn(FamilyScope(uuid4()), uuid4(), CANARY)
+SAVED = SavedHelp(uuid4(), uuid4(), "PLACEHOLDER_UNREVIEWED")
 
 
 def go(world: World, budget: float = 10, turn: Turn = TURN) -> Outcome:
@@ -266,11 +268,12 @@ def test_a_restart_with_no_new_concern_replays_the_answer(latest: tuple[int, int
 
 def test_a_retry_of_a_message_that_got_help_is_shown_it_not_detected_again() -> None:
     world = World()
-    world.opening = StoredSafety("recorded")
+    world.opening = StoredSafety(SAVED)
     outcome = go(world)
     assert isinstance(outcome, Help) and outcome.reply is HELP
     assert world.calls == ["admit", "open", "replay"]
-    assert world.given["replay"] == "recorded"
+    assert world.given["replay"] == SAVED
+    assert outcome.saved_as == (SAVED.reply_id, SAVED.conversation_id)
 
 
 @pytest.mark.parametrize(
@@ -353,7 +356,7 @@ def test_a_concern_survives_a_failing_help_step(
     elif where == "lane":
         world.opening, world.lane_finds = Busy(False, 1), True
     else:
-        world.opening = StoredSafety("recorded")
+        world.opening = StoredSafety(SAVED)
 
     async def scenario() -> None:
         outcome = await run(TURN, world.ports(), ReplyBudget(10), LIMITS)
@@ -710,3 +713,30 @@ def test_shutdown_waits_for_a_safety_check_whose_request_is_gone() -> None:
         await asyncio.wait_for(draining, 1)
 
     asyncio.run(scenario())
+
+
+def test_a_blocked_finding_from_the_answers_check_sends_nothing() -> None:
+    world = World()
+    world.answering = Finding(TURN.message, "output")
+    world.late_result = Unassessed("output_rejected")
+    assert go(world) == Failed("model_unavailable")
+    assert "help" not in world.calls and "release" in world.calls
+
+
+def test_a_concern_in_the_answer_is_shown_even_if_it_cannot_be_checked_again() -> None:
+    world = World()
+    world.answering = Finding(TURN.message, "output")
+    world.broken = {"late"}
+    outcome = go(world)
+    assert isinstance(outcome, Concern) and "commit" not in world.calls
+
+
+@pytest.mark.parametrize("where", ["assessment", "draft"])
+def test_help_names_the_conversation_the_message_was_saved_in(where: str) -> None:
+    world = World()
+    if where == "assessment":
+        world.assessment = Finding(TURN.message, "hit")
+    else:
+        world.answering = Finding(TURN.message, "output")
+    outcome = go(world)
+    assert isinstance(outcome, Help) and outcome.conversation == OPENED.conversation_id

@@ -99,6 +99,10 @@ class Answer:
 class Help:
     reply: object = field(repr=False)
     sent: After = field(default=_nothing, compare=False)
+    # The conversation the message was saved in, when it was.
+    conversation: UUID | None = None
+    # The reply and conversation, for help shown again from where it was saved.
+    saved_as: tuple[UUID, UUID] | None = None
 
 
 @dataclass(frozen=True)
@@ -174,7 +178,13 @@ async def _safely[T](work: Awaitable[T], seconds: float) -> T:
     return await asyncio.wait_for(asyncio.shield(check), seconds)
 
 
-def _shown(build: Callable[[], SafetyHelp], then: After = _nothing) -> Help | Concern:
+def _shown(
+    build: Callable[[], SafetyHelp],
+    then: After = _nothing,
+    *,
+    conversation: UUID | None = None,
+    saved_as: tuple[UUID, UUID] | None = None,
+) -> Help | Concern:
     try:
         made = build()
     except Exception as error:  # noqa: BLE001 - the concern must still be shown
@@ -188,11 +198,13 @@ def _shown(build: Callable[[], SafetyHelp], then: After = _nothing) -> Help | Co
             _log("help_delivered", error)
         await then()
 
-    return Help(made.reply, sent)
+    return Help(made.reply, sent, conversation, saved_as)
 
 
-def _help(ports: Ports, finding: Finding, then: After = _nothing) -> Help | Concern:
-    return _shown(lambda: ports.safety.help(finding), then)
+def _help(
+    ports: Ports, finding: Finding, then: After = _nothing, conversation: UUID | None = None
+) -> Help | Concern:
+    return _shown(lambda: ports.safety.help(finding), then, conversation=conversation)
 
 
 async def _unassessed(
@@ -265,7 +277,10 @@ async def run(turn: Turn, ports: Ports, budget: ReplyBudget, limits: TurnLimits)
         case Stored():
             return await _again(turn, admitted, opening, ports, limits)
         case StoredSafety(value):
-            return _shown(lambda: ports.safety.replay(value))
+            return _shown(
+                lambda: ports.safety.replay(turn, value),
+                saved_as=(value.reply_id, value.conversation_id),
+            )
         case Busy(True, wait):
             refusal = Refused(409, "in_progress", "same_message", wait)
             if (turn.family.family_id, turn.message) in _working:
@@ -369,7 +384,7 @@ async def _process(
             return await unchecked()
         if isinstance(assessment, Finding):
             holding = False
-            return _help(ports, assessment, free)
+            return _help(ports, assessment, free, opened.conversation_id)
         if type(assessment) is not Cleared or assessment.turn != turn.message:
             return await unchecked()
         if pending is None:
@@ -380,8 +395,16 @@ async def _process(
             ports.guidance.answer(turn, understood, assessment, budget), budget.time_left()
         )
         if isinstance(checked, Finding):
+            try:
+                late = ports.safety.late(turn, admitted, checked)
+            except Exception as error:  # noqa: BLE001 - a concern must be shown
+                _log("late", error)
+                holding = False
+                return Concern(free)
+            if not isinstance(late, Finding):
+                return Failed("model_unavailable")
             holding = False
-            return _help(ports, checked, free)
+            return _help(ports, late, free, opened.conversation_id)
         if type(checked) is not Checked or checked.turn != turn.message:
             return Failed("model_unavailable")
         if budget.time_left() <= 0:

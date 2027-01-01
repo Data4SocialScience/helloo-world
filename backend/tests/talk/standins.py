@@ -25,7 +25,9 @@ from app.talk.ports import (
     Opened,
     Opening,
     SafetyHelp,
+    SavedHelp,
     Turn,
+    Unassessed,
 )
 from app.talk.turn import Ports, TurnLimits
 
@@ -62,6 +64,7 @@ class World:
         self.since = False
         self.used = 0
         self.consumable = True
+        self.late_result: Unassessed | None = None
         self.past = History(None, ())
         self.latest: Mark | None = (0, 0)
         self.confirmed: list[UUID] = []
@@ -107,10 +110,14 @@ class World:
         self._call("help")
         return SafetyHelp(HELP, self._delivered)
 
-    def replay(self, stored: object) -> SafetyHelp:
+    def replay(self, turn: Turn, stored: SavedHelp) -> SafetyHelp:
         self._call("replay")
         self.given["replay"] = stored
         return SafetyHelp(HELP, self._delivered)
+
+    def late(self, turn: Turn, admitted: Admitted, finding: Finding) -> Finding | Unassessed:
+        self._call("late")
+        return self.late_result or finding
 
     def _delivered(self) -> None:
         self._call("help_delivered")

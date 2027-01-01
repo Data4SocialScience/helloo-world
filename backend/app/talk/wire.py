@@ -167,6 +167,7 @@ def help_body(
     save_status: str,
     contacts: Sequence[tuple[str, str]] = (),
     saved_as: tuple[UUID, UUID] | None = None,  # reply and conversation
+    conversation: UUID | None = None,
 ) -> dict[str, Any]:
     body: dict[str, Any] = {
         "kind": "safety",
@@ -184,20 +185,40 @@ def help_body(
             ]
         if saved_as is not None:
             body["reply_id"], body["conversation_id"] = map(str, saved_as)
+        elif conversation is not None:
+            body["conversation_id"] = str(conversation)
     return body
 
 
-def safety(reply: object, words: Words) -> dict[str, Any]:
-    """T6's reply. If it cannot be shaped, the bundled urgent help goes instead."""
+type Contacts = Sequence[tuple[str, str]]
+
+
+def safety(
+    reply: object,
+    words: Words,
+    *,
+    contacts: Contacts = (),
+    conversation: UUID | None = None,
+    saved_as: tuple[UUID, UUID] | None = None,
+) -> dict[str, Any]:
+    """T6's reply. If it cannot be shaped, the bundled urgent help goes instead.
+    `contacts` are the family's, for help that carries none of its own."""
     try:
         made = cast(_Reply, reply)
         if not made.text:
             raise Unsendable
+        # "saved" may be said only with the ids of what is saved.
+        status = made.save_status
+        if status == "saved" and saved_as is None:
+            status = "unconfirmed"
+        own = [(contact.name, contact.number) for contact in made.contacts]
         return help_body(
             [made.text],
             family_mark=made.mark,
-            save_status=made.save_status,
-            contacts=[(contact.name, contact.number) for contact in made.contacts],
+            save_status=status,
+            contacts=own or contacts,
+            saved_as=saved_as,
+            conversation=conversation,
         )
     except Exception as error:  # noqa: BLE001 - help is never replaced by a failure
         log_event("talk_failed", "error", stage="help_body", exception=type(error).__name__)
@@ -215,7 +236,7 @@ def refusal(
     return STATUS[code], body
 
 
-def respond(outcome: Outcome, words: Words) -> tuple[int, dict[str, Any]]:
+def respond(outcome: Outcome, words: Words, contacts: Contacts = ()) -> tuple[int, dict[str, Any]]:
     """The status and body for what one message came to. The caller writes it
     with no `await` first, then awaits `outcome.sent()` if it has one."""
     match outcome:
@@ -225,8 +246,10 @@ def respond(outcome: Outcome, words: Words) -> tuple[int, dict[str, Any]]:
             except Unsendable:
                 log_event("talk_failed", "error", stage="answer_body", exception="Unsendable")
                 return refusal("model_unavailable", words)
-        case Help(reply):
-            return 200, safety(reply, words)
+        case Help(reply, _, conversation, saved_as):
+            return 200, safety(
+                reply, words, contacts=contacts, conversation=conversation, saved_as=saved_as
+            )
         case Concern():
             return 200, help_body([words.urgent_help], family_mark=None, save_status="failed")
         case Refused(_, code, reason, retry_after):

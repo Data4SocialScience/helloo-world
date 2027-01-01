@@ -232,7 +232,7 @@ def test_F02_AC13_a_typed_problem_gets_one_saved_answer_and_reading_shows_it(
     tmp_path: Path, card: tuple[str, bytes]
 ) -> None:
     world = World(tmp_path, card)
-    turn = world.home.turn()
+    turn = world.home.turn(held="none")
     status, body = world.send(turn)
     assert status == 200
     fits("RoutineReply", body)
@@ -243,7 +243,8 @@ def test_F02_AC13_a_typed_problem_gets_one_saved_answer_and_reading_shows_it(
     assert asked == 2  # the check of the words, and of the answer
 
     # Sent twice: the same answer, no second model call, nothing new saved.
-    assert world.send(world.home.turn(turn.message))[1]["reply_id"] == body["reply_id"]
+    again = world.home.turn(turn.message, held="none")
+    assert world.send(again)[1]["reply_id"] == body["reply_id"]
     assert len(world.model.requests) == asked
     assert (world.home.count("message"), world.home.count("reply")) == (1, 1)
 
@@ -258,7 +259,7 @@ def test_an_answer_not_confirmed_is_delivered_on_reading_and_then_is_history(
     tmp_path: Path, card: tuple[str, bytes]
 ) -> None:
     world = World(tmp_path, card)
-    status, body = world.send(world.home.turn(), delivered=False)
+    status, body = world.send(world.home.turn(held="none"), delivered=False)
     assert status == 200
     (first,) = world.read().body["turns"]
     assert first["delivered_at"] is None and first["reply"]["label"] == "current"
@@ -271,7 +272,7 @@ def test_an_unread_answer_overtaken_by_a_concern_is_not_shown_as_current(
     tmp_path: Path, card: tuple[str, bytes]
 ) -> None:
     world = World(tmp_path, card)
-    assert world.send(world.home.turn(), delivered=False)[0] == 200
+    assert world.send(world.home.turn(held="none"), delivered=False)[0] == 200
     gate = world.safety_home.gates.family(world.family)
     gate.confirm(gate.detect("urgent", ("rule_1",)).event)
     reading = world.read().body
@@ -283,7 +284,7 @@ def test_a_problem_no_card_fits_gets_the_general_reply_saved(
     tmp_path: Path, card: tuple[str, bytes]
 ) -> None:
     world = World(tmp_path, card, intent="something_else")
-    status, body = world.send(world.home.turn())
+    status, body = world.send(world.home.turn(held="none"))
     assert status == 200
     assert body["kind"] == "fallback" and types(body) == ["notice"] and body["cards"] == []
     (shown,) = world.read().body["turns"]
@@ -294,7 +295,7 @@ def test_a_concern_gets_help_first_and_no_answer_is_saved(
     tmp_path: Path, card: tuple[str, bytes]
 ) -> None:
     world = World(tmp_path, card, HIT)
-    outcome = asyncio.run(world.once(world.home.turn()))
+    outcome = asyncio.run(world.once(world.home.turn(held="none")))
     assert isinstance(outcome, Help)
     status, body = respond(outcome, Reviewed())
     assert status == 200
@@ -309,7 +310,7 @@ def test_with_two_children_the_answer_is_for_the_one_chosen(
     second = uuid4()
     with scoped(world.family) as tx:
         children.add_child(tx, children.Child(second, "B", 2017, 1, 1))
-    status, body = world.send(world.home.turn(child=second))
+    status, body = world.send(world.home.turn(child=second, held="none"))
     assert status == 200 and body["child_id"] == str(second)
     assert world.read().body["turns"][0]["child_id"] == str(second)
 
@@ -318,7 +319,7 @@ def test_the_same_message_sent_twice_at_once_makes_one_answer(
     tmp_path: Path, card: tuple[str, bytes]
 ) -> None:
     world = World(tmp_path, card)
-    turn = world.home.turn()
+    turn = world.home.turn(held="none")
 
     async def scenario() -> list[Outcome]:
         return list(await asyncio.gather(world.once(turn), world.once(turn)))
