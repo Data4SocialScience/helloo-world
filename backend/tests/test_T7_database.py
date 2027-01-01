@@ -201,9 +201,10 @@ def test_T7_a_tap_is_kept_without_words_and_answers_its_own_question():
         assert db.execute(
             "SELECT text,answers_prompt,child FROM family.message WHERE id=%s", (key,)
         ).fetchone() == (None, s.prompt, s.child)
-        # The fingerprint is set once: a different tap cannot be written over it.
-        with rejected(db, CHECK, reason="message_text_expired"):
-            db.execute("UPDATE family.message SET text_hash=%s WHERE id=%s", (b"x" * 32, key))
+        # The fingerprint is set once: no other tap written over it, no early erasing.
+        for other in (b"x" * 32, None):
+            with rejected(db, CHECK, reason="message_tap_fingerprint"):
+                db.execute("UPDATE family.message SET text_hash=%s WHERE id=%s", (other, key))
 
 
 def test_T7_a_taps_fingerprint_goes_when_words_would(monkeypatch):
@@ -968,6 +969,12 @@ def without_either_rule_against_words(db):
     db.execute("ALTER TABLE family.message DROP CONSTRAINT message_check")
 
 
+def erase_a_taps_fingerprint(s, db):
+    key = uuid4()
+    tap(s, db, key)
+    db.execute("UPDATE family.message SET text_hash=NULL WHERE id=%s", (key,))
+
+
 def tap_for_the_other_child(s, db):
     tap(s, db, uuid4(), child=s.sibling)
 
@@ -1013,6 +1020,10 @@ def relabel_a_report(s, db):
     [
         (without_either_rule_against_words, tap_with_words),
         (rewrite(ADMISSION, "NEW.text_hash IS NULL"), tap_without_a_fingerprint),
+        (
+            rewrite("family.message_words()", "OLD.answers_prompt IS NOT NULL", "false"),
+            erase_a_taps_fingerprint,
+        ),
         (rewrite(ADMISSION, "p.child = NEW.child", "true"), tap_for_the_other_child),
         (
             rewrite("family.answer_scope()", "m.answers_prompt = NEW.prompt", "true"),
@@ -1030,6 +1041,7 @@ def relabel_a_report(s, db):
     ids=[
         "tap_with_words",
         "tap_without_fingerprint",
+        "erased_fingerprint",
         "tap_other_child",
         "tap_other_question",
         "answer_other_incident",

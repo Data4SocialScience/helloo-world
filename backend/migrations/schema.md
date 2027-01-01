@@ -536,7 +536,7 @@ What the parent mentioned without being asked. It is not an answer and is kept a
 
 - `family.latest_words_at(conversation, excluding)`: the newest words of the parent there. A tapped answer is not words. A concern event counts, so that a message the safety route took without a row still counts. Never below the conversation's `opened_at`.
 - `family.asked_at(prompt)`: the earlier of `opened_at` and `recorded_at`.
-- A message may have no text only when `answers_prompt` names a question of that conversation; it may then not have text, and must have `text_hash`, the caller's fingerprint of the question and the chosen option, so that a retry carrying a different tap can be refused (T9's column review). The fingerprint is set once and erased when words would be, at `expires_at` and on deletion. `answered_question` accepts such a message as the source for that question only, without a span, while unexpired, and for the question's own incident.
+- A message may have no text only when `answers_prompt` names a question of that conversation; it may then not have text, and must have `text_hash`, the caller's fingerprint of the question and the chosen option, so that a retry carrying a different tap can be refused (T9's column review). The runtime can neither replace it nor erase it; it goes when words would, by the worker's expiry at `expires_at` and with the row on deletion (`message_tap_fingerprint`). `answered_question` accepts such a message as the source for that question only, without a span, while unexpired, and for the question's own incident.
 - Anything that schedules expiry selects by `expires_at` or `valid_until`, never by the presence of text.
 
 ### One message for a background job

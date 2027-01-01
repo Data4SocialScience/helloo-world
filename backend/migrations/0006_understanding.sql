@@ -411,6 +411,21 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+CREATE OR REPLACE FUNCTION family.message_words() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+    -- 0006: a tap's fingerprint is set once, and only expiry erases it.
+    IF OLD.answers_prompt IS NOT NULL AND NEW.text_hash IS DISTINCT FROM OLD.text_hash
+       AND (NEW.text_hash IS NOT NULL OR current_user <> 'worker_runtime') THEN
+        RAISE check_violation USING CONSTRAINT = 'message_tap_fingerprint';
+    END IF;
+    IF OLD.answers_prompt IS NULL AND OLD.text IS NULL
+       AND (NEW.text IS NOT NULL OR NEW.text_hash IS NOT NULL) THEN
+        RAISE check_violation USING CONSTRAINT = 'message_text_expired';
+    END IF;
+    RETURN NEW;
+END;
+$$;
 CREATE OR REPLACE FUNCTION family.answer_scope() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
