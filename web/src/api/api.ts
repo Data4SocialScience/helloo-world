@@ -11,6 +11,12 @@ export type Settings = Schemas["Settings"];
 export type SettingsUpdate = Schemas["SettingsUpdate"];
 export type Child = Schemas["Child"];
 export type FieldErrors = Schemas["FieldErrors"];
+export type MessageInput = Schemas["MessageInput"];
+export type MessageReply = Schemas["SafetyReply"] | Schemas["RoutineReply"];
+export type Conversation = Schemas["Conversation"];
+export type ConversationTurn = Schemas["ConversationTurn"];
+/** A refusal or failure of Talk: `message` is the reviewed words to show. */
+export type TalkRefusal = Schemas["MessageError"];
 
 /** The Error body, or ChildConflict, which adds the current child. */
 export type Refusal = Schemas["Error"] & { current?: Child };
@@ -25,6 +31,13 @@ export type Answer<T> =
    */
   | { ok: false; why: "unavailable"; signInDown?: "browser" | "server" }
   /** The sign-in ended. The sign-in prompt is already open over the page. */
+  | { ok: false; why: "signed_out" };
+
+export type TalkAnswer<T> =
+  | { ok: true; data: T }
+  | { ok: false; why: "refused"; refusal: TalkRefusal }
+  /** Nothing of ours arrived: offline, cut off, or a page from in between. */
+  | { ok: false; why: "unavailable" }
   | { ok: false; why: "signed_out" };
 
 export interface ApiEvents {
@@ -49,6 +62,9 @@ export interface Api {
   listChildren: () => Promise<Answer<Child[]>>;
   createChild: (child: Schemas["ChildCreate"]) => Promise<Answer<Child>>;
   updateChild: (id: string, changes: Schemas["ChildUpdate"]) => Promise<Answer<Child>>;
+  /** Talk keeps the server's words on every failure, and decides itself what to do next. */
+  sendMessage: (message: MessageInput) => Promise<TalkAnswer<MessageReply>>;
+  readConversation: () => Promise<TalkAnswer<Conversation>>;
 }
 
 const SIGNED_OUT = { ok: false, why: "signed_out" } as const;
@@ -69,6 +85,7 @@ export function createApi(signIn: SignIn, accountId: string, events: ApiEvents):
     path: string,
     body?: object,
     refusedToken?: string,
+    talking = false,
   ): Promise<Answer<T>> {
     const pass = await signIn.passFor(accountId, refusedToken);
     if (pass.state === "someone_else") {
@@ -98,9 +115,12 @@ export function createApi(signIn: SignIn, accountId: string, events: ApiEvents):
       return UNAVAILABLE;
     }
     const answer = await bodyOf(response);
-    if (answer === null || response.status >= 500) {
+    // A failure of Talk carries reviewed words, whatever its status (CR-23).
+    const { code: named, message: words } = (answer ?? {}) as Partial<TalkRefusal>;
+    const worded = talking && typeof named === "string" && typeof words === "string";
+    if (answer === null || (response.status >= 500 && !worded)) {
       const { code } = (answer ?? {}) as Partial<Refusal>;
-      return code === "sign_in_unavailable"
+      return code === "sign_in_unavailable" && !talking
         ? { ...UNAVAILABLE, signInDown: "server" }
         : UNAVAILABLE;
     }
@@ -116,23 +136,28 @@ export function createApi(signIn: SignIn, accountId: string, events: ApiEvents):
         return SIGNED_OUT;
       }
       if (refusedToken === undefined) {
-        return call<T>(method, path, body, pass.token);
+        return call<T>(method, path, body, pass.token, talking);
       }
       events.onEnded();
       return SIGNED_OUT;
     }
     if (
-      reason === "consent_required" ||
-      reason === "storage_off" ||
-      reason === "account_required"
+      !talking &&
+      (reason === "consent_required" || reason === "storage_off" || reason === "account_required")
     ) {
       events.onStateChanged();
     }
     return { ok: false, why: "refused", refusal };
   }
 
+  /** The same call, with Talk's wider set of reasons and codes. */
+  const talk = async <T>(method: "GET" | "POST", path: string, body?: object) =>
+    (await call<T>(method, path, body, undefined, true)) as TalkAnswer<T>;
+
   return {
     getSession: () => call("GET", "/api/session"),
+    sendMessage: (message) => talk("POST", "/api/messages", message),
+    readConversation: () => talk("GET", "/api/conversation?limit=100"),
     createAccount: (time_zone) => call("POST", "/api/account", { time_zone }),
     getConsent: () => call("GET", "/api/consent"),
     acceptItems: (items) => call("POST", "/api/consent/items", { items }),

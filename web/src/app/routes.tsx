@@ -12,6 +12,7 @@ import { ReadyPage } from "../features/onboarding/ReadyPage";
 import { SavingPage } from "../features/onboarding/SavingPage";
 import { GoogleReturnPage, SignInPage, Welcome } from "../features/sign-in/pages";
 import { SettingsPage } from "../features/settings/SettingsPage";
+import { TalkPage } from "../features/talk/TalkPage";
 import { ErrorPage } from "./ErrorPage";
 import { Page } from "./Page";
 import { ParentPages, Shell } from "./Shell";
@@ -43,6 +44,8 @@ export const routes: RouteObject[] = [
           { path: "start/preferences", Component: PreferencesPage },
           { path: "start/child", Component: FirstChildPage },
           { path: "home", Component: ReadyPage },
+          // Takes the place of /home once the server answers messages (T9 step 3).
+          { path: "talk", Component: TalkPage },
           { path: "settings", Component: SettingsPage },
           { path: "paused", Component: PausedPage },
           { path: "children", Component: ChildrenPage },
