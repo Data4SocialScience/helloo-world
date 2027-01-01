@@ -107,7 +107,7 @@ The register is generated from the flow files and flow-traceability.md, so it ca
 | F02-AC15 | R11 | T9 | S1 | D02, D10, D13 | Deterministic orchestration test (FakeLLM, test database) | specified |
 | F02-AC16 | R11 | T9 | S1 | — | Deterministic orchestration test (FakeLLM, test database) | specified |
 | F02-AC17 | Rule: Duplicates, replay, tombstoned ids | T9 | S1 | — | Deterministic orchestration test (FakeLLM, test database) | specified |
-| F02-AC18 | Rule: Advice, plan and goal are different | T9 | S1 | D08 | Deterministic orchestration test (FakeLLM, test database) | specified |
+| F02-AC18 | Rule: Advice, plan and goal are different | T10 | S2 | D08 | Deterministic orchestration test (FakeLLM, test database) | specified |
 | F02-AC19 | Boundary: Talk, eleven-stage pipeline | T9 | S1 | D37 | Deterministic orchestration test (FakeLLM, test database) | specified |
 | F02-AC20 | Boundary: Talk, eleven-stage pipeline | T9 | S1 | — | Deterministic orchestration test (FakeLLM, test database) | specified |
 | F02-AC21 | Boundary: Talk, eleven-stage pipeline | T9 | S1 | — | Deterministic orchestration test (FakeLLM, test database) | specified |
@@ -120,9 +120,9 @@ The register is generated from the flow files and flow-traceability.md, so it ca
 | F02-AC28 | R10 | T9 | S1 | — | Concurrency integration test (two database sessions, controlled interleaving) | specified |
 | F02-AC29 | R10 | T8 | S2 | D14 | Concurrency integration test (two database sessions, controlled interleaving) | specified |
 | F02-AC30 | R11 | T9 | S1 | D02, D10, D13 | Deterministic orchestration test (FakeLLM, test database) | specified |
-| F02-AC31 | Rule: Step reported harmful; adverse escalation; amendment escalation | T9 | S1 | — | Deterministic orchestration test (FakeLLM, test database) | specified |
+| F02-AC31 | Rule: Step reported harmful; adverse escalation; amendment escalation | T10 | S2 | — | Deterministic orchestration test (FakeLLM, test database) | specified |
 | F02-AC32 | R1, R13 | T8 | S2 | — | Deterministic orchestration test (FakeLLM, test database) | specified |
-| F02-AC33 | R14 | T9 | S1 | D12, D37 | Deterministic orchestration test (FakeLLM, test database) | specified |
+| F02-AC33 | R14 | T10 | S2 | D12, D37 | Deterministic orchestration test (FakeLLM, test database) | specified |
 | F02-AC34 | Boundary: Talk, eleven-stage pipeline | T9 | S1 | D12, D37 | Deterministic orchestration test (FakeLLM, test database) | specified |
 | F02-AC35 | Boundary: Talk, eleven-stage pipeline | T8 | S2 | — | Deterministic orchestration test (FakeLLM, test database) | specified |
 | F02-AC36 | R6 | T9 | S1 | D46 | Deterministic orchestration test (FakeLLM, test database) | specified |
