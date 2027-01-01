@@ -31,19 +31,26 @@ jobs:
           cache-dependency-path: web/package-lock.json
 
       # At the same time: none needs another's result.
-      - name: make setup-backend, web-setup, web-browsers and db-up
+      - name: make setup-backend, web-setup and db-up
+        timeout-minutes: 5
         run: |
           make setup-backend & backend=$!
-          (make web-setup && make web-browsers) & web=$!
+          make web-setup & web=$!
           make db-up & db=$!
           wait $backend
           wait $web
           wait $db
 
+      - name: Prepare pinned Chromium and WebKit
+        timeout-minutes: 3
+        run: bash web/ci-browsers.sh
+
       - name: make migrate
+        timeout-minutes: 2
         run: make migrate
 
       - name: make web-real-api-test
+        timeout-minutes: 5
         run: make web-real-api-test
 
       # Synthetic people only, so what the page showed may be in the log.

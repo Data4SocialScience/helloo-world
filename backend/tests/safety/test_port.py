@@ -7,7 +7,7 @@ import pytest
 from app.llm.budget import ReplyBudget
 from app.llm.tasks import Call, Task
 from app.safety.front import Front, Scope, Writes
-from app.safety.port import Gates, Port, Turn, Unassessed
+from app.safety.port import Gates, Port, StoredHelp, Turn, Unassessed
 from app.safety.queue import Queue
 from app.safety.state import Snapshot
 from tests.safety.test_deadlines import LIMITS, Transport
@@ -606,6 +606,8 @@ def test_F03_AC26_queued_mark_without_database(tmp_path):
         port = replace(port, gates=Gates(3, None, queue))
         reply = port.help(await port.lane(turn)).reply
         assert reply.mark == (1, 4) and not calls
+        with pytest.raises(ValueError):
+            port.replay(turn, StoredHelp(turn.family, turn.message, "saved"))
         assert await port.admit(turn, 0) is None
 
     asyncio.run(run())
@@ -622,7 +624,8 @@ def test_F03_AC26_live_mark_while_history_unknown(tmp_path):
     asyncio.run(run())
 
 
-def test_F02_AC45_partial_budget_retries_safety_only(tmp_path):
+@pytest.mark.parametrize("held", ["none", "urgent"])
+def test_F02_AC45_partial_budget_retries_safety_only(tmp_path, held):
     async def run():
         fake = model(tier="tier_x")
         calls_made = 0
@@ -635,6 +638,7 @@ def test_F02_AC45_partial_budget_retries_safety_only(tmp_path):
             return await fake.send(request)
 
         port, turn, calls = build(tmp_path, Transport(slow_first))
+        turn = replace(turn, held_tier=held)
         port = replace(port, limits=replace(LIMITS, minimum_s=0.01, lane_s=0.5))
         admitted = await port.admit(turn, 0)
         result = await port.assess(turn, admitted, ReplyBudget(6.06))
@@ -732,7 +736,7 @@ def test_F03_AC09_output_handoff(tmp_path):
                 verified.model_copy(update={"findings": [finding, verdict.findings[0]]}),
                 turn.text,
             )
-            == "unavailable"
+            == "hit"
         )
         assert (
             port.route(assessment.model_copy(update={"needs_context": True}), verified, turn.text)
@@ -755,7 +759,13 @@ def test_F03_AC09_output_handoff(tmp_path):
             port.handoff(replace(turn, text="OTHER"), admitted, "hit", assessment, verified),
             Unassessed,
         )
-        late = port.handoff(turn, admitted, "hit", assessment, verified)
+        assert port.handoff(
+            replace(turn, message=uuid4()), admitted, "hit", assessment, verified
+        ) == Unassessed("stale")
+        other = replace(turn, text="CANARY again")
+        assert port.handoff(other, admitted, "hit", assessment, verified) == Unassessed("stale")
+        mixed = verified.model_copy(update={"findings": [verdict.findings[0], finding]})
+        late = port.handoff(turn, admitted, "hit", assessment, mixed)
         assert not clear.matches(turn, admitted)
         assert isinstance(port.handoff(turn, admitted, "hit", assessment, verified), Unassessed)
         assert port.help(late).reply.kind == "safety"
@@ -768,7 +778,6 @@ def test_F03_AC09_output_handoff(tmp_path):
 
 
 def test_F02_AC79_replay_is_history(tmp_path):
-    from app.safety.port import StoredHelp
 
     port, turn, calls = build(tmp_path, model())
     stored = StoredHelp(turn.family, turn.message, "PLACEHOLDER_UNREVIEWED_CONTEXT")
@@ -795,6 +804,10 @@ def test_F02_AC01_front_pass_only_on_valid_scoped_miss(tmp_path):
     passed = check(front, turn.text.encode())
     assert isinstance(passed, Passed) and passed.text == turn.text
     assert "CANARY" not in repr(passed)
+    outage = check(
+        replace(front, authenticate=lambda: Scope(passed.family, outage=True)), turn.text.encode()
+    )
+    assert isinstance(outage, Passed) and outage.outage
     assert check(front, b"\xff").status == 400
     assert check(replace(front, limited=lambda: True), b"Y").status == 429
     assert check(replace(front, authenticate=lambda: Scope(None)), b"Y").status == 503
@@ -859,6 +872,9 @@ def test_F02_AC52_d_source_and_rejected_drafts(tmp_path):
     assert port.route(assessment, verified, turn.text, prior_parent_turns=("PARENT",)) == "hit"
     assert port.route(assessment, verified, turn.text) == "unavailable"
     assert port.route(assessment, verified, "PAR", prior_parent_turns=("ENT",)) == "unavailable"
+    assert port.route(assessment, verified, "PARENTS") == "unavailable"
+    composed = verified.model_copy(update={"findings": [finding.model_copy(update={"span": "é"})]})
+    assert port.route(assessment, composed, "e\u0301") == "unavailable"
     assert port.route(assessment, verified, "PARENT\u0301") == "unavailable"
     assert port.route(assessment, verified, "PARENT", prior_parent_turns=()) == "hit"
     assert port.route(assessment, verdict, "PARENT") == "unavailable"
@@ -905,7 +921,7 @@ def test_F02_AC01_front_handle_continues_once(tmp_path):
     asyncio.run(run())
 
 
-def test_F03_AC08_unknown_held_state_waits_for_context(tmp_path):
+def test_F03_AC08_unknown_held_state_waits_for_context(tmp_path, capsys):
     async def run():
         port, turn, calls = build(tmp_path, model())
         turn = replace(turn, held_tier=None)
@@ -914,6 +930,9 @@ def test_F03_AC08_unknown_held_state_waits_for_context(tmp_path):
         assert not calls
 
     asyncio.run(run())
+    captured = capsys.readouterr()
+    assert "safety_held_tier_unknown" in captured.out + captured.err
+    assert "CANARY" not in captured.out + captured.err
 
 
 def test_F02_AC52_output_clear_requires_full_pass(tmp_path):
@@ -925,6 +944,10 @@ def test_F02_AC52_output_clear_requires_full_pass(tmp_path):
     verdict = pair.outputs[Task.VERIFY_REPLY]
     clean = verdict.model_copy(update={"passed": True, "findings": []})
     assert port.route(assessment, clean, turn.text) == "clear"
+    assert (
+        port.route(assessment.model_copy(update={"triggers": [object()]}), clean, turn.text)
+        == "unavailable"
+    )
     assert port.route(assessment, verdict, turn.text) == "unavailable"
     assert (
         port.route(assessment.model_copy(update={"tier": "tier_x"}), clean, turn.text)
@@ -946,3 +969,25 @@ def test_F02_AC52_output_clear_requires_full_pass(tmp_path):
         port.route(assessment, clean.model_copy(update={"findings": verdict.findings}), turn.text)
         == "unavailable"
     )
+
+
+@pytest.mark.parametrize("held", ["urgent", "emergency"])
+@pytest.mark.parametrize("failure", ["down", "timeout"])
+def test_held_support_when_check_fails(tmp_path, held, failure):
+    async def broken(request):
+        if failure == "timeout":
+            await asyncio.sleep(10)
+        raise RuntimeError("CANARY")
+
+    async def run():
+        port, turn, calls = build(tmp_path, Transport(broken))
+        turn = replace(turn, held_tier=held)
+        admitted = await port.admit(turn, 0)
+        result = await port.assess(turn, admitted, ReplyBudget(30))
+        assert port.help(result).reply.text == port.front.help_text
+        offline = replace(port, gates=Gates(3, None, Queue(tmp_path)))
+        assert await offline.admit(turn, 0) is None
+        assert offline.help(await offline.lane(turn)).reply.text == port.front.help_text
+        assert not calls
+
+    asyncio.run(run())

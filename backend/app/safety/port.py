@@ -253,6 +253,8 @@ class Port:
     async def lane(self, turn: Turn) -> Finding | None:
         # Independent of the ordinary budget, storage, pending work and slot.
         result = await self._check(turn, None, ReplyBudget(self.limits.lane_s))
+        if isinstance(result, Unassessed):
+            result = self._failed_check(turn, result.reason)
         return result if isinstance(result, Finding) else None
 
     async def assess(
@@ -267,23 +269,26 @@ class Port:
             return Unassessed("stale")
         admitted._attempt.set()
         cap, reserve, _ = self.limits.window(Stage.INPUT)
-        if min(cap, budget.time_left() - reserve) < self.limits.minimum_s:
+        available = min(cap, budget.time_left() - reserve)
+        short = available < self.limits.lane_s
+        if available < self.limits.minimum_s:
             # The ordinary deadline cannot cancel the independent safety lane.
-            fallback = await self._check(
-                turn, admitted, ReplyBudget(self.limits.lane_s), lane_only=True
-            )
-            return fallback
-        short = min(cap, budget.time_left() - reserve) < self.limits.lane_s
-        result = await self._check(turn, admitted, budget)
+            result: Finding | Cleared | Unassessed = Unassessed("incomplete")
+        else:
+            result = await self._check(turn, admitted, budget)
         if short and isinstance(result, Unassessed) and result.reason == "incomplete":
-            return await self._check(
+            result = await self._check(
                 turn, admitted, ReplyBudget(self.limits.lane_s), lane_only=True
             )
+        if isinstance(result, Unassessed):
+            return self._failed_check(turn, result.reason)
         return result
 
     async def _check(
         self, turn: Turn, admitted: Admitted | None, budget: ReplyBudget, *, lane_only: bool = False
     ) -> Finding | Cleared | Unassessed:
+        if turn.held_tier is None:
+            log_event("safety_held_tier_unknown", "warning")
         stage = Stage.LANE if admitted is None or lane_only else Stage.INPUT
         snapshot = admitted._snapshot if admitted else self.gates.family(turn.family).snapshot()
         try:
@@ -319,6 +324,11 @@ class Port:
             return Cleared(turn.message, turn, admitted, decision, self.gates, turn.held_tier)
         return Unassessed("unavailable")
 
+    def _failed_check(self, turn: Turn, reason: str) -> Finding | Unassessed:
+        if turn.held_tier in ("urgent", "emergency"):
+            return self._support(turn, self.front.help_text)
+        return Unassessed(reason)
+
     def _support(self, turn: Turn, text: str) -> Finding:
         mark = self.gates.observed_mark(turn.family)
         return Finding(turn.message, SafetyHelp(Reply(200, text, "safety", mark), lambda: None))
@@ -331,18 +341,21 @@ class Port:
         *,
         prior_parent_turns: tuple[str, ...] = (),
     ) -> Literal["clear", "hit", "needs_context", "unavailable"]:
-        """T8 callback. Only an unambiguous parent finding can raise family state."""
+        """T8 callback. Check each parent finding independently against whole words."""
         if assessment.tier not in self.lists.tiers:
             return "unavailable"
-        if assessment.tier != self.quiet and not verdict.passed and len(verdict.findings) == 1:
-            finding = verdict.findings[0]
-            if finding.basis == "parent_information" and finding.span:
-                turns = [
-                    EvidenceTurn(i, "parent", text)
-                    for i, text in enumerate((message, *prior_parent_turns))
-                ]
-                if any(match.exact and match.aligned for match in compare(finding.span, turns)):
-                    return "hit"
+        if assessment.tier != self.quiet and not verdict.passed:
+            turns = [
+                EvidenceTurn(i, "parent", text)
+                for i, text in enumerate((message, *prior_parent_turns))
+            ]
+            for finding in verdict.findings:
+                if finding.basis == "parent_information" and finding.span:
+                    if any(
+                        match.exact and match.aligned and match.whole
+                        for match in compare(finding.span, turns)
+                    ):
+                        return "hit"
         if assessment.needs_context:
             return "needs_context"
         if (
