@@ -73,7 +73,7 @@ jobs:
 
   web:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -85,9 +85,15 @@ jobs:
           cache-dependency-path: web/package-lock.json
 
       - name: make web-setup
+        timeout-minutes: 2
         run: make web-setup
+
+      - name: Prepare pinned Chromium and WebKit
+        timeout-minutes: 3
+        run: bash web/ci-browsers.sh
 
       # --keep-going: one run reports every failing check, not only the first.
       # Any failure still fails the job.
       - name: make ci-web
+        timeout-minutes: 7
         run: make --keep-going ci-web
