@@ -5346,7 +5346,7 @@
     "wording text"
    ],
    "constraints": [
-    "reply_block_block_type_check: CHECK ((block_type = ANY (ARRAY['action'::text, 'caution'::text, 'explanation'::text, 'question'::text, 'acknowledgement'::text, 'example'::text, 'script'::text, 'safety'::text])))",
+    "reply_block_block_type_check: CHECK ((block_type = ANY (ARRAY['action'::text, 'caution'::text, 'explanation'::text, 'question'::text, 'acknowledgement'::text, 'example'::text, 'script'::text, 'safety'::text, 'exclusion'::text, 'uncertainty'::text, 'disclosure'::text, 'notice'::text])))",
     "reply_block_family_id_fkey: FOREIGN KEY (family_id) REFERENCES family.family(family_id) ON DELETE CASCADE",
     "reply_block_family_id_reply_fkey: FOREIGN KEY (family_id, reply) REFERENCES family.reply(family_id, id) ON DELETE CASCADE",
     "reply_block_pkey: PRIMARY KEY (family_id, reply, \"position\")",
