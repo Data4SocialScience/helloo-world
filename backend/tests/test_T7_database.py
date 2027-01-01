@@ -826,7 +826,8 @@ def test_T7_an_expired_message_is_not_read(monkeypatch):
 
 def mark_stale(db, record):
     """A source overtaken without its job being cancelled (no runtime path does this)."""
-    db.execute("ALTER TABLE family.record DISABLE TRIGGER internal_write")
+    # The owner's own connection: the runtime write checks would refuse it.
+    db.execute("ALTER TABLE family.record DISABLE TRIGGER USER")
     db.execute("UPDATE family.record SET rebuild_required=true WHERE id=%s", (record,))
 
 

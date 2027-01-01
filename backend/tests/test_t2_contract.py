@@ -1299,8 +1299,40 @@ def test_T2_10_one_current_answer_per_prompt():
             opened_at=NOW,
             version=1,
         )
-        with rejected(db, UNIQUE, reason="current_prompt_answer"):
+        # 0006: a question asked about one happening takes no answer for another.
+        with rejected(db, CHECK, reason="answer_scope"):
             s.add_answer(db, uuid4(), s.message, incident=second)
+        with rejected(db, UNIQUE, reason="current_prompt_answer"):
+            s.add_answer(db, uuid4(), s.message)
+        # The index itself ignores the happening: a question tied to none (asked
+        # from a plan) still takes one current answer, whichever incident it names.
+        planned, third = uuid4(), uuid4()
+        s.plan_step(db, s.plan)
+        s.add(
+            db,
+            "prompt",
+            id=planned,
+            conversation=s.conversation,
+            child=s.child,
+            plan=s.plan,
+            kind="clarification",
+            question_version=s.question,
+            opened_at=NOW,
+            expires_at=END,
+            outcome="open",
+        )
+        s.add(
+            db,
+            "incident",
+            id=third,
+            conversation=s.conversation,
+            anchor_message=s.message,
+            opened_at=NOW,
+            version=1,
+        )
+        s.add_answer(db, uuid4(), s.message, incident=second, prompt=planned)
+        with rejected(db, UNIQUE, reason="current_prompt_answer"):
+            s.add_answer(db, uuid4(), s.message, incident=third, prompt=planned)
 
 
 def test_T2_09_running_lease_cannot_advance_provider_step():
