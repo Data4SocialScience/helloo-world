@@ -6,14 +6,17 @@ import asyncio
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from math import isfinite
+from typing import Literal
 from uuid import UUID
 
 from app.core.log import log_event
 from app.llm.budget import ReplyBudget
 from app.llm.client import LLMClient
-from app.llm.schemas import ClosedLists
+from app.llm.schemas import ClosedLists, SafetyAssessment, Verification
 from app.llm.tasks import Call
-from app.safety.assessment import Limits, Stage, assess
+from app.safety.assessment import Failure, Limits, Stage, assess
+from app.safety.evidence import Turn as EvidenceTurn
+from app.safety.evidence import compare
 from app.safety.front import Front, Reply, Scope, Writer, prepare
 from app.safety.queue import Queue
 from app.safety.reader import Binding, Clear, Hit, NeedsContext, read
@@ -29,6 +32,7 @@ class Admitted:
     _snapshot: Snapshot = field(repr=False)
     _source: Turn | None = field(default=None, repr=False)
     _attempt: asyncio.Event = field(default_factory=asyncio.Event, repr=False, compare=False)
+    _output_hit: asyncio.Event = field(default_factory=asyncio.Event, repr=False, compare=False)
 
 
 class Gates:
@@ -44,7 +48,7 @@ class Gates:
         self._bad: set[UUID] = set()
         for item in queue.ordered():
             mark = (item.boot, item.epoch)
-            if self._valid(mark):
+            if mark != (0, 0) and self._valid(mark):
                 self._queued[item.family] = max(self._queued.get(item.family, (0, 0)), mark)
             else:
                 self._quarantine(item.family)
@@ -85,14 +89,14 @@ class Gates:
                 self._quarantine(key)
         self._initial = initial
 
-    def _known(self, key: UUID) -> bool:
+    def history_known(self, key: UUID) -> bool:
         return self._initial is not None and key not in self._bad
 
     def observed_mark(self, key: UUID) -> Mark | None:
         token = self.family(key).observation()
         if token.mark[1]:
             return token.mark
-        if not self._known(key):
+        if not self.history_known(key):
             return self._queued.get(key) if key not in self._bad else None
         return self._latest(token)
 
@@ -107,7 +111,7 @@ class Gates:
     def admit(
         self, key: UUID, message: UUID, wait_s: float, *, source: Turn | None = None
     ) -> Admitted | None:
-        if not self._known(key):
+        if not self.history_known(key):
             return None
         family = self.family(key)
         snapshot = family.snapshot()
@@ -121,7 +125,7 @@ class Gates:
     def current(self, admitted: Admitted) -> bool:
         token = admitted.token
         return (
-            self._known(token.family)
+            self.history_known(token.family)
             and admitted._binding == Binding(token.family, admitted.turn, token.mark)
             and admitted.mark == self._latest(token)
             and self.family(token.family).current(token)
@@ -129,7 +133,7 @@ class Gates:
 
     def detected_since(self, family: UUID, gated: Mark) -> bool:
         # A pending record or a future mark also prevents replay.
-        if not self._known(family):
+        if not self.history_known(family):
             return True
         token = self.family(family).admit(0)
         return token is None or self._latest(token) != gated
@@ -141,6 +145,8 @@ class Turn:
     message: UUID
     text: str = field(repr=False)
     outage: bool = False
+    held_tier: Literal["none", "concern", "urgent", "emergency"] | None = None
+    prior_parent_turns: tuple[str, ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True)
@@ -151,6 +157,7 @@ class Cleared:
     _clear: Clear = field(repr=False)
     _gates: Gates = field(repr=False)
 
+    held_tier: Literal["none", "concern"]
     _used: asyncio.Event = field(default_factory=asyncio.Event, repr=False, compare=False)
 
     def consume(self, turn: Turn, admitted: Admitted) -> bool:
@@ -188,6 +195,15 @@ class Finding:
 
 
 @dataclass(frozen=True)
+class StoredHelp:
+    """Already authorised by the scoped records reader. No cached contact data."""
+
+    family: UUID
+    message: UUID
+    text: str = field(repr=False)
+
+
+@dataclass(frozen=True)
 class Port:
     gates: Gates
     front: Front
@@ -214,6 +230,8 @@ class Port:
     async def admit(self, turn: Turn, wait_s: float) -> Admitted | None:
         if not isfinite(wait_s) or wait_s < 0:
             raise ValueError("invalid admission wait")
+        if not self.gates.history_known(turn.family):
+            return None
         loop = asyncio.get_running_loop()
         deadline = loop.time() + wait_s
         while True:
@@ -255,7 +273,13 @@ class Port:
                 turn, admitted, ReplyBudget(self.limits.lane_s), lane_only=True
             )
             return fallback
-        return await self._check(turn, admitted, budget)
+        short = min(cap, budget.time_left() - reserve) < self.limits.lane_s
+        result = await self._check(turn, admitted, budget)
+        if short and isinstance(result, Unassessed) and result.reason == "incomplete":
+            return await self._check(
+                turn, admitted, ReplyBudget(self.limits.lane_s), lane_only=True
+            )
+        return result
 
     async def _check(
         self, turn: Turn, admitted: Admitted | None, budget: ReplyBudget, *, lane_only: bool = False
@@ -268,30 +292,111 @@ class Port:
                 self.client,
                 budget,
                 self.limits,
-                data={"message": turn.text, "context_status": "unavailable"},
+                data={
+                    "message": turn.text,
+                    "context_status": "unavailable",
+                    "held_tier": turn.held_tier,
+                },
                 lists=self.lists,
             )
         except Exception:  # noqa: BLE001 — no provider details cross this boundary
             log_event("safety_assessment_failed", "error")
             return Unassessed("unavailable")
+        if result is Failure.INPUT:
+            return Unassessed("incomplete")
         decision = read(result, quiet=self.quiet, binding=admitted._binding if admitted else None)
         if isinstance(decision, Hit):
             return self._hit(turn, decision, snapshot)
         if isinstance(decision, NeedsContext):
-            # A missing-context prompt is not a detection and cannot grant clearance.
-            mark = self.gates.observed_mark(turn.family)
-            return Finding(
-                turn.message,
-                SafetyHelp(
-                    Reply(200, self.context_prompt, "safety", mark),
-                    lambda: None,
-                ),
-            )
+            return self._support(turn, self.context_prompt)
         if lane_only:
             return Unassessed("budget")
         if isinstance(decision, Clear) and admitted and self.current(admitted):
-            return Cleared(turn.message, turn, admitted, decision, self.gates)
+            if turn.held_tier in ("urgent", "emergency"):
+                return self._support(turn, self.front.help_text)
+            if turn.held_tier not in ("none", "concern"):
+                return self._support(turn, self.context_prompt)
+            return Cleared(turn.message, turn, admitted, decision, self.gates, turn.held_tier)
         return Unassessed("unavailable")
+
+    def _support(self, turn: Turn, text: str) -> Finding:
+        mark = self.gates.observed_mark(turn.family)
+        return Finding(turn.message, SafetyHelp(Reply(200, text, "safety", mark), lambda: None))
+
+    def route(
+        self,
+        assessment: SafetyAssessment,
+        verdict: Verification,
+        message: str,
+        *,
+        prior_parent_turns: tuple[str, ...] = (),
+    ) -> Literal["clear", "hit", "needs_context", "unavailable"]:
+        """T8 callback. Only an unambiguous parent finding can raise family state."""
+        if assessment.tier not in self.lists.tiers:
+            return "unavailable"
+        if assessment.tier != self.quiet and not verdict.passed and len(verdict.findings) == 1:
+            finding = verdict.findings[0]
+            if finding.basis == "parent_information" and finding.span:
+                turns = [
+                    EvidenceTurn(i, "parent", text)
+                    for i, text in enumerate((message, *prior_parent_turns))
+                ]
+                if any(match.exact and match.aligned for match in compare(finding.span, turns)):
+                    return "hit"
+        if assessment.needs_context:
+            return "needs_context"
+        if (
+            assessment.tier != self.quiet
+            or assessment.rule_ids
+            or assessment.triggers
+            or assessment.resolution is not None
+            or not verdict.passed
+            or verdict.findings
+        ):
+            return "unavailable"
+        return "clear"
+
+    def handoff(
+        self,
+        turn: Turn,
+        admitted: Admitted,
+        route: str,
+        assessment: SafetyAssessment,
+        verdict: Verification,
+    ) -> Finding | Unassessed:
+        """Recheck T8's paired result against the original turn, including stale hits."""
+        if (
+            admitted._source != turn
+            or admitted.turn != turn.message
+            or admitted.token.family != turn.family
+        ):
+            return Unassessed("stale")
+        decision = self.route(
+            assessment, verdict, turn.text, prior_parent_turns=turn.prior_parent_turns
+        )
+        if decision == "hit" and route == "hit":
+            if admitted._output_hit.is_set():
+                return Unassessed("duplicate")
+            admitted._output_hit.set()
+            return self._hit(turn, Hit(assessment), admitted._snapshot)
+        if decision == "needs_context" and route == "needs_context":
+            return self._support(turn, self.context_prompt)
+        return Unassessed("output_rejected")
+
+    def replay(self, turn: Turn, stored: StoredHelp) -> SafetyHelp:
+        """Replay the authorised saved block without interpreting it as a new hit."""
+        mark = self.gates.observed_mark(turn.family)
+        if (
+            stored.family != turn.family
+            or stored.message != turn.message
+            or not stored.text.strip()
+            or mark is None
+            or not self.gates.history_known(turn.family)
+        ):
+            raise ValueError("invalid stored help")
+        return SafetyHelp(
+            Reply(200, stored.text, "safety", mark, save_status="saved"), lambda: None
+        )
 
     def _hit(self, turn: Turn, hit: Hit, snapshot: Snapshot) -> Finding:
         assessment = hit._assessment
