@@ -129,7 +129,15 @@ def _draft(req: AnswerRequest, candidate: tuple[str, bytes] | None) -> Draft | U
         return Unavailable("general_asset")
     general = Block("", "", "notice", req.general)
     return Draft(
-        "fallback", (general,), (), scope.child, None, req.context, True, reason, questions
+        "fallback",
+        (general,),
+        (),
+        scope.child,
+        None,
+        req.context,
+        reason != "concern",
+        reason,
+        questions,
     )
 
 

@@ -7,10 +7,14 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
 
+from app.content.reads import read_card
 from app.llm.budget import ReplyBudget
+from app.records import FamilyTransaction
+from app.talk.ports import Draft as TalkDraft
+from app.talk.ports import Label
 
-from .gate import recheck
-from .ports import Reader
+from .gate import prepare, recheck, report_card, valid_scope
+from .ports import ContentChanged, Reader
 from .service import AnswerRequest, Guidance, SafetyHandoff, Unavailable
 from .types import Request, Selection
 
@@ -20,8 +24,22 @@ type Cards = tuple[tuple[str, int], ...]
 @dataclass(frozen=True, repr=False)
 class ReleaseState:
     scope: Request
-    selection: Selection
+    selection: Selection | None
     reader: Callable[[], AbstractContextManager[Reader]]
+
+
+@dataclass(frozen=True, kw_only=True, repr=False)
+class GuidanceDraft(TalkDraft):
+    """T9 reads these alongside the original selection, never as visible words."""
+
+    reason: str
+    questions: tuple[tuple[str, str], ...]
+
+
+def saved_card_class(tx: FamilyTransaction, version: UUID) -> int:
+    """T9 Checks.card_class. Zero means unavailable, never a releasable class."""
+    found = read_card(tx, version)
+    return found.content_class if found is not None else 0
 
 
 def still_current(selection: Selection, current: Request, reader: Reader) -> bool:
@@ -61,13 +79,20 @@ class TalkGuidance:
         )
         step = None
         if result.offer is not None:
-            step = p.Step(
-                purpose="fact",
-                text=result.offer.display,
-                prompt_id=uuid4(),
-                question_version=UUID(result.offer.version),
-            )
-        draft = p.Draft(
+            try:
+                prompt_version = UUID(result.offer.version)
+            except ValueError:
+                report_card("invalid_question", result.offer.version)
+            else:
+                step = p.Step(
+                    purpose="fact",
+                    text=result.offer.display,
+                    prompt_id=uuid4(),
+                    question_version=prompt_version,
+                )
+        draft = GuidanceDraft(
+            reason=result.reason,
+            questions=result.questions,
             kind=result.kind,
             blocks=blocks,
             cards=result.cards,
@@ -79,27 +104,58 @@ class TalkGuidance:
         )
         return p.Checked(turn=turn.message, draft=draft)
 
-    async def label(self, cards: Cards, turn: Any) -> str:
+    async def label(self, cards: Cards, turn: Any) -> Label:
         if self.allow_placeholders is not True:
             raise ValueError("synthetic_only")
         if not cards:
             return "current"
         return await asyncio.to_thread(self._label, cards, turn)
 
-    def _label(self, cards: Cards, turn: Any) -> str:
+    def _label(self, cards: Cards, turn: Any) -> Label:
         state = self.resolve(turn, cards)
-        card = state.selection.snapshot.card
+        scope = state.scope
         if (
-            cards != ((card.version, card.content_class),)
-            or state.scope.family != str(turn.family.family_id)
-            or (turn.child is not None and str(turn.child) != state.scope.child)
+            scope.family != str(turn.family.family_id)
+            or (turn.child is not None and str(turn.child) != scope.child)
+            or len(cards) != 1
         ):
             return "no_longer_fits"
+        version, content_class = cards[0]
+        if content_class == 0:
+            return "withdrawn"
+        old = state.selection
+        if old is not None and version != old.snapshot.card.version:
+            return "no_longer_fits"
+        # A saved immutable version is the lookup key. No cached snapshot is
+        # required. T4 withholds replaced/withdrawn revisions from read_card.
         with state.reader() as reader:
-            status = recheck(state.selection, state.scope, reader)
+            try:
+                snapshot = reader.read(
+                    scope, version, old.snapshot.card.variant if old else "general"
+                )
+            except ContentChanged:
+                return "withdrawn"
+            if snapshot is None or snapshot.request != scope:
+                raise RuntimeError("label_unavailable")
+            card = snapshot.card
+            if (
+                card.version != version
+                or card.content_class != content_class
+                or not card.servable
+                or snapshot.today >= card.review_date
+                or (old and old.snapshot.card != card)
+            ):
+                return "withdrawn"
+            if not valid_scope(scope):
+                return "no_longer_fits"
+            if old is not None:
+                status = recheck(old, scope, reader)
+            else:
+                gate = prepare(scope, version, card.digest, reader)
+                status = "current" if gate.selected is not None else gate.reason
         if status == "unavailable":
             raise RuntimeError("label_unavailable")
-        if status == "content_changed":
+        if status in ("content_changed", "unservable", "invalid_assembly"):
             return "withdrawn"
         return "current" if status == "current" else "no_longer_fits"
 

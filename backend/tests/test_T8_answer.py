@@ -409,7 +409,11 @@ def test_fallback_metadata(reason):
                 ),
             )
     result = asyncio.run(answer(req))
-    assert result.kind == "fallback" and result.gap and result.reason == reason
+    assert (
+        result.kind == "fallback"
+        and result.gap is (reason != "concern")
+        and result.reason == reason
+    )
     assert result.questions == (() if reason == "excluded" else (("f", "q"),))
 
 

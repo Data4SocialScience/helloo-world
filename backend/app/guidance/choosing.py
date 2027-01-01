@@ -1,8 +1,9 @@
 """Synthetic slice B. No database transaction spans a model call."""
 
 import asyncio
+from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from math import isfinite
 
 from app.llm.client import CallResult
@@ -13,7 +14,7 @@ from app.safety.assessment import Stage
 from .catalogue import Question, Scene
 from .checks import check_blocks
 from .gaps import count_gap
-from .gate import prepare, valid_scope
+from .gate import prepare, report_card, valid_scope
 from .retrieval import Candidate, shortlist
 from .service import AnswerRequest, Draft, Outcome, Unavailable, verify
 from .types import Block, Request
@@ -28,15 +29,34 @@ class Pool:
     scene: Scene
     candidates: list[Candidate]
     held: list[tuple[str, str]]
+    concerns: tuple[tuple[str, str], ...]
+    damaged: bool
+
+    def still_fits(self, other: "Pool", winner: Candidate | None) -> bool:
+        return (
+            all(
+                getattr(self.scene, f.name) == getattr(other.scene, f.name)
+                for f in fields(Scene)
+                if f.name != "entries"
+            )
+            and self.held == other.held
+            and self.concerns == other.concerns
+            and (winner is None or winner in other.candidates)
+        )
 
 
 def _draft(
-    req: AnswerRequest, winner: Candidate | None, offer: Question | None, reason: str
+    req: AnswerRequest,
+    winner: Candidate | None,
+    offer: Question | None,
+    reason: str,
+    concerns: tuple[tuple[str, str], ...] = (),
 ) -> Draft | Unavailable:
     if offer and not all(
         v.strip() for v in (offer.fact, offer.version, offer.text, offer.purpose, *offer.options)
     ):
-        return Unavailable("registry")
+        report_card("invalid_question", offer.version)
+        offer = None
     if winner is None:
         if req.general != "PLACEHOLDER_UNREVIEWED":
             return Unavailable("general_asset")
@@ -53,6 +73,7 @@ def _draft(
             req.context,
             reason in ("held", "no_match"),
             reason,
+            questions=concerns,
             offer=offer,
         )
     selected = winner.selection
@@ -68,7 +89,8 @@ def _draft(
         selected,
         req.context,
         False,
-        "eligible",
+        "concern" if concerns else "eligible",
+        questions=concerns,
         offer=offer,
     )
 
@@ -79,7 +101,7 @@ class Chooser:
     limit: int = 10
     event_codes: frozenset[str] = frozenset()
 
-    def _pool(self, req: AnswerRequest) -> Pool | Unavailable:
+    def _pool(self, req: AnswerRequest, checking: bool = False) -> Pool | Unavailable:
         scene = self.read(req.scope)
         if (
             scene.scope != req.scope
@@ -91,30 +113,57 @@ class Chooser:
             return Unavailable("context_changed")
         candidates = []
         held = []
-        seen = set()
+        concerns: dict[tuple[str, str], None] = {}
+        damaged = False
+        counts = Counter((e.version, e.variant) for e in scene.entries)
         with req.reader() as reader:
             for entry in scene.entries:
                 if not scene.permits(entry, req.intent):
                     continue
                 identity = (entry.version, entry.variant)
-                if identity in seen:
-                    return Unavailable("duplicate_entry")
-                seen.add(identity)
+                if counts[identity] > 1:
+                    report_card("duplicate_entry", entry.version)
+                    damaged = True
+                    continue
                 result = prepare(req.scope, entry.version, entry.digest, reader, entry.variant)
                 if result.selected:
                     candidates.append(Candidate(entry, result.selected))
+                elif result.reason == "concern":
+                    for ref in result.questions:
+                        concerns[ref] = None
+                elif result.reason in (
+                    "content_changed",
+                    "unavailable",
+                    "invalid_assembly",
+                    "invalid_registry",
+                    "missing_general_caution",
+                    "missing_disclosure",
+                    "conflicting_binding",
+                    "invalid_definition",
+                    "invalid_condition",
+                    "missing_safety_definition",
+                    "definition_mismatch",
+                    "invalid_request",
+                    "unservable",
+                ):
+                    damaged = True
                 elif result.reason == "held":
                     if scene.event and entry.event == scene.event and len(result.questions) == 1:
                         held.append(result.questions[0])
                 elif result.reason not in (
                     "age",
                     "excluded",
-                    "unservable",
                     "declined",
                     "variant_unavailable",
                 ):
                     return Unavailable(result.reason)
-        return Pool(scene, shortlist(scene, candidates, self.limit), held)
+        return Pool(
+            scene,
+            candidates if checking else shortlist(scene, candidates, self.limit),
+            sorted(held),
+            tuple(sorted(concerns)),
+            damaged,
+        )
 
     async def _rank(
         self, req: AnswerRequest, pool: Pool, seconds: float
@@ -199,27 +248,46 @@ class Chooser:
                     return ranked
                 winner = ranked
             try:
-                offer = pool.scene.clarification(pool.held) if pool.held or winner is None else None
+                offer = None
+                if not pool.concerns and (pool.held or winner is None):
+                    offer = pool.scene.clarification(pool.held)
             except ValueError:
-                return Unavailable("registry")
-            draft = _draft(req, winner, offer, "held" if pool.held else "no_match")
+                for _, version in set(pool.held):
+                    report_card("invalid_question", version)
+            reason = (
+                "concern"
+                if pool.concerns
+                else "held"
+                if pool.held
+                else "catalogue_error"
+                if pool.damaged and not pool.candidates
+                else "no_match"
+            )
+            draft = _draft(req, winner, offer, reason, pool.concerns)
             if isinstance(draft, Unavailable):
                 return draft
             outcome = await verify(req, draft)
             if outcome == Unavailable("content_changed") and winner is not None:
-                replacement = _draft(req, None, None, "withdrawn")
+                replacement = _draft(
+                    req, None, None, "concern" if pool.concerns else "withdrawn", pool.concerns
+                )
                 if isinstance(replacement, Unavailable):
                     return replacement
                 return await verify(req, replacement, Stage.REPLACEMENT)
             if isinstance(outcome, Draft):
                 async with asyncio.timeout(req.budget.time_left() - limits.commit_s):
-                    fresh = await asyncio.to_thread(self._pool, req)
-                if fresh != pool:
+                    fresh = await asyncio.to_thread(self._pool, req, True)
+                if isinstance(fresh, Unavailable) or not pool.still_fits(fresh, winner):
                     return Unavailable("context_changed")
                 if req.budget.time_left() <= limits.commit_s:
                     return Unavailable("deadline")
                 if outcome.gap:
-                    count_gap(pool.scene.event, req.scope.age_months, req.intent, self.event_codes)
+                    count_gap(
+                        pool.scene.event,
+                        req.scope.age_months,
+                        req.intent,
+                        self.event_codes or req.lists.event_types,
+                    )
             return outcome
         except TimeoutError:
             return Unavailable("deadline")

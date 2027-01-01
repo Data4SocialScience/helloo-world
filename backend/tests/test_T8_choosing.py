@@ -186,16 +186,12 @@ def test_safety_before_stale_history():
     assert isinstance(choose(req, s), SafetyHandoff)
 
 
-@pytest.mark.parametrize(
-    "what", ["family", "incident", "child", "span", "duplicate", "history", "live"]
-)
+@pytest.mark.parametrize("what", ["family", "incident", "child", "span", "history", "live"])
 def test_scope(what):
     req, s, _, fake = setup()
     if what == "live":
         s = replace(s, scope=replace(s.scope, allow_placeholders=False))
         req = replace(req, scope=s.scope)
-    elif what == "duplicate":
-        s = replace(s, entries=(TURN, TURN))
     elif what == "span":
         s = replace(s, span="foreign")
     elif what == "history":
@@ -339,8 +335,9 @@ def test_wrong_registry_and_missing_purpose():
     req, s, lib, fake = setup()
     lib.held = ("broken",)
     for q in (replace(QUESTION, version="old"), replace(QUESTION, purpose="")):
-        assert choose(req, replace(s, entries=(BROKEN,), questions=(q,))) == Unavailable("registry")
-    assert not fake.requests
+        result = choose(req, replace(s, entries=(BROKEN,), questions=(q,)))
+        assert result.kind == "fallback" and result.offer is None
+    assert [r.call for r in fake.requests] == [Call.D, Call.D]
 
 
 def test_unconfirmed_correction_and_open():
@@ -420,7 +417,7 @@ def test_equal_bindings_only():
 def test_recall_at_cap(cap):
     req, s, _, fake = setup(message="Khilona toot gaya")
     distractors = tuple(replace(LOST, version="other" + str(i)) for i in range(15))
-    scene = replace(s, entries=(*distractors, BROKEN))
+    scene = replace(s, event="", entries=(*distractors, replace(BROKEN, version="z")))
     d = asyncio.run(Chooser(lambda _: scene, limit=cap).answer(req))
-    assert d.cards == (("broken", 1),)
+    assert d.cards == (("z", 1),)
     assert fake.requests[0].data.count("PLACEHOLDER_") == cap * 2
