@@ -9,7 +9,6 @@ from typing import Any, Protocol, cast
 from uuid import UUID
 
 from app.core.log import log_event
-from app.safety.front import Reply
 from app.talk.ports import Block, Label, Mark, Step
 from app.talk.release import Releasable
 from app.talk.turn import Answer, Concern, Failed, Help, Outcome, Refused
@@ -47,6 +46,20 @@ class Words(Protocol):
     urgent_help: str
 
     def message(self, code: str, reason: str | None) -> str: ...
+
+
+class _Contact(Protocol):
+    name: str
+    number: str
+
+
+class _Reply(Protocol):
+    """What is read of safety's reply. Only the route may import its front door."""
+
+    text: str
+    mark: Mark | None
+    contacts: Sequence[_Contact]
+    save_status: str
 
 
 class Unsendable(Exception):
@@ -177,7 +190,7 @@ def help_body(
 def safety(reply: object, words: Words) -> dict[str, Any]:
     """T6's reply. If it cannot be shaped, the bundled urgent help goes instead."""
     try:
-        made = cast(Reply, reply)
+        made = cast(_Reply, reply)
         if not made.text:
             raise Unsendable
         return help_body(

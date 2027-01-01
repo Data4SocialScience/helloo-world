@@ -8,8 +8,9 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any, cast
 from uuid import UUID, uuid4
 
@@ -124,20 +125,22 @@ class Store:
     def _past(
         self, tx: FamilyTransaction, conversation: UUID, sent: messages.Sent, busy: bool
     ) -> Past:
-        past = Past(sent.client_message_id, sent.received_at, sent.text, busy)
+        seen = (sent.client_message_id, sent.received_at, sent.text)
         reply = replies.read(tx, sent.id)
         if reply is None:
-            return past
-        past = replace(past, answering=False, reply_id=reply.id, delivered_at=reply.delivered)
+            return Past(*seen, answering=busy)
+        answered = partial(
+            Past, *seen, answering=False, reply_id=reply.id, delivered_at=reply.delivered
+        )
         if reply.kind == "safety":
-            return replace(past, helped=True, help=tuple(part.text for part in reply.parts))
+            return answered(helped=True, help=tuple(part.text for part in reply.parts))
         if reply.gated is None or not reply.parts:
-            return past  # expired words: the message stays, its answer is gone
+            return answered()  # expired words: the message stays, its answer is gone
         try:
             answer = self._stored(tx, sent.client_message_id, conversation, reply)
         except LookupError:
-            return past  # a card that can no longer be read: the rest is still shown
-        return replace(past, answer=answer)
+            return answered()  # a card that can no longer be read: the rest is still shown
+        return answered(answer=answer)
 
     def _stored(
         self,
