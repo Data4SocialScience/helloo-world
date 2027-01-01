@@ -51,7 +51,18 @@ class InFlight:
 
 
 def create_app(services: Services | None = None) -> FastAPI:
-    """With no services, every route exists and the protected ones answer 503."""
+    """With no services, every route exists and the protected ones answer 503.
+    The two Talk routes exist only when their parts are given and placeholders
+    are allowed: nothing a family can reach (AGENTS.md section 3)."""
+    # Nothing else of the settings is read unless Talk's parts are given.
+    talk = getattr(services, "talk", None)
+    if talk is not None and services.settings.allow_placeholders is not True:  # type: ignore[union-attr]
+        talk = None
+    lifespan = None
+    if services is not None and talk is not None:
+        from app.talk import route
+
+        lifespan = route.lifespan(talk, services.settings.drain_timeout_s)
     # No documentation or schema routes: the contract lists none.
     app = FastAPI(
         title="Parvarish API",
@@ -59,6 +70,7 @@ def create_app(services: Services | None = None) -> FastAPI:
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
+        lifespan=lifespan,
     )
     app.state.services = services
 
@@ -72,4 +84,6 @@ def create_app(services: Services | None = None) -> FastAPI:
     add_routes(app)
     add_profile_routes(app)
     add_staff_routes(app)
+    if services is not None and talk is not None:
+        route.add_talk_routes(app, talk, services.verifier)
     return app

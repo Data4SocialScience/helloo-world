@@ -83,6 +83,7 @@ def test_every_saved_part_has_a_name_for_the_screen() -> None:
 
 class Reviewed:
     urgent_help = "PLACEHOLDER_UNREVIEWED_URGENT"
+    advice_unavailable = "PLACEHOLDER_UNREVIEWED_NOT_SHOWN"
 
     def message(self, code: str, reason: str | None) -> str:
         return f"PLACEHOLDER_UNREVIEWED {code} {reason or ''}".strip()
@@ -201,3 +202,14 @@ def test_every_refusal_and_failure_carries_reviewed_words(
     else:
         assert body.get("reason") == outcome.reason
     assert body["message"].startswith("PLACEHOLDER_UNREVIEWED")
+
+
+def test_saved_is_said_only_with_the_ids_of_what_is_saved() -> None:
+    reply = Reply(200, "PLACEHOLDER_UNREVIEWED", "safety", (1, 1), (), "saved")
+    status, body = respond(Help(reply), Reviewed())
+    assert status == 200 and body["save_status"] == "unconfirmed"
+    fits("SafetyReply", body)
+    saved_as = (uuid4(), uuid4())
+    body = respond(Help(reply, saved_as=saved_as), Reviewed())[1]
+    assert body["save_status"] == "saved" and body["reply_id"] == str(saved_as[0])
+    fits("SafetyReply", body)

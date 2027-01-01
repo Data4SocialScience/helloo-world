@@ -18,7 +18,7 @@ from app.records import FamilyScope
 from app.talk.ports import Block, Guidance, Label, Mark, Past, Records, Safety, Stored, Turn
 from app.talk.release import Releasable, release_stored
 from app.talk.turn import After, TurnLimits, _bounded, _nothing
-from app.talk.wire import Words, help_body, mark, refusal, released, routine
+from app.talk.wire import Contacts, Words, help_body, mark, refusal, released, routine
 
 
 class Marked(Safety, Protocol):
@@ -52,7 +52,9 @@ async def conversation(
     limits: TurnLimits,
     *,
     limit: int,
+    contacts: Contacts = (),
 ) -> Reading:
+    """`contacts` are the family's, checked now; saved help carries none."""
     try:
         history = await asyncio.wait_for(records.history(family, limit), limits.open_s)
         if history.paused is not None:
@@ -60,7 +62,7 @@ async def conversation(
         family_mark = safety.latest_mark(family.family_id)
         if family_mark is None:
             return Reading(*refusal("storage_unavailable", words))
-        ports = (safety, guidance, records, limits)
+        ports = (safety, guidance, records, words, limits)
         read = [
             await _read(family, past, history.conversation_id, family_mark, *ports)
             for past in history.turns
@@ -76,7 +78,7 @@ async def conversation(
                 "delivered_at": None
                 if past.delivered_at is None
                 else past.delivered_at.isoformat(),
-                "reply": _help(past, history.conversation_id, family_mark, words)
+                "reply": _help(past, history.conversation_id, family_mark, words, contacts)
                 if past.helped
                 else turn.reply,
             }
@@ -107,10 +109,13 @@ async def conversation(
 
 
 def _help(
-    past: Past, conversation_id: UUID | None, family_mark: Mark, words: Words
+    past: Past,
+    conversation_id: UUID | None,
+    family_mark: Mark,
+    words: Words,
+    contacts: Contacts,
 ) -> dict[str, Any]:
-    """Saved help as history: its words, with no contacts, which are only shown
-    once rechecked."""
+    """Saved help as history: its words, with the contacts that hold now."""
     if past.reply_id is None or conversation_id is None:
         raise LookupError("saved help without its record")
     return help_body(
@@ -118,6 +123,7 @@ def _help(
         family_mark=family_mark,
         save_status="saved",
         saved_as=(past.reply_id, conversation_id),
+        contacts=contacts,
     )
 
 
@@ -129,6 +135,7 @@ async def _read(
     safety: Marked,
     guidance: Guidance,
     records: Records,
+    words: Words,
     limits: TurnLimits,
 ) -> _Turn:
     stored = past.answer
@@ -138,6 +145,8 @@ async def _read(
         if past.reply_id is not None:
             return _Turn("answered")  # its words are no longer kept
         return _Turn("answering" if past.answering else "not_answered")
+    if past.unreadable:
+        return _unshown(past, stored, words, family_mark)
     child = None if stored.child is None else UUID(stored.child)
     turn = Turn(family, past.message, past.text or "", conversation_id, child)
     try:
@@ -173,7 +182,26 @@ async def _read(
         return _history(past, stored, label, notice, overtaken, family_mark)
     except Exception as error:  # noqa: BLE001 - one answer that cannot be shown
         log_event("talk_failed", "error", stage="history", exception=type(error).__name__)
-        return _Turn("answered", None, stored.child)
+        return _unshown(past, stored, words, family_mark)
+
+
+def _unshown(past: Past, stored: Stored, words: Words, family_mark: Mark) -> _Turn:
+    """Advice that cannot be checked is not shown, and the parent is told so."""
+    notice = Block("notice", "bundle", (), words.advice_unavailable)
+    body = routine(
+        kind=stored.kind,
+        reply_id=stored.reply_id,
+        conversation_id=stored.conversation_id,
+        message=past.message,
+        child=stored.child,
+        parts=(notice,),
+        cards=(),
+        question=None,
+        label="being_reviewed",
+        family_mark=family_mark,
+        gated=stored.gated,
+    )
+    return _Turn("answered", body, stored.child)
 
 
 def _history(

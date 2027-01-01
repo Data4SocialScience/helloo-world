@@ -94,6 +94,8 @@ const PRACTICE: Record<Exclude<TalkReply, "help">, Part[]> = {
   ],
   which_child: [["notice", "[REVIEWER_COPY: WHICH_CHILD] Practice."]],
 };
+/** A message with this word is answered with urgent help, as on the test server. */
+export const PRACTICE_DANGER = "practice-danger";
 export const PRACTICE_HELP = "[REVIEWER_COPY: SAFETY_URGENT] Practice: urgent-help words go here.";
 
 interface TalkRecord {
@@ -810,7 +812,8 @@ export class FakeServices {
     if (before?.reply) {
       return json(200, before.reply);
     }
-    const how = this.talkNext.shift() ?? "advice";
+    const danger = sent.text.toLowerCase().includes(PRACTICE_DANGER);
+    const how = this.talkNext.shift() ?? (danger ? "help" : "advice");
     if (how === "help") {
       talk.mark = { boot: "1", epoch: String(Number(talk.mark.epoch) + 1) };
     }

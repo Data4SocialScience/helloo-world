@@ -132,11 +132,28 @@ def test_advice_that_no_longer_holds_is_read_back_as_its_notice(
     assert [block["type"] for block in reply["blocks"]] == ["notice"]
 
 
-def test_advice_whose_label_cannot_be_told_is_not_shown() -> None:
+def not_shown(reply: dict[str, Any]) -> bool:
+    """The parent is told, and no advice or card goes with it."""
+    return (
+        [block["text"] for block in reply["blocks"]] == [Reviewed.advice_unavailable]
+        and reply["cards"] == []
+        and reply["label"] != "current"
+    )
+
+
+@pytest.mark.parametrize("delivered", [True, False])
+def test_advice_whose_label_cannot_be_told_is_replaced_by_a_notice(delivered: bool) -> None:
     world = World()
     world.broken = {"label"}
-    shown = only(read(world, past(delivered=True)))
-    assert shown["reply"] is None and shown["text"] == "PLACEHOLDER_WORDS"
+    shown = only(read(world, past(delivered=delivered)))
+    assert not_shown(shown["reply"]) and shown["text"] == "PLACEHOLDER_WORDS"
+    assert world.confirmed == []
+
+
+def test_advice_from_a_card_that_can_no_longer_be_read_is_replaced_by_a_notice() -> None:
+    world = World()
+    shown = only(read(world, past(delivered=True, unreadable=True)))
+    assert not_shown(shown["reply"]) and "label" not in world.calls
 
 
 @pytest.mark.parametrize(("slow", "status"), [("history", 503), ("label", 200)])
@@ -146,7 +163,7 @@ def test_reading_never_waits_for_a_part_beyond_its_time(slow: str, status: int) 
     reading = read(world, past(delivered=True))
     assert reading.status == status
     if status == 200:
-        assert only(reading)["reply"] is None
+        assert not_shown(only(reading)["reply"])
 
 
 @pytest.mark.parametrize("answering", [True, False])
