@@ -292,6 +292,26 @@ function shown(state: State, now: number): [State, Command[]] {
   return [{ ...state, items, hiddenAt: null }, [{ type: "read", delayMs: 0 }]];
 }
 
+/**
+ * What the server holds, with what only this screen has: unsent words after it,
+ * and help the server does not hold where it was, before what came later.
+ */
+function merged(before: Item[], held: Item[]): Item[] {
+  const items = [...held];
+  const known = new Set(held.map((item) => item.id));
+  before.forEach((item, at) => {
+    if (known.has(item.id)) {
+      return;
+    }
+    const later = helped(item)
+      ? before.slice(at + 1).find((one) => known.has(one.id))
+      : undefined;
+    const place = later === undefined ? items.length : items.findIndex((one) => one.id === later.id);
+    items.splice(place, 0, item);
+  });
+  return items;
+}
+
 /** What a request for one message came to. */
 function settle(
   state: State,
@@ -311,7 +331,9 @@ function settle(
         const seen = state.hiddenAt === null;
         return { ...one, phase: "answered" as const, reply, seen, notice: null, code: null };
       }
-      return unnamed ? { ...one, heldBack: true } : one;
+      // Only what was already asked: words still here get a fresh answer.
+      const asked = one.reply !== null || one.phase === "sending" || one.phase === "answering";
+      return unnamed && asked ? { ...one, heldBack: true } : one;
     });
     return [
       {
@@ -354,9 +376,15 @@ function refuse(
     // Saving is off or agreement is missing: words not already on their way
     // are dropped, never sent later (SR-05). One on its way may still bring
     // help.
-    const items = state.items.filter(
-      (one) => one.phase === "answered" || (one.phase === "sending" && one.id !== item.id),
-    );
+    // One being read back stays too, with its words: it can no longer be read.
+    const items = state.items
+      .filter(
+        (one) =>
+          one.phase === "answered" ||
+          one.phase === "answering" ||
+          (one.phase === "sending" && one.id !== item.id),
+      )
+      .map((one) => (one.phase === "answering" ? { ...one, phase: "no_answer" as const } : one));
     return [{ ...state, items, paused: true }, []];
   }
   if (state.paused) {
@@ -424,10 +452,9 @@ function read(state: State, event: Extract<TalkEvent, { type: "read" }>): [State
       local: false,
     };
   });
-  const known = new Set(items.map((item) => item.id));
   const next: State = {
     ...state,
-    items: [...items, ...state.items.filter((item) => !known.has(item.id))],
+    items: merged(state.items, items),
     highest: highest(state.highest, event.mark),
     conversationId: event.conversationId,
   };

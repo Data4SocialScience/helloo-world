@@ -47,6 +47,7 @@ from app.talk.ports import (
     Turn,
 )
 from app.talk.store import Checks, Store
+from app.talk.wire import SOURCES, TYPES
 from tests.t2_support import REVISION_EXPIRY, connect
 from tests.test_t4_fixes import ready
 
@@ -514,3 +515,42 @@ def test_a_request_that_finished_while_this_one_waited_is_replayed(
     assert isinstance(open_(records, turn), Stored)
     for table, rows in (("message", 1), ("reply", 1), ("processing_slot", 0)):
         assert home.count(table) == rows, table
+
+
+def shown(blocks: tuple[Block, ...]) -> list[tuple[str, str, str, tuple[str, ...]]]:
+    return [(TYPES[b.kind], SOURCES[b.source], b.text, b.claim_ids) for b in blocks]
+
+
+def test_F02_AC36_every_part_of_an_answer_reads_the_same_after_reopening(
+    card: tuple[str, str],
+) -> None:
+    version, claim = card
+    parts = tuple(
+        Block(
+            kind,
+            "bundle" if kind == "notice" else "card",
+            () if kind in ("notice", "disclosure") else (claim,),
+            f"PLACEHOLDER_UNREVIEWED {kind}",
+        )
+        for kind in (
+            "action",
+            "caution",
+            "explanation",
+            "script",
+            "rationale",
+            "wording",
+            "exclusion",
+            "uncertainty",
+            "disclosure",
+            "notice",
+        )
+    )
+    home, records = Home(), store()
+    turn = home.turn()
+    opened = open_(records, turn)
+    draft = Draft("guidance", parts, ((version, 1),), str(home.child), None, (), False)
+    assert isinstance(commit(records, turn, opened, Checked(turn.message, draft)), Committed)
+
+    again = open_(records, home.turn(turn.message))
+    assert isinstance(again, Stored)
+    assert shown(again.blocks) == shown(parts)

@@ -11,9 +11,10 @@ from uuid import UUID, uuid4
 
 from app.records import FamilyTransaction
 
-# Answer part -> stored block type. A part with no faithful stored type is
-# refused, so nothing is read back as something else. The table cannot yet hold
-# exclusion, uncertainty, disclosure or notice (the general reply).
+# Answer part -> stored block type, for every part a checked answer can hold. A
+# card's words to say are stored as a script and its reason as an explanation,
+# which is also how each is shown (`app.talk.wire`), so a parent reads the same
+# after reopening. Anything else is refused, never stored as something else.
 _STORED = {
     "acknowledgement": "acknowledgement",
     "explanation": "explanation",
@@ -24,6 +25,10 @@ _STORED = {
     "rationale": "explanation",
     "question": "question",
     "safety": "safety",
+    "exclusion": "exclusion",
+    "uncertainty": "uncertainty",
+    "disclosure": "disclosure",
+    "notice": "notice",
 }
 _READ = {"script": "wording"}
 

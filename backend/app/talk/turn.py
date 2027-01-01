@@ -127,8 +127,23 @@ type Outcome = Answer | Help | Concern | Refused | Failed
 
 # Releases that outlive the request that started them, and safety checks that
 # go on when their request is gone.
-_late: set[asyncio.Task[None]] = set()
+_late: set[asyncio.Future[object]] = set()
 _checks: set[asyncio.Future[object]] = set()
+# The messages this process is answering now: their words are being checked.
+# After a crash it is empty, so a retry of an unfinished message is checked.
+_working: set[tuple[UUID, UUID]] = set()
+
+
+def _track(work: asyncio.Future[object], among: set[asyncio.Future[object]]) -> None:
+    among.add(work)
+    work.add_done_callback(among.discard)
+
+
+async def drain() -> None:
+    """On shutdown, once no more messages are admitted: waits for the safety
+    checks and the late releases that outlived their requests."""
+    while _checks or _late:
+        await asyncio.wait({*_checks, *_late})
 
 
 def _log(stage: str, error: Exception) -> None:
@@ -187,6 +202,7 @@ async def _unassessed(
     otherwise: Refused | Failed,
     *,
     outage: bool = False,
+    then: After = _nothing,
 ) -> Outcome:
     """Words that will get no routine answer are still checked for safety."""
     try:
@@ -197,7 +213,7 @@ async def _unassessed(
     except Exception as error:  # noqa: BLE001 - not assessed, so it is resent
         _log("lane", error)
         return otherwise
-    return otherwise if finding is None else _help(ports, finding)
+    return otherwise if finding is None else _help(ports, finding, then)
 
 
 def _free_when_opened(
@@ -213,10 +229,10 @@ def _free_when_opened(
             freeing = asyncio.ensure_future(
                 _bounded("release", ports.records.release(turn, opened), limits.commit_s)
             )
-            _late.add(freeing)
-            freeing.add_done_callback(_late.discard)
+            _track(freeing, _late)  # type: ignore[arg-type]
 
     opening.add_done_callback(done)
+    _track(opening, _late)  # type: ignore[arg-type]
 
 
 async def run(turn: Turn, ports: Ports, budget: ReplyBudget, limits: TurnLimits) -> Outcome:
@@ -251,8 +267,9 @@ async def run(turn: Turn, ports: Ports, budget: ReplyBudget, limits: TurnLimits)
         case StoredSafety(value):
             return _shown(lambda: ports.safety.replay(value))
         case Busy(True, wait):
-            # The request holding the slot is checking these same words.
-            return Refused(409, "in_progress", "same_message", wait)
+            refusal = Refused(409, "in_progress", "same_message", wait)
+            if (turn.family.family_id, turn.message) in _working:
+                return refusal  # that request is checking these same words
         case Busy(False, wait):
             refusal = Refused(409, "in_progress", "other_message", wait)
         case Paused(reason):
@@ -322,8 +339,19 @@ async def _process(
     holding = True
     stage = "model_unavailable"
 
+    key = (turn.family.family_id, turn.message)
+    _working.add(key)
+
     async def free() -> None:
         await _bounded("release", ports.records.release(turn, opened), limits.commit_s)
+
+    async def unchecked() -> Outcome:
+        """The check did not finish: the safety check alone, before failing."""
+        nonlocal holding
+        outcome = await _unassessed(turn, ports, limits, Failed("model_unavailable"), then=free)
+        if isinstance(outcome, Help | Concern):
+            holding = False  # freed once the help is written
+        return outcome
 
     try:
         try:
@@ -331,15 +359,19 @@ async def _process(
         except Exception as error:  # noqa: BLE001 - the safety check goes on
             _log("understanding", error)
         # Never cut off by a spent budget: safety then uses its own lane.
-        assessment = await _safely(
-            ports.safety.assess(turn, admitted, budget),
-            max(budget.time_left(), 0) + limits.lane_s + limits.margin_s,
-        )
+        try:
+            assessment = await _safely(
+                ports.safety.assess(turn, admitted, budget),
+                max(budget.time_left(), 0) + limits.lane_s + limits.margin_s,
+            )
+        except Exception as error:  # noqa: BLE001 - the words are still checked
+            _log("assess", error)
+            return await unchecked()
         if isinstance(assessment, Finding):
             holding = False
             return _help(ports, assessment, free)
         if type(assessment) is not Cleared or assessment.turn != turn.message:
-            return Failed("model_unavailable")
+            return await unchecked()
         if pending is None:
             return Failed("model_unavailable")
         understood = await asyncio.wait_for(pending.finish(assessment), budget.time_left())
@@ -395,6 +427,7 @@ async def _process(
             "storage_unavailable" if stage == "storage_unavailable" else "model_unavailable"
         )
     finally:
+        _working.discard(key)
         if pending is not None:
             try:
                 pending.cancel()

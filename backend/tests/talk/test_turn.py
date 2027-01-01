@@ -29,7 +29,7 @@ from app.talk.ports import (
     Turn,
     Unassessed,
 )
-from app.talk.turn import Answer, Concern, Failed, Help, Outcome, Refused, run
+from app.talk.turn import Answer, Concern, Failed, Help, Outcome, Refused, drain, run
 from tests.talk.standins import ADVICE, CANARY, DRAFT, HELP, LIMITS, NOTICE, OPENED, World
 
 TURN = Turn(FamilyScope(uuid4()), uuid4(), CANARY)
@@ -159,13 +159,11 @@ def test_words_nobody_assessed_are_safety_checked_before_a_refusal(
     world = World()
     world.opening = opening
     assert go(world) == expected
-    assessed = [] if opening == Busy(True, 3) else ["lane"]
-    assert world.calls == ["admit", "open", *assessed]
+    assert world.calls == ["admit", "open", "lane"]
 
     urgent = World()
     urgent.opening, urgent.lane_finds = opening, True
-    if opening != Busy(True, 3):
-        assert isinstance(go(urgent), Help)
+    assert isinstance(go(urgent), Help)
 
 
 def test_a_second_message_is_safety_checked_while_the_first_is_busy() -> None:
@@ -599,3 +597,116 @@ def test_a_clearance_releases_one_answer_only() -> None:
     world.consumable = False
     assert go(world) == Failed("model_unavailable")
     assert world.used == 1
+
+
+def test_the_same_words_are_not_checked_twice_while_they_are_being_answered() -> None:
+    first, retry = World(), World()
+    retry.opening, retry.lane_finds = Busy(True, 3), True
+
+    async def scenario() -> None:
+        first.wait = asyncio.Event()
+        task = asyncio.create_task(run(TURN, first.ports(), ReplyBudget(10), LIMITS))
+        while "assess" not in first.calls:
+            await asyncio.sleep(0)
+        seen = await run(TURN, retry.ports(), ReplyBudget(10), LIMITS)
+        assert seen == Refused(409, "in_progress", "same_message", 3)
+        assert "lane" not in retry.calls
+        first.wait.set()
+        await task
+        # The holder is gone: its slot is still taken, so the retry checks.
+        assert isinstance(await run(TURN, retry.ports(), ReplyBudget(10), LIMITS), Help)
+
+    asyncio.run(scenario())
+
+
+def test_another_familys_message_with_the_same_id_is_still_checked() -> None:
+    first, other = World(), World()
+    other.opening, other.lane_finds = Busy(True, 3), True
+    theirs = Turn(FamilyScope(uuid4()), TURN.message, CANARY)
+
+    async def scenario() -> None:
+        first.wait = asyncio.Event()
+        task = asyncio.create_task(run(TURN, first.ports(), ReplyBudget(10), LIMITS))
+        while "assess" not in first.calls:
+            await asyncio.sleep(0)
+        assert isinstance(await run(theirs, other.ports(), ReplyBudget(10), LIMITS), Help)
+        first.wait.set()
+        await task
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("failure", ["broken", "hanging", "unassessed", "another_message"])
+def test_a_safety_check_that_came_to_nothing_is_tried_again_alone(failure: str) -> None:
+    def build() -> World:
+        world = World()
+        if failure == "broken":
+            world.broken = {"assess"}
+        elif failure == "hanging":
+            world.hangs = {"assess"}
+        elif failure == "unassessed":
+            world.assessment = Unassessed("timeout")
+        else:
+            world.assessment = Cleared(uuid4(), "none", lambda: True)
+        return world
+
+    world = build()
+    assert go(world, budget=0.1) == Failed("model_unavailable")
+    assert "lane" in world.calls and "answer" not in world.calls and "release" in world.calls
+
+    urgent = build()
+    urgent.lane_finds = True
+
+    async def scenario() -> None:
+        outcome = await run(TURN, urgent.ports(), ReplyBudget(0.1), LIMITS)
+        assert isinstance(outcome, Help)
+        # Help is written before the slot is freed: storage never holds it back.
+        assert "release" not in urgent.calls
+        await outcome.sent()
+        assert urgent.calls[-2:] == ["help_delivered", "release"]
+
+    asyncio.run(scenario())
+
+
+def test_a_request_abandoned_while_saving_frees_the_slot_it_still_takes() -> None:
+    world = World()
+    taken = asyncio.Event()
+
+    async def scenario() -> None:
+        async def slow(turn: Turn, admitted: object) -> object:
+            world.calls.append("open")
+            await taken.wait()
+            return OPENED
+
+        world.open = slow  # type: ignore[method-assign, assignment]
+        task = asyncio.create_task(run(TURN, world.ports(), ReplyBudget(10), LIMITS))
+        while "open" not in world.calls:
+            await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        taken.set()
+        await asyncio.wait_for(drain(), 1)
+        assert "release" in world.calls
+
+    asyncio.run(scenario())
+
+
+def test_shutdown_waits_for_a_safety_check_whose_request_is_gone() -> None:
+    world = World()
+
+    async def scenario() -> None:
+        world.wait = asyncio.Event()
+        task = asyncio.create_task(run(TURN, world.ports(), ReplyBudget(10), LIMITS))
+        while "assess" not in world.calls:
+            await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        draining = asyncio.create_task(drain())
+        await asyncio.sleep(0.05)
+        assert not draining.done()
+        world.wait.set()
+        await asyncio.wait_for(draining, 1)
+
+    asyncio.run(scenario())
