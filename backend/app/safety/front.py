@@ -126,6 +126,23 @@ async def handle(
     if scope.family is None:
         return await deliver(Reply(200, front.help_text, "safety"))
     detection = scope.family.detect(hit.tier, hit.codes)
+    reply, delivered, task = prepare(front, scope, detection, valid, append, persist)
+    try:
+        await deliver(reply)
+    finally:
+        delivered.set()
+    await asyncio.shield(task)
+
+
+def prepare(
+    front: Front,
+    scope: Scope,
+    detection: Detection,
+    valid: bool,
+    append: Writer,
+    persist: Writer,
+) -> tuple[Reply, asyncio.Event, asyncio.Task[None]]:
+    """Start recording before handing help to the sender. A missing callback is bounded."""
     mode = detection.snapshot.mode
     status: Literal["failed", "not_requested", "unconfirmed"] = "failed"
     if mode == "off":
@@ -149,9 +166,4 @@ async def handle(
         if any(isinstance(result, BaseException) for result in results):
             raise RuntimeError("safety_write_failed")
 
-    task = front.writes.start(record())
-    try:
-        await deliver(reply)
-    finally:
-        delivered.set()
-    await asyncio.shield(task)
+    return reply, delivered, front.writes.start(record())

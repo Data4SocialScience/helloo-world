@@ -52,6 +52,11 @@ class Family:
         self._snapshot = UNKNOWN
         self._version = -1
 
+    def snapshot(self) -> Snapshot:
+        """Capture once before a model call. A later opt-in cannot authorise old words."""
+        with self._lock:
+            return self._snapshot
+
     def generation(self) -> int:
         with self._lock:
             return self._generation
@@ -163,6 +168,11 @@ class Family:
             self._offline.add(event)
             previous, self._changed = self._changed, signal
         previous.set()
+
+    def observation(self) -> Admission:
+        """Read the current order even during a hold. This does not grant admission."""
+        with self._lock:
+            return Admission(self._key, (self._boot, self._epoch))
 
     def admit(self, wait_s: float) -> Admission | None:
         """Blocking caller only. None means pending timeout or replay required."""

@@ -1,5 +1,8 @@
 from datetime import date
 from math import isfinite
+from uuid import UUID
+
+from app.core.log import log_event
 
 from .checks import complete
 from .ports import (
@@ -140,7 +143,48 @@ def valid_scope(request: Request) -> bool:
     )
 
 
+def _concerns(state: Snapshot) -> tuple[tuple[str, str], ...]:
+    # Only exact scoped references may leave this gate, even on a refusal.
+    pinned = {
+        (d.key, d.revision, d.question_version_id)
+        for d in state.definitions
+        if isinstance(d, Definition)
+    }
+    concerned = {
+        (e.revision, e.question)
+        for e in state.evidence
+        if isinstance(e, Evidence) and e.scope == state.request and e.concern is True
+    }
+    return tuple(
+        dict.fromkeys(
+            (c.key, c.question)
+            for c in state.card.conditions
+            if isinstance(c, Condition)
+            and (c.key, c.revision, c.question) in pinned
+            and (c.revision, c.question) in concerned
+        )
+    )
+
+
 def prepare(
+    request: Request, version: str, digest: bytes, reader: Reader, variant: str = "general"
+) -> GateResult:
+    result = _prepare(request, version, digest, reader, variant)
+    if result.reason in (
+        "invalid_assembly",
+        "conflicting_binding",
+        "missing_general_caution",
+        "invalid_registry",
+    ):
+        try:
+            key = str(UUID(version))
+        except ValueError:
+            key = "invalid_id"
+        log_event("guidance_authoring", "warning", reason=result.reason, version=key)
+    return result
+
+
+def _prepare(
     request: Request, version: str, digest: bytes, reader: Reader, variant: str = "general"
 ) -> GateResult:
     """One version at a time from a scoped, possibly batched reader."""
@@ -160,6 +204,9 @@ def prepare(
         card = state.card
         if card.version != version or not isinstance(card.digest, bytes) or card.digest != digest:
             return GateResult("content_changed")
+        concerns = _concerns(state)
+        if concerns:
+            return GateResult("concern", questions=concerns)
         if (
             state.family_excluded is not False
             or card.servable is not True

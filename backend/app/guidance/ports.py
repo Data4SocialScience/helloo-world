@@ -1,3 +1,9 @@
+"""Standing requires a prompted tap or reviewed whole reply for this question,
+same family, child and incident, without confirmation pending, with stands_to
+covering the latest database words. Volunteered and profile values can exclude
+but never open a safety card. Unclear with a concern signal blocks all revisions.
+"""
+
 from collections.abc import Mapping
 from typing import Protocol
 
