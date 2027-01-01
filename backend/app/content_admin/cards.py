@@ -277,6 +277,11 @@ def transition(db: Connection, actor: Obj, vid: UUID, data: Obj, index: SearchIn
         current = detail(db, actor, vid, index)
         if any(current["summary"][k] != v for k, v in expected.items()):
             raise ApiError("conflict", "stale_version")
+        # Per-hold blocks are visible in every state. Lifting a hold cannot
+        # make a published or withdrawn version eligible for approval.
+        required = {"approve": "in_review", "publish": "approved"}.get(action)
+        if required and current["summary"]["state"] != required:
+            raise blocked("wrong_state", "/action")
         if action not in current["actions"]:
             code = next(
                 (b["code"] for b in current["blocks"] if b["action"] == action), "wrong_state"
