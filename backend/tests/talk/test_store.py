@@ -594,4 +594,5 @@ def test_a_card_that_can_no_longer_be_read_leaves_the_message_in_the_history(
 
     history = asyncio.run(store(card_class=gone).history(FamilyScope(home.family), 100))
     (past,) = history.turns
-    assert past.text == WORDS and past.answer is None and past.reply_id is not None
+    assert past.text == WORDS and past.unreadable and past.reply_id is not None
+    assert past.answer is not None and past.answer.cards == ()

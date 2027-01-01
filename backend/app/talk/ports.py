@@ -31,6 +31,7 @@ type Code = Literal[
     "id_reused",
     "model_unavailable",
     "storage_unavailable",
+    "rate_limited",
 ]
 
 
@@ -250,6 +251,17 @@ class Past:
     help: tuple[str, ...] = field(default=(), repr=False)  # saved words of help
     helped: bool = False
     delivered_at: datetime | None = None
+    # A card the answer rests on can no longer be read.
+    unreadable: bool = False
+
+
+@dataclass(frozen=True)
+class Context:
+    """What is recorded about a conversation before a message in it is checked."""
+
+    saving: tuple[bool, int] | None  # the choice to save, and its version
+    tier: str | None  # held for the conversation, or None if nothing is recorded
+    prior: tuple[str, ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True)

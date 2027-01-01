@@ -207,7 +207,12 @@ def _help(
     return _shown(lambda: ports.safety.help(finding), then, conversation=conversation)
 
 
-async def _unassessed(
+def in_background(work: asyncio.Future[object]) -> None:
+    """A save that outlives its request; shutdown waits for it (`drain`)."""
+    _track(work, _late)
+
+
+async def unassessed(
     turn: Turn,
     ports: Ports,
     limits: TurnLimits,
@@ -259,7 +264,7 @@ async def run(turn: Turn, ports: Ports, budget: ReplyBudget, limits: TurnLimits)
         failed = True
     if admitted is None:
         unreachable = Failed("storage_unavailable")
-        return await _unassessed(turn, ports, limits, unreachable, outage=failed)
+        return await unassessed(turn, ports, limits, unreachable, outage=failed)
     opening_task = asyncio.ensure_future(ports.records.open(turn, admitted))
     try:
         opening = await asyncio.wait_for(asyncio.shield(opening_task), limits.open_s)
@@ -270,7 +275,7 @@ async def run(turn: Turn, ports: Ports, budget: ReplyBudget, limits: TurnLimits)
         _log("open", error)
         _free_when_opened(opening_task, turn, ports, limits)
         unreachable = Failed("storage_unavailable")
-        return await _unassessed(turn, ports, limits, unreachable, outage=True)
+        return await unassessed(turn, ports, limits, unreachable, outage=True)
     match opening:
         case Opened():
             return await _process(turn, admitted, opening, ports, budget, limits)
@@ -293,7 +298,7 @@ async def run(turn: Turn, ports: Ports, budget: ReplyBudget, limits: TurnLimits)
             refusal = Refused(409, "id_reused")
         case Gone():
             refusal = Refused(404, "not_found")
-    return await _unassessed(turn, ports, limits, refusal)
+    return await unassessed(turn, ports, limits, refusal)
 
 
 async def _again(
@@ -363,7 +368,7 @@ async def _process(
     async def unchecked() -> Outcome:
         """The check did not finish: the safety check alone, before failing."""
         nonlocal holding
-        outcome = await _unassessed(turn, ports, limits, Failed("model_unavailable"), then=free)
+        outcome = await unassessed(turn, ports, limits, Failed("model_unavailable"), then=free)
         if isinstance(outcome, Help | Concern):
             holding = False  # freed once the help is written
         return outcome

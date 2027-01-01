@@ -16,15 +16,18 @@ from uuid import UUID, uuid4
 
 import psycopg
 
+from app.auth import family as family_of
 from app.records import (
     FamilyScope,
     FamilyTransaction,
     Role,
+    conversation_safety,
     family_transaction,
     messages,
     replies,
     slots,
 )
+from app.records import consent as consent_records
 from app.talk.ports import (
     Admitted,
     Block,
@@ -33,6 +36,7 @@ from app.talk.ports import (
     Checked,
     Commitment,
     Committed,
+    Context,
     Gone,
     History,
     Kind,
@@ -101,6 +105,34 @@ class Store:
     ) -> Commitment:
         return await asyncio.to_thread(self._commit, turn, opened, checked, understood, admitted)
 
+    async def family(self, subject: UUID) -> FamilyScope | None:
+        return await asyncio.to_thread(self._family, subject)
+
+    def _family(self, subject: UUID) -> FamilyScope | None:
+        with self.connect() as conn:
+            return family_of.scope_for(conn, subject)
+
+    async def context(
+        self, family: FamilyScope, conversation: UUID | None, message: UUID | None, limit: int
+    ) -> Context:
+        return await asyncio.to_thread(
+            self._in, family, lambda tx: self._context(tx, conversation, message, limit)
+        )
+
+    def _context(
+        self,
+        tx: FamilyTransaction,
+        conversation: UUID | None,
+        message: UUID | None,
+        limit: int,
+    ) -> Context:
+        choice = consent_records.read_consent(tx).choice
+        saving = None if choice is None else (choice.storage_on, choice.version)
+        if conversation is None:
+            return Context(saving, None)
+        prior = () if message is None else messages.prior(tx, conversation, message, limit)
+        return Context(saving, conversation_safety.held(tx, conversation), prior)
+
     async def history(self, family: FamilyScope, limit: int) -> History:
         return await asyncio.to_thread(self._history, family, limit)
 
@@ -140,7 +172,12 @@ class Store:
         try:
             answer = self._stored(tx, sent.client_message_id, conversation, reply)
         except LookupError:
-            return answered()  # a card that can no longer be read: the rest is still shown
+            # Shown as a notice that the advice cannot be shown, never silently.
+            without = replies.Reply(
+                reply.id, reply.kind, reply.parts, (), reply.child, reply.gated, reply.superseded
+            )
+            shown = self._stored(tx, sent.client_message_id, conversation, without)
+            return answered(answer=shown, unreadable=True)
         return answered(answer=answer)
 
     def _stored(
@@ -161,6 +198,78 @@ class Store:
             cast("tuple[int, int]", reply.gated),
             reply.superseded,
         )  # a saved question's step is derived when questions are served
+
+    async def record_help(
+        self,
+        family: FamilyScope,
+        message: UUID,
+        text: str,
+        conversation: UUID,
+        *,
+        new: bool,
+        words: str,
+        mark: tuple[int, int],
+    ) -> bool:
+        """Saves the words of help beside the parent's message, once. The
+        message is added if it was never saved (a word-rule hit). False when
+        nothing may or can be written: saving is off, the message or its
+        conversation is not this family's, or it was deleted."""
+        return await asyncio.to_thread(
+            self._in,
+            family,
+            lambda tx: self._help(tx, message, text, conversation, new, words, mark),
+        )
+
+    def _help(
+        self,
+        tx: FamilyTransaction,
+        message: UUID,
+        text: str,
+        conversation: UUID,
+        new: bool,
+        words: str,
+        mark: tuple[int, int],
+    ) -> bool:
+        if messages.deletion_requested(tx) or messages.deleted(tx, message):
+            return False
+        consent = messages.current_consent(tx)
+        if consent is None:
+            return False
+        expires = datetime.now(UTC) + self.retention
+        found = messages.find(tx, message, lock=True)
+        if found is None:
+            if new:
+                messages.add_conversation(tx, conversation)
+            elif not messages.conversation_is_open(tx, conversation):
+                return False  # never the latest one instead
+            saved = messages.add(
+                tx,
+                conversation=conversation,
+                client_message_id=message,
+                text=text,
+                consent=consent,
+                safety_version=conversation_safety.version(tx, conversation),
+                lease=uuid4(),
+                expires_at=expires,
+            )
+        else:
+            if found.text_hash != messages.text_hash(text):
+                return False  # the id was used for other words
+            if replies.read(tx, found.id) is not None:
+                return True  # one message, one reply
+            saved = found.id
+        replies.add(
+            tx,
+            message=saved,
+            kind="safety",
+            parts=[replies.Part("safety", "locked", (), words)],
+            cards=(),
+            child=None,
+            context=(),
+            gated=mark,
+            expires_at=expires,
+        )
+        return True
 
     async def release(self, turn: Turn, opened: Opened) -> None:
         await asyncio.to_thread(self._in_family, turn, lambda tx: slots.release(tx, opened.lease))

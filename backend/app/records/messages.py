@@ -59,6 +59,19 @@ def latest(tx: FamilyTransaction, limit: int) -> tuple[UUID | None, tuple[Sent, 
     return row[0], tuple(Sent(*found) for found in reversed(rows))
 
 
+def prior(
+    tx: FamilyTransaction, conversation: UUID, excluding: UUID, limit: int
+) -> tuple[str, ...]:
+    """The parent's last `limit` messages in the conversation, oldest first,
+    without this one or words no longer kept."""
+    rows = tx.execute(
+        "SELECT text FROM family.message WHERE conversation = %s AND client_message_id <> %s"
+        " AND text IS NOT NULL ORDER BY received_at DESC, id LIMIT %s",
+        (conversation, excluding, limit),
+    ).fetchall()
+    return tuple(text for (text,) in reversed(rows))
+
+
 def deleted(tx: FamilyTransaction, client_message_id: UUID) -> bool:
     """A deleted message keeps its client id, so a retry cannot recreate it."""
     row = tx.execute(

@@ -44,6 +44,8 @@ class Words(Protocol):
     """Reviewed words, resident on the server. Talk writes none."""
 
     urgent_help: str
+    # Shown where saved advice cannot be shown, so that there is no silent gap.
+    advice_unavailable: str
 
     def message(self, code: str, reason: str | None) -> str: ...
 
@@ -67,6 +69,9 @@ class Unsendable(Exception):
 
 
 STATUS = {
+    "invalid_input": 400,
+    "not_signed_in": 401,
+    "sign_in_unavailable": 503,
     "not_allowed": 403,
     "not_found": 404,
     "in_progress": 409,
