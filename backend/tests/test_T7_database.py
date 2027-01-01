@@ -1390,6 +1390,11 @@ def test_T7_the_workers_limit_is_what_stops_it_rewriting_an_ended_fact(monkeypat
         replace_in(db, "family.worker_write()", SCRUB_ONLY, "false")
         acting(db, WORKER, s.family)
         assert db.execute(change, (key,)).rowcount == 1
+        # An effect is only accepted together with its job finishing.
+        db.execute(
+            "UPDATE family.job SET state='done',lease_token=NULL,lease_until=NULL WHERE id=%s",
+            (job,),
+        )
 
 
 # --- Two sessions at once -----------------------------------------------------------
