@@ -361,7 +361,26 @@ def test_T3_the_operations_are_built() -> None:
 
 # Staff identities are disjoint from families. Pin every staff operation
 # explicitly and exercise its separate gate in test_t4_staff.py.
-STAFF_ONLY = {"getStaffSession", "stopCardRights"}
+STAFF_ONLY = {
+    "changeDraftAccess",
+    "createCard",
+    "createReviewAsset",
+    "getCardVersion",
+    "getCreation",
+    "getDraftAccess",
+    "getReviewAsset",
+    "getSourceUses",
+    "getStaffSession",
+    "listAuthorCatalog",
+    "listCards",
+    "listReviewAssets",
+    "restrictSource",
+    "saveCardDraft",
+    "saveReviewDraft",
+    "stopCardRights",
+    "transitionCard",
+    "transitionReviewAsset",
+}
 
 
 def test_T3_every_family_data_operation_is_in_the_gate_table() -> None:
