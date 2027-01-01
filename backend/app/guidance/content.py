@@ -8,6 +8,7 @@ from uuid import UUID
 
 from app.content import eligibility, reads
 from app.records import FamilyTransaction, Role
+from app.understanding.types import Declined, FactOrigin, FactState, Known, Unclear
 
 from .ports import (
     ConflictingBinding,
@@ -171,3 +172,31 @@ class ContentReader:
             verdict.variants,
             tuple((by_id[f], str(q)) for q, f in verdict.questions),
         )
+
+
+def evidence_for(
+    scope: Request, definition: Definition, state: FactState, *, latest_words_at: datetime
+) -> Evidence:
+    """Map a scoped T7 state_for result using the current database watermark."""
+    question = UUID(definition.question_version_id)
+    origin = "unknown"
+    standing = False
+    value = None
+    concern = isinstance(state, Unclear) and state.concern_signal
+    if isinstance(state, Known):
+        value = state.value
+        origin = {FactOrigin.PROMPTED_TEXT: "reviewed_phrase", FactOrigin.PROMPTED_TAP: "tap"}.get(
+            state.origin, "volunteered"
+        )
+        standing = (
+            state.is_answered_question
+            and not state.requires_confirmation
+            and not state.prompt_declined
+            and state.question_version_id == question
+            and state.stands_to is not None
+            and latest_words_at.utcoffset() is not None
+            and latest_words_at <= state.stands_to
+        )
+    elif isinstance(state, Declined) and state.question_version_id == question:
+        origin = "declined"
+    return Evidence(scope, definition.revision, str(question), value, origin, standing, concern)
