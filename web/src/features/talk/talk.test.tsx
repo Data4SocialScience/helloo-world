@@ -48,6 +48,14 @@ describe("asking", () => {
     expect(sent(app)).toHaveLength(1);
   });
 
+  it("AX-01 leaves the parent in the box after sending, and when the answer arrives", async () => {
+    const app = openTalk();
+    await say(app, "one");
+    expect(document.activeElement).toBe(await box());
+    await screen.findByRole("heading", { name: "One thing to try" });
+    expect(document.activeElement).toBe(await box());
+  });
+
   it("keeps the box open, so that a follow-up can be written while one is answered", async () => {
     const app = openTalk();
     const release = app.fake.hold(SEND);

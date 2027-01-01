@@ -1,6 +1,6 @@
 // Where the parent writes. Send is never held back for a missing choice: the
 // words must reach the safety check.
-import { useId } from "react";
+import { useId, useRef } from "react";
 import type { Child } from "../../api/api";
 import { WORDS } from "../../copy/words";
 import type { Talk, TalkState } from "./store";
@@ -17,6 +17,7 @@ interface Props {
 
 export function Composer({ talk, state, children }: Props) {
   const id = useId();
+  const box = useRef<HTMLTextAreaElement>(null);
   const used = Array.from(state.draft).length;
   const ready = canSend(state.draft);
   return (
@@ -26,6 +27,9 @@ export function Composer({ talk, state, children }: Props) {
         event.preventDefault();
         if (ready) {
           talk.send();
+          // Back to the box before Send switches off under the parent's focus,
+          // which would leave a keyboard nowhere to go from.
+          box.current?.focus();
         }
       }}
     >
@@ -50,6 +54,7 @@ export function Composer({ talk, state, children }: Props) {
       <label htmlFor={id}>{WORDS.yourMessage}</label>
       <div className="write">
         <textarea
+          ref={box}
           id={id}
           rows={2}
           dir="auto"

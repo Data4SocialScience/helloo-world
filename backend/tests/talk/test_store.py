@@ -272,11 +272,13 @@ def test_a_message_no_longer_there_saves_no_advice(card: tuple[str, str]) -> Non
     assert home.count("reply") == 0 and home.count("moment") == 0
 
 
-def test_a_part_the_table_cannot_hold_saves_nothing_at_all(card: tuple[str, str]) -> None:
+def test_a_part_that_may_not_be_in_a_reply_saves_nothing_at_all(card: tuple[str, str]) -> None:
     home, records = Home(), store()
     turn = home.turn()
     opened = open_(records, turn)
-    draft = Draft("fallback", (GENERAL,), (), str(home.child), None, (), True)
+    # An example may be on a card, and never in a reply during the pilot.
+    example = Block("example", "card", (), "PLACEHOLDER_UNREVIEWED")
+    draft = Draft("fallback", (example,), (), str(home.child), None, (), True)
     with pytest.raises(replies.Unstorable):
         commit(records, turn, opened, Checked(turn.message, draft))
     assert home.count("reply") == 0 and home.count("moment") == 0
