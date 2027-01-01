@@ -1133,6 +1133,254 @@ def test_T7_the_scrub_is_what_clears_what_was_mentioned(monkeypatch):
         ).fetchone() == ("yes",)
 
 
+# --- Table rules, privileges and the worker's limits: refused, then let through -----
+
+END_FACT = "UPDATE family.stated_fact SET invalidated_at=%s,reason_code=%s,version=%s WHERE id=%s"
+
+
+def refused_then_let_through(db, role, s, act, removal, *, error=CHECK, reason=None):
+    """The act is refused; with the one rule removed, the same act succeeds."""
+    acting(db, role, s.family)
+    with rejected(db, error, reason=reason):
+        act(db)
+    db.execute("RESET ROLE")
+    db.execute(removal)
+    acting(db, role, s.family)
+    act(db)
+
+
+def stated(**change):
+    return lambda s, db: s.add_stated(db, uuid4(), s.message, **change)
+
+
+def label(**change):
+    def act(s, db):
+        key = uuid4()
+        values = dict(
+            moment=s.reported,
+            kind="area",
+            value_code="Social",
+            abstained=False,
+            model_version=None,
+            prompt_version=None,
+            codebook_version=1,
+            version=1,
+            parent_override=False,
+            slot_no=0,
+        )
+        s.add(db, "derived_label", id=key, **(values | change))
+        s.link(db, key, s.reported)
+
+    return act
+
+
+def corrected_free_text(s, db):
+    field(
+        s,
+        db,
+        s.reported,
+        s.reported_from,
+        field_code="antecedent",
+        state="corrected",
+        value_code="home",
+        span_start=None,
+        span_end=None,
+        source="parent",
+    )
+
+
+def household_value_that_is_not_a_code(s, db):
+    s.add(
+        db,
+        "household_fact",
+        id=uuid4(),
+        kind="other_caregivers",
+        value_codes=["Has Space"],
+        reporter=s.caregiver,
+        confirmed_at=NOW,
+        version=1,
+    )
+
+
+def which_child_that_names_one(s, db):
+    ask(s, db, uuid4(), kind="which_child", question_version=None)
+
+
+@pytest.mark.parametrize(
+    ("table", "rule", "act"),
+    [
+        ("stated_fact", "stated_fact_child_check", stated(child=None)),
+        ("stated_fact", "stated_fact_content_check", stated(value_code=None)),
+        ("stated_fact", "stated_fact_value_check", stated(value_code="declined")),
+        ("stated_fact", "stated_fact_source_check", stated(source="neighbour")),
+        ("stated_fact", "stated_fact_topic_check", stated(fact=None, fact_revision=None)),
+        ("stated_fact", "stated_fact_span_check", stated(span_start=1, span_end=1)),
+        ("derived_label", "derived_label_provenance_check", label(kind="event_type")),
+        (
+            "derived_label",
+            "derived_label_abstained_slot_check",
+            label(kind="intent", value_code=None, abstained=True, slot_no=1),
+        ),
+        ("derived_label", "derived_label_slot_no_check", label(slot_no=-1)),
+        ("extracted_field", "extracted_field_corrected_check", corrected_free_text),
+        (
+            "household_fact",
+            "household_fact_value_codes_check",
+            household_value_that_is_not_a_code,
+        ),
+        ("prompt", "prompt_which_child_check", which_child_that_names_one),
+    ],
+)
+def test_T7_each_table_rule_is_what_stops_it(table, rule, act):
+    s = asked()
+    with scoped(APP, s.family) as db:
+        s.reported, s.reported_from = reported(s, db, source="parent", label="parent_noticed")
+    removal = sql.SQL("ALTER TABLE family.{} DROP CONSTRAINT {}").format(
+        sql.Identifier(table), sql.Identifier(rule)
+    )
+    with without_the_guard() as db:
+        refused_then_let_through(db, APP, s, lambda db: act(s, db), removal, reason=rule)
+
+
+@pytest.mark.parametrize(
+    ("reason_code", "rule"),
+    [(None, "stated_fact_ended_check"), ("because", "stated_fact_reason_check")],
+)
+def test_T7_an_ended_fact_says_why_from_the_closed_list(reason_code, rule):
+    s, key = asked(), uuid4()
+    with scoped(APP, s.family) as db:
+        s.add_stated(db, key, s.message)
+    with without_the_guard() as db:
+        refused_then_let_through(
+            db,
+            APP,
+            s,
+            lambda db: db.execute(END_FACT, (NOW, reason_code, 2, key)),
+            sql.SQL("ALTER TABLE family.stated_fact DROP CONSTRAINT {}").format(
+                sql.Identifier(rule)
+            ),
+            reason=rule,
+        )
+
+
+def test_T7_the_column_grant_is_what_keeps_a_stated_facts_source():
+    s, key = asked(), uuid4()
+    with scoped(APP, s.family) as db:
+        s.add_stated(db, key, s.message, source="someone_else")
+    with without_the_guard() as db:
+        refused_then_let_through(
+            db,
+            APP,
+            s,
+            lambda db: db.execute(
+                "UPDATE family.stated_fact SET source='parent',invalidated_at=%s,"
+                "reason_code='replaced',version=2 WHERE id=%s",
+                (NOW, key),
+            ),
+            "GRANT UPDATE (source) ON family.stated_fact TO app_runtime",
+            error=DENIED,
+        )
+
+
+def test_T7_the_column_grant_is_what_keeps_who_reported_a_field():
+    s = asked()
+    with scoped(APP, s.family) as db:
+        reported(s, db)
+    with without_the_guard() as db:
+        refused_then_let_through(
+            db,
+            APP,
+            s,
+            lambda db: db.execute("UPDATE family.extracted_field SET source='parent'"),
+            "GRANT UPDATE (source) ON family.extracted_field TO app_runtime",
+            error=DENIED,
+        )
+
+
+def test_T7_ending_once_is_what_stops_a_second_ending():
+    s, key = asked(), uuid4()
+    with scoped(APP, s.family) as db:
+        s.add_stated(db, key, s.message)
+        db.execute(END_FACT, (NOW, "replaced", 2, key))
+    with without_the_guard() as db:
+        acting(db, APP, s.family)
+        with rejected(db, CHECK, reason="stated_update"):
+            db.execute(END_FACT, (NOW, "closed", 3, key))
+        db.execute("RESET ROLE")
+        replace_in(db, "family.stated_scope()", "OLD.invalidated_at IS NOT NULL OR", "")
+        acting(db, APP, s.family)
+        db.execute(END_FACT, (NOW, "closed", 3, key))
+
+
+SCRUB_ONLY = """NEW.fact IS NOT NULL OR NEW.fact_revision IS NOT NULL OR NEW.value_code IS NOT NULL
+                   OR NEW.span_start IS NOT NULL OR NEW.span_end IS NOT NULL OR NEW.child IS NOT NULL
+                   OR NEW.concern OR OLD.valid_until > now()"""  # noqa: E501
+
+
+def test_T7_the_workers_limit_is_what_stops_it_rewriting_an_ended_fact(monkeypatch):
+    monkeypatch.setattr(t2_support, "END", NOW + timedelta(hours=1))
+    s, key = asked(), uuid4()
+    with scoped(APP, s.family) as db:
+        s.add_stated(db, key, s.message, valid_until=t2_support.END)
+        db.execute(END_FACT, (NOW, "replaced", 2, key))
+    job = queue(s, "expiry", s.message)
+    change = "UPDATE family.stated_fact SET value_code='no' WHERE id=%s"
+    with without_the_guard() as db:
+        acting(db, WORKER, s.family)
+        claim(db, job)
+        s.add(db, "job_effect", job=job, effect_key=uuid4(), applied_at=NOW)
+        with rejected(db, CHECK, reason="worker_target"):
+            db.execute(change, (key,))
+        db.execute("RESET ROLE")
+        replace_in(db, "family.worker_write()", SCRUB_ONLY, "false")
+        acting(db, WORKER, s.family)
+        assert db.execute(change, (key,)).rowcount == 1
+
+
+# --- Two sessions at once -----------------------------------------------------------
+
+
+def corrected_message(s):
+    with scoped(APP, s.family) as db:
+        db.execute("UPDATE family.message SET text='changed',version=2 WHERE id=%s", (s.message,))
+
+
+@pytest.mark.parametrize(
+    ("act", "reason"),
+    [
+        (deletion_request, "job_message_deleted"),
+        (lambda s: tombstone(s, s.message, "message"), "job_message_deleted"),
+        (storage_off, "job_message_consent"),
+        (corrected_message, "job_message_lease"),
+    ],
+    ids=["deletion_requested", "message_deleted", "saving_off", "message_corrected"],
+)
+def test_T7_what_another_session_commits_stops_the_very_next_read(act, reason):
+    s = readable()
+    job = queue(s, "rebuild", s.message)
+    with scoped(WORKER, s.family) as db:
+        token = claim(db, job)
+    with scoped(WORKER, s.family) as db:
+        bind(db, job, token)
+        assert read(db)
+        act(s)
+        with rejected(db, CHECK, reason=reason):
+            read(db)
+
+
+def test_T7_an_incident_is_not_closed_while_a_fact_is_being_recorded_on_it():
+    s = asked()
+    with scoped(APP, s.family) as db:
+        s.add_stated(db, uuid4(), s.message)
+        with scoped(APP, s.family) as other:
+            other.execute("SET LOCAL lock_timeout='500ms'")
+            with rejected(other, psycopg.errors.LockNotAvailable):
+                other.execute(
+                    "UPDATE family.incident SET closed_at=%s,version=2 WHERE id=%s",
+                    (NOW, s.incident),
+                )
+
+
 # --- Upgrading a database that already holds families -------------------------------
 
 
