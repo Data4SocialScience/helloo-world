@@ -32,6 +32,8 @@ _V2_TASKS = frozenset({Task.CLASSIFY_INTENT, Task.EXTRACT_MOMENT, Task.PROPOSE_T
 
 
 def _latest_version(task: Task) -> str:
+    if task is Task.EXTRACT_MOMENT:
+        return "v003"
     return "v002" if task in _V2_TASKS else "v001"
 
 
@@ -76,6 +78,7 @@ def test_T5_08_manifest_lists_every_prompt_file_with_its_hash() -> None:
     expected_files = {f"{task.value}/v001.md" for task in Task} | {
         f"{task.value}/v002.md" for task in _V2_TASKS
     }
+    expected_files |= {"extract_moment/v003.md"}
     assert set(files) == on_disk == expected_files
     for name, digest in files.items():
         assert _sha(DEFAULT_PROMPTS_DIR / name) == digest, name
