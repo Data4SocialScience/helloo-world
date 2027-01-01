@@ -211,11 +211,11 @@ def _service(fake: FakeLLM, standing: str | None) -> UnderstandingService:
 def _turn(message: str, selected: Any, memory: Any, **kwargs: Any) -> TurnUnderstandingInput:
     if "previous_words_at" in _fields(TurnUnderstandingInput):
         kwargs.setdefault("previous_words_at", EARLIER)
+    kwargs.setdefault("received_at", NOW)
     return TurnUnderstandingInput(
         conversation_id=CONVERSATION_ID,
         incident_id=INCIDENT_ID,
         reporter_id=REPORTER_ID,
-        received_at=NOW,
         today=TODAY,
         message=message,
         children=CHILDREN,

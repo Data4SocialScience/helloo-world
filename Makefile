@@ -159,7 +159,7 @@ check-safety-mutex:
 
 ci-backend: check-safety-mutex check-spec lint typecheck check-contract test check-prod-build
 
-## CI's web job installs Node from web/.nvmrc, runs `make web-setup`, then
-## this target.
+## The Actions job supplies a running, version-matched Playwright server.
+## Other callers still install local browsers before running the same suite.
 ci-web: web-lint web-typecheck web-api-types-check web-test web-build \
-        web-browsers web-browser-test
+        $(if $(PW_TEST_CONNECT_WS_ENDPOINT),,web-browsers) web-browser-test

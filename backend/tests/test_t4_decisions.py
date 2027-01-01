@@ -134,3 +134,32 @@ def test_F07_AC21_missing_metadata_and_committed_decisions(monkeypatch):
             copy_from=expected(author.get("/api/admin/cards/" + str(versions[2])).json()),
         )
         assert author.post("/api/admin/cards", json=copy).status_code == 422
+
+
+@pytest.mark.parametrize("action,required", [("approve", "in_review"), ("publish", "approved")])
+@pytest.mark.parametrize("reason", ["unresolved_hold", "rights_blocked"])
+@pytest.mark.parametrize("eligible", [False, True])
+def test_F07_AC21_hold_is_actionable_only_in_the_required_state(
+    monkeypatch, action, required, reason, eligible
+):
+    db = MagicMock()
+    vid = uuid4()
+    summary = guard(vid)
+    if eligible:
+        summary["state"] = required
+    blocks = [dict(action=action, code=reason, hold_id=str(uuid4()))]
+    if eligible:
+        blocks.insert(0, dict(action=action, code=reason))
+    monkeypatch.setattr(
+        cards, "detail", lambda *_: dict(summary=summary, actions=[], blocks=blocks)
+    )
+    move = dict(action=action, expected=summary)
+    if action == "approve":
+        move["review_date"] = "2099-01-01"
+    with pytest.raises(ApiError) as refused:
+        cards.transition(db, dict(roles=["clinical_reviewer", "publisher"]), vid, move, None)
+    assert refused.value.status == 422
+    assert refused.value.body["issues"] == [
+        dict(code=reason if eligible else "wrong_state", pointer="/action")
+    ]
+    db.execute.assert_not_called()

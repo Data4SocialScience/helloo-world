@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Parvarish API
-  version: 0.3.0
+  version: 0.4.0
   description: >-
     The API contract, written before each task's code (AGENTS.md section 5).
     T1 defined liveness (now GET /api/health). T3 adds sign-in identity, consent, the storage
@@ -40,6 +40,13 @@ info:
     Supabase's (this device by default; all devices from Settings). Access
     tokens last 15 minutes (decision A), so a copied token can work for up to
     15 minutes after sign-out.
+
+
+    Talk (T9 with T6). One operation sends a message and receives the safety or
+    the ordinary answer; one reads the conversation back. No other operation
+    accepts a parent's words for Talk. Wording a parent reads about safety,
+    failures and refusals is written by the clinical reviewer and sent by the
+    server; no answer states a tier, a rule, an intent or what was detected.
 
 
     All operations are under /api. T3 PR 2 moved liveness from GET /health to
@@ -427,6 +434,137 @@ paths:
                 $ref: '#/components/schemas/ChildConflict'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /api/messages:
+    post:
+      operationId: sendMessage
+      x-status: planned
+      x-task: T6 slice 1 (safety answers), then T9 (ordinary answers)
+      x-max-body-bytes: 65536
+      summary: Send one message in Talk and receive its one answer
+      description: >-
+        Order, never changed: transport size cap, sign-in checked from cached
+        keys, deterministic safety rules, then input validation, rate limit,
+        consent and everything else (SR-17). A rule hit is answered with the
+        reviewed safety response before any of the later checks can reject
+        the message, so `text` limits below apply only to a message that no
+        rule matched. A routine answer is sent only after the input safety
+        assessment and the output check both passed, its records are saved,
+        and no later safety concern exists (SR-02, SR-09).
+
+
+        Largest body (`P_MAX_BODY_BYTES`): 65536 bytes. A larger body is
+        refused with 413 before it is read further or checked by any rule.
+        The value is chosen so that every message of 4000 characters fits
+        however a client encodes it (at most 48000 bytes, when every
+        character is written as two JSON escapes), and so that a longer
+        message, for example in Urdu at about two bytes a letter, still
+        reaches the safety rules instead of being refused unread.
+
+
+        `client_message_id` is made once for each message the parent writes
+        and reused by every retry. The safety rules run first on every
+        request: a new rule hit gets help at once, even with an id used
+        before, one message and one reply existing at most. Only a message
+        that matched no rule gets 409 `id_reused` for changed text. Otherwise
+        the same id returns the same answer and creates nothing new (SR-10),
+        after the same serving check and safety gate as a fresh one: an answer
+        written before a later safety concern is history, never current. An
+        answer to a question is typed as an ordinary message.
+        A tapped answer is not part of this version: storing one needs a
+        database change.
+
+
+        Every response is `Cache-Control: private, no-store`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MessageInput'
+      responses:
+        '200':
+          description: >-
+            The safety response, or the ordinary answer. `kind` tells them
+            apart.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: private, no-store
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/SafetyReply'
+                  - $ref: '#/components/schemas/RoutineReply'
+        '400':
+          $ref: '#/components/responses/MessageProblem'
+        '401':
+          $ref: '#/components/responses/MessageProblem'
+        '403':
+          $ref: '#/components/responses/MessageProblem'
+        '404':
+          $ref: '#/components/responses/MessageProblem'
+        '409':
+          $ref: '#/components/responses/MessageProblem'
+        '413':
+          $ref: '#/components/responses/MessageProblem'
+        '429':
+          $ref: '#/components/responses/MessageProblem'
+        '503':
+          $ref: '#/components/responses/MessageProblem'
+  /api/conversation:
+    get:
+      operationId: getConversation
+      x-status: planned
+      x-task: T9
+      summary: Read the latest conversation, to show it again
+      description: >-
+        The family's latest conversation, or an empty one. Turns are in the
+        order sent; `cursor` reads earlier ones. A reply already delivered is
+        returned as history, with `label` saying whether it still holds. A
+        reply whose delivery was never confirmed is delivered as current on
+        its first read: the same serving check and safety gate as a fresh
+        answer (SR-09 G2, G7). With `client_message_id`, `save_observation`
+        says whether that message's answer was saved, for a safety response
+        that reported `unconfirmed` (SR-04). Talk is paused while saving is
+        off: 403 `storage_off`.
+
+
+        Every response is `Cache-Control: private, no-store`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Cursor'
+        - name: client_message_id
+          in: query
+          required: false
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The conversation.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: private, no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Conversation'
+        '400':
+          $ref: '#/components/responses/MessageProblem'
+        '401':
+          $ref: '#/components/responses/MessageProblem'
+        '403':
+          $ref: '#/components/responses/MessageProblem'
+        '503':
+          $ref: '#/components/responses/MessageProblem'
   /api/admin/session:
     get:
       operationId: getStaffSession
@@ -444,8 +582,6 @@ paths:
   /api/admin/cards:
     get:
       operationId: listCards
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: List the newest matching version per card with separate latest, published and serving references
       parameters:
@@ -469,8 +605,6 @@ paths:
         '503': { $ref: '#/components/responses/StaffUnavailable' }
     post:
       operationId: createCard
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Author creates a Draft or copies a published version into a new Draft
       requestBody:
@@ -495,8 +629,6 @@ paths:
   /api/admin/cards/{version_id}:
     get:
       operationId: getCardVersion
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Read a version with evidence, blockers and decision history
       parameters:
@@ -507,14 +639,14 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CardDetail' }
+        '400': { $ref: '#/components/responses/InvalidInput' }
         '401': { $ref: '#/components/responses/NotSignedIn' }
         '403': { $ref: '#/components/responses/StaffDenied' }
         '404': { $ref: '#/components/responses/StaffMissing' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '503': { $ref: '#/components/responses/StaffUnavailable' }
     put:
       operationId: saveCardDraft
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Author replaces the editable Draft fields at the expected revision
       parameters:
@@ -541,8 +673,6 @@ paths:
   /api/admin/cards/{version_id}/transition:
     post:
       operationId: transitionCard
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Apply one permitted lifecycle or clinical decision to this exact version
       parameters:
@@ -569,8 +699,6 @@ paths:
   /api/admin/assets:
     get:
       operationId: listReviewAssets
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Find versioned questions, templates, contacts, bundle entries and rules
       parameters:
@@ -589,8 +717,6 @@ paths:
         '503': { $ref: '#/components/responses/StaffUnavailable' }
     post:
       operationId: createReviewAsset
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Author creates an unapproved asset version without changing its predecessor
       requestBody:
@@ -615,8 +741,6 @@ paths:
   /api/admin/assets/{version_id}:
     get:
       operationId: getReviewAsset
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Inspect the exact asset, approval requirements and dependent versions
       parameters:
@@ -627,14 +751,14 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ReviewDetail' }
+        '400': { $ref: '#/components/responses/InvalidInput' }
         '401': { $ref: '#/components/responses/NotSignedIn' }
         '403': { $ref: '#/components/responses/StaffDenied' }
         '404': { $ref: '#/components/responses/StaffMissing' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '503': { $ref: '#/components/responses/StaffUnavailable' }
     put:
       operationId: saveReviewDraft
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Author replaces an editable asset draft before submission
       parameters:
@@ -661,8 +785,6 @@ paths:
   /api/admin/assets/{version_id}/transition:
     post:
       operationId: transitionReviewAsset
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Submit, request changes, return or approve for the next release
       parameters:
@@ -760,8 +882,6 @@ paths:
   /api/admin/draft-access:
     get:
       operationId: getDraftAccess
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Publisher reads current global and exact-version exception settings
       parameters:
@@ -779,8 +899,6 @@ paths:
         '503': { $ref: '#/components/responses/StaffUnavailable' }
     post:
       operationId: changeDraftAccess
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Publisher appends one setting decision with a reason
       requestBody:
@@ -805,8 +923,6 @@ paths:
   /api/admin/catalog:
     get:
       operationId: listAuthorCatalog
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Author selects a registered key or an existing immutable dependency
       parameters:
@@ -828,8 +944,6 @@ paths:
   /api/admin/sources/{source_version_id}/uses:
     get:
       operationId: getSourceUses
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Author inspects current rights and affected card versions, including situation evidence
       parameters:
@@ -877,8 +991,6 @@ paths:
   /api/admin/sources/{source_version_id}/restrictions:
     post:
       operationId: restrictSource
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Author immediately restricts this exact source for all uses with a recorded reason
       parameters:
@@ -905,8 +1017,6 @@ paths:
   /api/admin/creations/{request_id}:
     get:
       operationId: getCreation
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Author recovers their own card or shared material creation by request ID
       parameters:
@@ -983,6 +1093,23 @@ components:
         minLength: 1
         maxLength: 200
   responses:
+    MessageProblem:
+      description: >-
+        A refusal or a failure of Talk. `message` is the whole reviewed
+        wording for this outcome, the safety line included, and may hold
+        line breaks. The client shows it unchanged, whatever the status, and
+        never replaces it with its own words. Only when no body of this shape
+        arrives (no connection, or a proxy's page) does it show its bundled
+        offline lines. The input is never echoed.
+      headers:
+        Cache-Control:
+          schema:
+            type: string
+            const: private, no-store
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/MessageError'
     Healthy:
       description: The process completed start-up and is serving.
       headers:
@@ -1234,8 +1361,13 @@ components:
             birth_year_max:
               type: integer
         family_safety_mark:
-          type: 'null'
-          description: Reserved for T6 (CR-30). Always null in T3.
+          oneOf:
+            - $ref: '#/components/schemas/SafetyMark'
+            - type: 'null'
+          description: >-
+            Null when the family cannot be established. Unknown is never a
+            clearance: a client keeps its highest mark when it receives null
+            (CR-30).
     AccountCreate:
       type: object
       additionalProperties: false
@@ -2249,3 +2381,400 @@ components:
         rights_register: { $ref: '#/components/schemas/ExternalDocument' }
         inventory: { type: array, items: { $ref: '#/components/schemas/InventoryRow' } }
         bindings: { type: array, items: { $ref: '#/components/schemas/QuestionBinding' } }
+    MessageInput:
+      type: object
+      additionalProperties: false
+      required: [client_message_id, text]
+      properties:
+        client_message_id: { type: string, format: uuid }
+        conversation_id:
+          type: string
+          format: uuid
+          description: Absent starts a new conversation.
+        child_id:
+          type: string
+          format: uuid
+          description: >-
+            The child the parent chose. Never required: a message is never held
+            back for a missing choice, because it must reach the safety check.
+        text:
+          type: string
+          minLength: 1
+          maxLength: 4000
+          description: Counted in Unicode code points; in JavaScript, `[...text].length`.
+    MessageError:
+      type: object
+      additionalProperties: false
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum:
+            - invalid_input
+            - not_signed_in
+            - sign_in_unavailable
+            - not_allowed
+            - not_found
+            - in_progress
+            - id_reused
+            - rate_limited
+            - model_unavailable
+            - search_unavailable
+            - storage_unavailable
+        message:
+          type: string
+          minLength: 1
+        retry_after:
+          type: integer
+          minimum: 1
+        reason:
+          type: string
+          enum:
+            - same_message
+            - other_message
+            - superseded
+            - superseded_by_safety
+            - session_expired
+            - sign_in_method_not_allowed
+            - use_email_code
+            - account_required
+            - consent_required
+            - storage_off
+        family_safety_mark:
+          $ref: '#/components/schemas/SafetyMark'
+      description: >-
+        `not_allowed` with no reason is the refusal for a reserved staff
+        sign-in.
+      allOf:
+        - if: { properties: { code: { const: in_progress } } }
+          then:
+            required: [reason]
+            properties:
+              reason: { enum: [same_message, other_message, superseded] }
+        - if: { properties: { code: { const: not_signed_in } } }
+          then:
+            properties:
+              reason: { enum: [session_expired, sign_in_method_not_allowed, use_email_code] }
+        - if: { properties: { code: { const: not_allowed } } }
+          then:
+            properties:
+              reason: { enum: [account_required, consent_required, storage_off] }
+        - if:
+            properties:
+              code: { enum: [model_unavailable, search_unavailable, storage_unavailable] }
+          then:
+            properties:
+              reason: { const: superseded_by_safety }
+        - if:
+            properties:
+              code: { enum: [invalid_input, sign_in_unavailable, not_found, id_reused, rate_limited] }
+          then:
+            properties:
+              reason: false
+    SafetyMark:
+      type: object
+      additionalProperties: false
+      required: [boot, epoch]
+      description: >-
+        The order of safety detections. Compare as a pair of whole numbers,
+        `boot` first. Strings keep 64-bit precision. A verified family with no
+        detection has `boot` "0" and `epoch` "0"; every detection has both
+        above zero. A restart keeps the highest mark detected; only a
+        detection raises it, so a restart alone never folds an earlier answer.
+      properties:
+        boot: { type: string, pattern: '^(0|[1-9][0-9]*)$' }
+        epoch: { type: string, pattern: '^(0|[1-9][0-9]*)$' }
+      if: { properties: { boot: { const: '0' } } }
+      then: { properties: { epoch: { const: '0' } } }
+      else: { properties: { epoch: { pattern: '^[1-9][0-9]*$' } } }
+    Contact:
+      type: object
+      additionalProperties: false
+      required: [name]
+      description: >-
+        A verified contact for the parent's declared country, rechecked for
+        country, expiry and approval every time it is shown. Help for a family
+        that cannot be identified has no contacts at all, since no country can
+        be verified.
+      properties:
+        name: { type: string, minLength: 1 }
+        number:
+          type: string
+          minLength: 1
+          description: Present only where a callable number was verified.
+    SafetyStep:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [type]
+          properties:
+            type: { type: string, const: none }
+        - type: object
+          additionalProperties: false
+          required: [type, prompt_id, question_version, text, options, allow_skip]
+          properties:
+            type: { type: string, const: question }
+            prompt_id: { type: string, format: uuid }
+            question_version: { type: string, format: uuid }
+            text: { type: string, minLength: 1 }
+            allow_skip: { type: boolean, const: false }
+            options:
+              type: array
+              maxItems: 0
+              description: Empty until a tapped answer can be sent. The parent types.
+              items:
+                $ref: '#/components/schemas/QuestionOption'
+        - type: object
+          additionalProperties: false
+          required: [type, purpose, text, allow_skip]
+          properties:
+            type: { type: string, const: question }
+            purpose: { type: string, const: country }
+            text: { type: string, minLength: 1 }
+            allow_skip:
+              type: boolean
+              const: true
+              description: >-
+                Skip closes the question on the device and sends nothing. The
+                question is asked once in a conversation, also after reopening.
+    QuestionOption:
+      type: object
+      additionalProperties: false
+      required: [option_code, label]
+      properties:
+        option_code: { type: string, pattern: '^[a-zA-Z0-9_]+$' }
+        label: { type: string, minLength: 1 }
+    SafetyReply:
+      type: object
+      additionalProperties: false
+      required: [kind, blocks, cards, next_step, save_status]
+      properties:
+        kind: { type: string, const: safety }
+        blocks:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [type, source, text]
+            properties:
+              type: { type: string, const: notice }
+              source: { type: string, const: locked }
+              text: { type: string, minLength: 1 }
+        cards: { type: array, maxItems: 0, items: { $ref: '#/components/schemas/ReplyCard' } }
+        contacts:
+          type: array
+          items:
+            $ref: '#/components/schemas/Contact'
+        next_step:
+          $ref: '#/components/schemas/SafetyStep'
+        save_status:
+          type: string
+          enum: [saved, not_requested, failed, unconfirmed]
+          description: >-
+            `not_requested`: saving is known to be off. `failed`: not saved,
+            including when it cannot be established whether saving is allowed.
+            `unconfirmed`: saving is allowed and was asked for, and its result
+            is not known yet. `saved`: the message and reply are committed.
+        family_safety_mark:
+          $ref: '#/components/schemas/SafetyMark'
+        conversation_id: { type: string, format: uuid }
+        reply_id: { type: string, format: uuid }
+      allOf:
+        - if:
+            not: { required: [family_safety_mark] }
+          then:
+            properties:
+              save_status: { const: failed }
+              next_step: { properties: { type: { const: none } } }
+              conversation_id: false
+              reply_id: false
+              contacts: false
+        - if:
+            properties: { save_status: { const: saved } }
+          then:
+            required: [reply_id, conversation_id, family_safety_mark]
+    ReplyBlock:
+      type: object
+      additionalProperties: false
+      required: [type, source, text, claim_ids]
+      properties:
+        type:
+          type: string
+          enum:
+            - acknowledgement
+            - explanation
+            - wording
+            - action
+            - caution
+            - exclusion
+            - uncertainty
+            - disclosure
+            - question
+            - notice
+        source:
+          type: string
+          enum: [locked, adapted, wrapper]
+          description: Never shown to the parent.
+        text: { type: string, minLength: 1 }
+        claim_ids: { type: array, items: { type: string, format: uuid } }
+    ReplyCard:
+      type: object
+      additionalProperties: false
+      required: [version_id, content_class]
+      properties:
+        version_id: { type: string, format: uuid }
+        content_class: { type: integer, minimum: 1 }
+    ReplyStep:
+      description: >-
+        At most one next step (SR-01). Offering to try a step arrives with
+        plans (T10).
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [type]
+          properties:
+            type: { type: string, const: none }
+        - type: object
+          additionalProperties: false
+          required: [type, purpose, text]
+          description: >-
+            Which child. The client offers the family's children; choosing one
+            sends the same words again, as a new message with `child_id`.
+          properties:
+            type: { type: string, const: question }
+            purpose: { type: string, const: which_child }
+            text: { type: string, minLength: 1 }
+        - type: object
+          additionalProperties: false
+          required: [type, purpose, text]
+          properties:
+            type: { type: string, const: question }
+            purpose: { type: string, const: add_child }
+            text: { type: string, minLength: 1 }
+        - type: object
+          additionalProperties: false
+          required: [type, purpose, prompt_id, question_version, text, options]
+          description: One reviewed question about a fact. The parent types the answer.
+          properties:
+            type: { type: string, const: question }
+            purpose: { type: string, const: fact }
+            prompt_id: { type: string, format: uuid }
+            question_version: { type: string, format: uuid }
+            text: { type: string, minLength: 1 }
+            options:
+              type: array
+              maxItems: 0
+              description: Empty until a tapped answer or Skip can be sent.
+              items:
+                $ref: '#/components/schemas/QuestionOption'
+    RoutineReply:
+      type: object
+      additionalProperties: false
+      required:
+        - kind
+        - reply_id
+        - conversation_id
+        - client_message_id
+        - child_id
+        - blocks
+        - cards
+        - next_step
+        - save_status
+        - label
+        - withdrawn
+        - family_safety_mark
+        - gated_at
+      properties:
+        kind: { type: string, enum: [guidance, clarify, acknowledge, fallback] }
+        reply_id: { type: string, format: uuid }
+        conversation_id: { type: string, format: uuid }
+        client_message_id: { type: string, format: uuid }
+        child_id:
+          type: [string, 'null']
+          format: uuid
+          description: The child this was answered for. Null before one is known.
+        blocks:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/ReplyBlock'
+        cards:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReplyCard'
+        next_step:
+          $ref: '#/components/schemas/ReplyStep'
+        save_status:
+          type: string
+          const: saved
+          description: An ordinary answer is sent only once it is saved.
+        label:
+          type: string
+          enum: [current, withdrawn, being_reviewed, did_not_help, no_longer_fits, superseded]
+          description: >-
+            Anything but `current` is history: the client folds its advice and
+            offers to ask again.
+        withdrawn:
+          type: boolean
+          description: A card behind it has been withdrawn (CR-21).
+        family_safety_mark:
+          $ref: '#/components/schemas/SafetyMark'
+        gated_at:
+          $ref: '#/components/schemas/SafetyMark'
+          description: >-
+            The family's latest safety detection when this answer passed the
+            gate. A client that has seen a higher `family_safety_mark` shows it
+            only as written before a later message (CR-28).
+      allOf:
+        - if: { properties: { withdrawn: { const: true } } }
+          then: { properties: { label: { const: withdrawn } } }
+        - if: { properties: { kind: { enum: [clarify, acknowledge, fallback] } } }
+          then: { properties: { cards: { maxItems: 0 } } }
+    SaveObservation:
+      type: object
+      additionalProperties: false
+      required: [client_message_id, save_status, family_safety_mark]
+      properties:
+        client_message_id: { type: string, format: uuid }
+        save_status: { type: string, enum: [saved, failed, unconfirmed] }
+        family_safety_mark: { $ref: '#/components/schemas/SafetyMark' }
+    ConversationTurn:
+      type: object
+      additionalProperties: false
+      required: [client_message_id, received_at, text, child_id, state, delivered_at, reply]
+      properties:
+        client_message_id: { type: string, format: uuid }
+        received_at: { type: string, format: date-time }
+        text:
+          type: [string, 'null']
+          description: Null once the words are no longer kept.
+        child_id: { type: [string, 'null'], format: uuid }
+        state:
+          type: string
+          enum: [answering, not_answered, answered]
+        delivered_at:
+          type: [string, 'null']
+          format: date-time
+          description: >-
+            When the answer is known to have reached a device. Null means show
+            it open: it may never have been seen.
+        reply:
+          oneOf:
+            - $ref: '#/components/schemas/RoutineReply'
+            - $ref: '#/components/schemas/SafetyReply'
+            - type: 'null'
+    Conversation:
+      type: object
+      additionalProperties: false
+      required: [conversation_id, turns, next_cursor, family_safety_mark]
+      properties:
+        conversation_id: { type: [string, 'null'], format: uuid }
+        turns:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/ConversationTurn'
+        next_cursor: { type: [string, 'null'] }
+        family_safety_mark: { $ref: '#/components/schemas/SafetyMark' }
+        save_observation: { $ref: '#/components/schemas/SaveObservation' }

@@ -718,10 +718,9 @@ def _no_longer_stands(
     condition: CardConditionSpec,
     latest_words_at: datetime,
 ) -> bool:
-    if state.requires_confirmation:
+    # Only an answer opens: household or profile information never does.
+    if state.requires_confirmation or not state.is_answered_question:
         return True
-    if not state.is_answered_question:
-        return False
     # An unknown version, or an unknown time, never opens a card.
     if condition.question_version_id is None:
         return True

@@ -1,0 +1,246 @@
+"""The records port against the database: admission of a message (SR-17 A7
+and A8), the one commit (F02-S12) and reads for a retry. Each call is one
+family-scoped transaction. Checks another module owns arrive as functions and
+run inside that transaction."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any, cast
+from uuid import UUID, uuid4
+
+import psycopg
+
+from app.records import (
+    FamilyTransaction,
+    Role,
+    family_transaction,
+    messages,
+    replies,
+    slots,
+)
+from app.talk.ports import (
+    Admitted,
+    Block,
+    Busy,
+    Changed,
+    Checked,
+    Commitment,
+    Committed,
+    Gone,
+    Kind,
+    LeaseLost,
+    Opened,
+    Opening,
+    Paused,
+    Removed,
+    Reused,
+    SafetyMoved,
+    Stored,
+    StoredSafety,
+    Turn,
+)
+from app.talk.turn import BUSY_RETRY_S
+
+
+@dataclass(frozen=True)
+class Checks:
+    """What other modules decide inside T9's transactions."""
+
+    # Consent and saving (T3 wording and agreements): a refusal reason, or None.
+    refusal: Callable[[FamilyTransaction], str | None]
+    # Safety (T6): the conversation's state version now, and whether it is still
+    # the one read, holding it until commit (SR-09 G5).
+    safety_version: Callable[[FamilyTransaction, UUID], int]
+    safety_unmoved: Callable[[FamilyTransaction, UUID, int], bool]
+    # Guidance (T8): the cards and records the draft rests on still hold, under
+    # the content locks (SR-09 G1, G4).
+    still_current: Callable[[FamilyTransaction, Checked], bool]
+    # Understanding (T7): the moments this message records.
+    moments: Callable[[object], Sequence[replies.Moment]]
+    # Content: each card version's class, for showing a saved answer again.
+    card_class: Callable[[FamilyTransaction, UUID], int]
+
+
+@dataclass(frozen=True)
+class Store:
+    """`lease_s` is P_PROCESSING_LEASE_S, which start-up checks against the
+    reply deadline and the commit budget (SR-24). The two database limits end
+    a statement or a lock wait that would outlast its request."""
+
+    connect: Callable[[], AbstractContextManager[psycopg.Connection[Any]]]
+    checks: Checks
+    lease_s: float
+    retention: timedelta
+    statement_timeout_ms: int
+    lock_timeout_ms: int
+
+    def __post_init__(self) -> None:
+        if self.statement_timeout_ms <= 0 or self.lock_timeout_ms <= 0:
+            raise ValueError("invalid database limit")
+
+    async def open(self, turn: Turn, admitted: Admitted) -> Opening:
+        return await asyncio.to_thread(self._open, turn)
+
+    async def commit(
+        self,
+        turn: Turn,
+        opened: Opened,
+        checked: Checked,
+        understood: object,
+        admitted: Admitted,
+    ) -> Commitment:
+        return await asyncio.to_thread(self._commit, turn, opened, checked, understood, admitted)
+
+    async def release(self, turn: Turn, opened: Opened) -> None:
+        await asyncio.to_thread(self._in_family, turn, lambda tx: slots.release(tx, opened.lease))
+
+    async def mark_superseded(self, turn: Turn, reply_id: UUID) -> None:
+        await asyncio.to_thread(
+            self._in_family, turn, lambda tx: replies.mark_superseded(tx, reply_id)
+        )
+
+    async def mark_delivered(self, turn: Turn, reply_id: UUID) -> None:
+        await asyncio.to_thread(
+            self._in_family, turn, lambda tx: replies.mark_delivered(tx, reply_id)
+        )
+
+    def _in_family[T](self, turn: Turn, work: Callable[[FamilyTransaction], T]) -> T:
+        expires = datetime.now(UTC) + self.retention
+        with self.connect() as conn:
+            conn.execute(
+                "SELECT set_config('statement_timeout', %s, false),"
+                " set_config('lock_timeout', %s, false)",
+                (str(self.statement_timeout_ms), str(self.lock_timeout_ms)),
+            )
+            with family_transaction(conn, Role.APP, turn.family, expires) as tx:
+                return work(tx)
+
+    def _open(self, turn: Turn) -> Opening:
+        return self._in_family(turn, lambda tx: self._admit(tx, turn))
+
+    def _admit(self, tx: FamilyTransaction, turn: Turn) -> Opening:
+        if messages.deletion_requested(tx):
+            return Gone()
+        reason = self.checks.refusal(tx)
+        if reason is not None:
+            return Paused(cast(Any, reason))
+        consent = messages.current_consent(tx)
+        if consent is None:
+            return Paused("storage_off")
+        found = messages.find(tx, turn.message)
+        if found is not None:
+            answered = self._answered(tx, turn, found)
+            if answered is not None:
+                return answered
+        elif messages.deleted(tx, turn.message):
+            return Gone()
+        elif turn.conversation is not None and not messages.conversation_is_open(
+            tx, turn.conversation
+        ):
+            return Gone()
+        conversation = found.conversation if found else turn.conversation or uuid4()
+        taken = slots.take(tx, conversation, turn.message, self.lease_s)
+        if isinstance(taken, slots.Held):
+            return Busy(taken.client_message_id == turn.message, BUSY_RETRY_S)
+        # The first request may have finished while this one waited for the slot.
+        latest = messages.find(tx, turn.message)
+        if found is None and latest is not None:
+            slots.release(tx, taken.lease)
+            return self._answered(tx, turn, latest) or Busy(True, BUSY_RETRY_S)
+        if found is not None:
+            answered = self._answered(tx, turn, found)
+            if answered is not None:
+                slots.release(tx, taken.lease)
+                return answered
+        if found is None and turn.conversation is None:
+            messages.add_conversation(tx, conversation)
+        version = self.checks.safety_version(tx, conversation)
+        if found is None:
+            messages.add(
+                tx,
+                conversation=conversation,
+                client_message_id=turn.message,
+                text=turn.text,
+                consent=consent,
+                safety_version=version,
+                lease=taken.lease,
+                expires_at=datetime.now(UTC) + self.retention,
+            )
+        return Opened(conversation, taken.lease, version)
+
+    def _answered(
+        self, tx: FamilyTransaction, turn: Turn, found: messages.Message
+    ) -> Opening | None:
+        """What a message seen before gets without processing it again."""
+        if found.text_hash is None:
+            return Gone()  # its words expired, so it cannot be compared
+        if found.text_hash != messages.text_hash(turn.text):
+            return Reused()
+        reply = replies.read(tx, found.id)
+        if reply is None:
+            return None  # never answered: process it (again)
+        if reply.kind == "safety":
+            return StoredSafety(reply.id)
+        if reply.gated is None or not reply.parts:
+            return Gone()
+        return Stored(
+            turn.message,
+            reply.id,
+            found.conversation,
+            cast(Kind, reply.kind),
+            tuple(Block(p.kind, p.source, p.claim_ids, p.text) for p in reply.parts),
+            tuple((str(card), self.checks.card_class(tx, card)) for card in reply.cards),
+            None if reply.child is None else str(reply.child),
+            reply.gated,
+            reply.superseded,
+        )  # a saved question's step is derived when questions are served
+
+    def _commit(
+        self,
+        turn: Turn,
+        opened: Opened,
+        checked: Checked,
+        understood: object,
+        admitted: Admitted,
+    ) -> Commitment:
+        def work(tx: FamilyTransaction) -> Commitment:
+            # The lock order of SR-09: slot, conversation, message, records, content.
+            if not slots.fence(tx, opened.lease):
+                return LeaseLost()
+            if not self.checks.safety_unmoved(tx, opened.conversation_id, opened.safety_version):
+                return SafetyMoved()
+            message = messages.find(tx, turn.message, lock=True)
+            if message is None or messages.deletion_requested(tx):
+                return Removed()
+            if not self.checks.still_current(tx, checked):
+                return Changed()
+            draft = checked.draft
+            if turn.child is not None and draft.child not in (None, str(turn.child)):
+                return Changed()
+            child = None if draft.child is None else UUID(draft.child)
+            reply = replies.add(
+                tx,
+                message=message.id,
+                kind=draft.kind,
+                parts=[replies.Part(b.kind, b.source, b.claim_ids, b.text) for b in draft.blocks],
+                cards=[UUID(version) for version, _ in draft.cards],
+                child=child,
+                context=[(UUID(record), version) for record, version in draft.context],
+                gated=admitted.mark,
+                expires_at=datetime.now(UTC) + self.retention,
+            )
+            if child is not None:
+                for moment in self.checks.moments(understood):
+                    replies.add_moment(tx, message.id, child, moment)
+            slots.release(tx, opened.lease)
+            return Committed(turn.message, reply, opened.conversation_id, checked)
+
+        try:
+            return self._in_family(turn, work)
+        except replies.Stale:
+            return Changed()  # the transaction rolled back

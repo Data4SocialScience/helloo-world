@@ -8,16 +8,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api import create_app
-from app.content_admin.routes import register
 from tests.t2_support import connect
 from tests.test_t4_fixes import START, ready
 
 
 def staff_app(services=None):
-    # Activation in the default app must land with the reserved OpenAPI status edits.
-    app = create_app(services)
-    register(app)
-    return app
+    return create_app(services)
 
 
 def client(db, subject):
@@ -266,7 +262,7 @@ def test_F07_AC03_AC04_asset_registry_and_review():
         check_contract(author.get(base + "?kind=goal_template"), "ReviewList")
 
 
-def test_F07_AC01_staged_operations_match_contract_and_require_staff():
+def test_F07_AC01_served_operations_match_contract_and_require_staff():
     from fastapi.routing import APIRoute
 
     from tests.test_health_contract import _contract

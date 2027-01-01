@@ -197,6 +197,7 @@ def _tap_after_words(memory: IncidentFactMemory) -> IncidentFactMemory:
         open_prompt=_prompt(asked_at=NOW + timedelta(minutes=1)),
         tap=TapReply(PROMPT_ID, "opt_no"),
         previous_words_at=NOW,
+        received_at=NOW + timedelta(minutes=2),
     )
     assert result.prompt_resolution.status == "answered"
     return result.updated_incident_memory  # type: ignore[no-any-return]

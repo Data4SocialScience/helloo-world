@@ -574,6 +574,8 @@ def has_adjacent_place_negation(message: str, span: SpanRange) -> bool:
 
 _PRONOUNS_BEFORE = frozenset(
     {"he", "she", "they", "it", "him", "her", "them", "to", "a", "the", "be", "even", "ever", "at"}
+    # "never once seen him steal" denies the stealing.
+    | {"once", "see", "seen", "saw"}
 )
 _SAY_WORDS = frozenset({"say", "says", "said", "saying"})
 _STOP_WORDS = frozenset({"stop", "stops", "stopped", "stopping", "quit", "quits"})
@@ -740,6 +742,7 @@ def is_wished_for(message: str, span: SpanRange) -> bool:
 
 _DEGREE_WORDS = frozenset(
     "badly bad much too very serious seriously zyada ziada bohat bahut "
+    "really lot major deep slightly halki "
     "\u0632\u06cc\u0627\u062f\u06c1 \u0628\u06c1\u062a".split()
 )
 
@@ -753,14 +756,19 @@ def has_degree_word(message: str, span: SpanRange) -> bool:
 def mentions_sibling(message: str) -> bool:
     """A word for another child. Used only to ask which child was hurt."""
     tokens = _tokens(message)
-    return "little one" in " ".join(tokens) or any(tok in _SIBLING_WORDS for tok in tokens)
+    joined = " ".join(tokens)
+    return any(phrase in joined for phrase in _SIBLING_PHRASES) or any(
+        tok in _SIBLING_WORDS for tok in tokens
+    )
 
 
+_SIBLING_PHRASES = ("little one", "my kids", "the two of them")
 _SIBLING_WORDS = frozenset(
     """sister sisters brother brothers sibling siblings twin twins both bhai behen behan bahen bhen
     dono youngest younger eldest elder older baby chhota chhote chhoti chota chote bara bare bari
     \u0686\u06be\u0648\u0679\u0627 \u0686\u06be\u0648\u0679\u06d2 \u0686\u06be\u0648\u0679\u06cc
     \u0628\u0691\u0627 \u0628\u0691\u06d2 \u0628\u0691\u06cc
+    choti apa chhotu bhaiya cousin \u0622\u067e\u06cc
     \u0628\u06c1\u0646 \u0628\u06be\u0627\u0626\u06cc \u062f\u0648\u0646\u0648\u06ba""".split()
 )
 
