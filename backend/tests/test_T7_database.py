@@ -204,14 +204,16 @@ def test_T7_a_tap_is_kept_without_words_and_answers_its_own_question():
         # The fingerprint is set once: no other tap written over it, no early erasing.
         for other in (b"x" * 32, None):
             with rejected(db, CHECK, reason="message_tap_fingerprint"):
-                db.execute("UPDATE family.message SET text_hash=%s WHERE id=%s", (other, key))
+                db.execute(
+                    "UPDATE family.message SET text_hash=%s,version=2 WHERE id=%s", (other, key)
+                )
 
 
 def test_T7_a_taps_fingerprint_goes_when_words_would(monkeypatch):
     monkeypatch.setattr(t2_support, "END", NOW + timedelta(hours=1))
     s, key = asked(), uuid4()
     with scoped(APP, s.family) as db:
-        tap(s, db, key)
+        tap(s, db, key, received_at=NOW)
     job = queue(s, "expiry", key)
     with scoped(WORKER, s.family) as db:
         claim(db, job)
@@ -972,7 +974,7 @@ def without_either_rule_against_words(db):
 def erase_a_taps_fingerprint(s, db):
     key = uuid4()
     tap(s, db, key)
-    db.execute("UPDATE family.message SET text_hash=NULL WHERE id=%s", (key,))
+    db.execute("UPDATE family.message SET text_hash=NULL,version=2 WHERE id=%s", (key,))
 
 
 def tap_for_the_other_child(s, db):
