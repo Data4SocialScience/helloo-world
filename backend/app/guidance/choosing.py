@@ -102,7 +102,10 @@ class Chooser:
     event_codes: frozenset[str] = frozenset()
 
     def _pool(self, req: AnswerRequest, checking: bool = False) -> Pool | Unavailable:
-        scene = self.read(req.scope)
+        try:
+            scene = self.read(req.scope)
+        except SearchUnavailable:
+            return Unavailable("search_unavailable")
         if (
             scene.scope != req.scope
             or not scene.span.strip()
@@ -135,6 +138,8 @@ class Chooser:
                     "content_changed",
                     "unavailable",
                     "invalid_assembly",
+                    "invalid_snapshot",
+                    "unexpected_binding",
                     "invalid_registry",
                     "missing_general_caution",
                     "missing_disclosure",
@@ -176,7 +181,7 @@ class Chooser:
                 event=c.entry.event,
                 variant=c.entry.variant,
                 claims=[
-                    dict(id=b.claim, text=b.text, kind=b.kind)
+                    dict(id=b.claim if b.claim_ids else None, text=b.text, kind=b.kind)
                     for b in c.selection.snapshot.card.blocks
                 ],
             )
@@ -226,10 +231,9 @@ class Chooser:
             left = req.budget.time_left() - reserve
             if not isfinite(left) or left <= 0:
                 return Unavailable("ranking")
-            try:
-                async with asyncio.timeout(left):
-                    pool = await asyncio.to_thread(self._pool, req)
-            except SearchUnavailable:
+            async with asyncio.timeout(left):
+                pool = await asyncio.to_thread(self._pool, req)
+            if pool == Unavailable("search_unavailable"):
                 general = _draft(req, None, None, "search_unavailable")
                 return general if isinstance(general, Unavailable) else await verify(req, general)
             if isinstance(pool, Unavailable):
@@ -277,7 +281,9 @@ class Chooser:
             if isinstance(outcome, Draft):
                 async with asyncio.timeout(req.budget.time_left() - limits.commit_s):
                     fresh = await asyncio.to_thread(self._pool, req, True)
-                if isinstance(fresh, Unavailable) or not pool.still_fits(fresh, winner):
+                if isinstance(fresh, Unavailable):
+                    return fresh
+                if not pool.still_fits(fresh, winner):
                     return Unavailable("context_changed")
                 if req.budget.time_left() <= limits.commit_s:
                     return Unavailable("deadline")

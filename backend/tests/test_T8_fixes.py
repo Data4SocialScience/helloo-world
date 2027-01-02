@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 
 from app.guidance.choosing import Chooser
-from app.guidance.ports import ContentChanged
+from app.guidance.ports import CardUnreadable, ContentChanged
 from app.guidance.service import FirstAnswer, SafetyHandoff, Unavailable
 from app.guidance.talk import ReleaseState, TalkGuidance
 from app.llm.budget import ReplyBudget
@@ -63,7 +63,7 @@ def test_bad_neighbour(case, capsys):
             if case == "withdrawn" or (case == "late" and fake.requests):
                 raise ContentChanged
             if case == "unreadable":
-                raise RuntimeError("private")
+                raise CardUnreadable("private")
             if case == "malformed":
                 return replace(snap, card=replace(snap.card, blocks=()))
             if case == "concern":
@@ -138,6 +138,11 @@ def test_restart_and_notice():
     req = example()
     port, turn, _ = adapter(req, None)
     cards = (("v", 1),)
+    from app.guidance.talk import History
+
+    turn.message = req.scope.turn
+    history = History(req.scope, "v", False, False)
+    port = replace(port, resolve=lambda *_: ReleaseState(req.scope, None, req.reader, history))
 
     def label():
         return asyncio.run(port.label(cards, turn))

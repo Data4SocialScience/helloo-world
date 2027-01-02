@@ -269,8 +269,8 @@ def test_failure_and_version():
     for error in (ReaderFailure(), RuntimeError("private")):
         reader = Broken()
         reader.error = error
-        assert gate(reader).reason == "unavailable"
-    assert gate(None).reason == "unavailable"
+        assert gate(reader).reason == "dependency"
+    assert gate(None).reason == "dependency"
     assert prepare(request, "", card.digest, Reader()).reason == "invalid_request"
     assert "family" not in repr(snapshot)
 

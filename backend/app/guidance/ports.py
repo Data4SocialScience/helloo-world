@@ -11,7 +11,8 @@ from .types import Assessment, Condition, Definition, Fact, Request, Snapshot
 
 
 class Reader(Protocol):
-    """Transaction-scoped adapter. Map owner failures to None or ReaderFailure.
+    """Transaction-scoped adapter. Use ReaderFailure for family or unknown failures.
+    Only CardUnreadable means an isolated card fault.
 
     Read current T4 published material and scoped T7 state_for results together.
     servable requires all SR-11/18 metadata, rights, dependency and hold checks.
@@ -34,6 +35,10 @@ class Reader(Protocol):
 
 class InvalidRegistry(Exception):
     pass
+
+
+class CardUnreadable(Exception):
+    """Confirmed content-only failure. Never use for family data."""
 
 
 class ReaderFailure(Exception):
