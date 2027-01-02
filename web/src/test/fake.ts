@@ -72,6 +72,36 @@ const FAMILIES: Record<FamilyName, { children: [string, number][]; storageOn: bo
   "FAM-E": { children: [], storageOn: true },
 };
 
+/** How the pretend server answers a message. */
+export type TalkReply = "advice" | "help" | "general" | "which_child";
+
+// Practice text for Talk. It is not advice and no AI wrote it: each part says
+// where a reviewed card's or the reviewer's words would stand.
+type Part = [Schemas["ReplyBlock"]["type"], string];
+const PRACTICE: Record<Exclude<TalkReply, "help">, Part[]> = {
+  advice: [
+    ["acknowledgement", "Practice answer. No AI wrote it, and it is not advice."],
+    ["explanation", "PLACEHOLDER_UNREVIEWED: a reviewed card's common reasons go here."],
+    ["wording", "PLACEHOLDER_UNREVIEWED: words you could say to your child go here."],
+    ["action", "PLACEHOLDER_UNREVIEWED: the one thing to try goes here."],
+    ["caution", "PLACEHOLDER_UNREVIEWED: what to take care about goes here."],
+  ],
+  general: [
+    [
+      "notice",
+      "[REVIEWER_COPY: FALLBACK_GENERAL] Practice: there is no reviewed advice for this yet.",
+    ],
+  ],
+  which_child: [["notice", "[REVIEWER_COPY: WHICH_CHILD] Practice."]],
+};
+export const PRACTICE_HELP = "[REVIEWER_COPY: SAFETY_URGENT] Practice: urgent-help words go here.";
+
+interface TalkRecord {
+  conversationId: string;
+  mark: Schemas["SafetyMark"];
+  turns: Schemas["ConversationTurn"][];
+}
+
 export const emailOf = (family: FamilyName) => `${family.toLowerCase()}@example.test`;
 /** The fake treats this ending as Gmail, so that no real address is needed. */
 export const GMAIL = "@gmail.example.test";
@@ -139,9 +169,12 @@ export class FakeServices {
   olderBandOpen = false;
   /** Times an old renewal key was used again. */
   reusedKeys = 0;
+  /** How the next messages are answered, in order; after them, with advice. */
+  talkNext: TalkReply[] = [];
   /** How the next sign-in by code is recorded. */
   codeMethod: SignedInAs["method"] = "otp";
 
+  private readonly talks = new Map<string, TalkRecord>();
   private readonly people = new Map<string, Person>();
   private readonly families = new Map<string, Family>();
   private readonly passes = new Map<string, SignedInAs>();
@@ -720,6 +753,14 @@ export class FakeServices {
       family.finishedSteps.add(body.step as "preferences" | "child");
       return json(200, this.session(family));
     }
+    if (operation === "GET /api/conversation") {
+      return family.storage?.on ? this.conversation(family) : refuse(403, "not_allowed", "storage_off");
+    }
+    if (operation === "POST /api/messages") {
+      return family.storage?.on
+        ? this.message(family, body as unknown as Schemas["MessageInput"])
+        : refuse(403, "not_allowed", "storage_off");
+    }
     if (operation === "GET /api/children") {
       const from = Number(query.get("cursor") ?? 0);
       const upTo = from + this.pageSize;
@@ -751,6 +792,96 @@ export class FakeServices {
     }
     Object.assign(found, wanted, { version: version + 1 });
     return json(200, this.child(found));
+  }
+
+  private talkOf(family: Family): TalkRecord {
+    let talk = this.talks.get(family.ref);
+    if (!talk) {
+      talk = { conversationId: crypto.randomUUID(), mark: { boot: "0", epoch: "0" }, turns: [] };
+      this.talks.set(family.ref, talk);
+    }
+    return talk;
+  }
+
+  /** A message sent twice is answered once, with the same answer. */
+  private message(family: Family, sent: Schemas["MessageInput"]): FakeAnswer {
+    const talk = this.talkOf(family);
+    const before = talk.turns.find((one) => one.client_message_id === sent.client_message_id);
+    if (before?.reply) {
+      return json(200, before.reply);
+    }
+    const how = this.talkNext.shift() ?? "advice";
+    if (how === "help") {
+      talk.mark = { boot: "1", epoch: String(Number(talk.mark.epoch) + 1) };
+    }
+    const reply = this.reply(family, talk, sent, how);
+    const now = new Date().toISOString();
+    talk.turns.push({
+      client_message_id: sent.client_message_id,
+      received_at: now,
+      text: sent.text,
+      child_id: sent.child_id ?? null,
+      state: "answered",
+      delivered_at: now,
+      reply,
+    });
+    return json(200, reply);
+  }
+
+  private reply(
+    family: Family,
+    talk: TalkRecord,
+    sent: Schemas["MessageInput"],
+    how: TalkReply,
+  ): Schemas["SafetyReply"] | Schemas["RoutineReply"] {
+    if (how === "help") {
+      return {
+        kind: "safety",
+        blocks: [{ type: "notice", source: "locked", text: PRACTICE_HELP }],
+        cards: [],
+        contacts: [{ name: "Practice helpline", number: "0000" }],
+        next_step: { type: "none" },
+        save_status: "saved",
+        family_safety_mark: talk.mark,
+        conversation_id: talk.conversationId,
+        reply_id: crypto.randomUUID(),
+      };
+    }
+    const only = family.children.length === 1 ? family.children[0]?.id : undefined;
+    const advice = how === "advice";
+    return {
+      kind: advice ? "guidance" : how === "general" ? "fallback" : "clarify",
+      reply_id: crypto.randomUUID(),
+      conversation_id: talk.conversationId,
+      client_message_id: sent.client_message_id,
+      child_id: how === "which_child" ? null : (sent.child_id ?? only ?? null),
+      blocks: PRACTICE[how].map(([type, text]) => ({
+        type,
+        source: "locked" as const,
+        text,
+        claim_ids: [],
+      })),
+      cards: advice ? [{ version_id: crypto.randomUUID(), content_class: 1 }] : [],
+      next_step:
+        how === "which_child"
+          ? { type: "question", purpose: "which_child", text: "Practice: which child is this about?" }
+          : { type: "none" },
+      save_status: "saved",
+      label: "current",
+      withdrawn: false,
+      family_safety_mark: talk.mark,
+      gated_at: talk.mark,
+    };
+  }
+
+  private conversation(family: Family): FakeAnswer {
+    const talk = this.talkOf(family);
+    return json(200, {
+      conversation_id: talk.turns.length > 0 ? talk.conversationId : null,
+      turns: talk.turns,
+      next_cursor: null,
+      family_safety_mark: talk.mark,
+    } satisfies Schemas["Conversation"]);
   }
 
   private addChild(family: Family, wanted: Schemas["ChildCreate"]): FakeAnswer {

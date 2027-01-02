@@ -5,7 +5,7 @@ current consent to saving, or in a closed conversation."""
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID, uuid4
 
@@ -31,6 +31,32 @@ def find(tx: FamilyTransaction, client_message_id: UUID, *, lock: bool = False) 
     return (
         None if row is None else Message(row[0], row[1], None if row[2] is None else bytes(row[2]))
     )
+
+
+@dataclass(frozen=True)
+class Sent:
+    """One message as the conversation shows it."""
+
+    id: UUID
+    client_message_id: UUID
+    received_at: datetime
+    text: str | None = field(repr=False)  # None once the words expired
+
+
+def latest(tx: FamilyTransaction, limit: int) -> tuple[UUID | None, tuple[Sent, ...]]:
+    """The family's latest conversation and its last `limit` messages, oldest
+    first, or none."""
+    row = tx.execute(
+        "SELECT conversation FROM family.message ORDER BY received_at DESC, id LIMIT 1"
+    ).fetchone()
+    if row is None:
+        return None, ()
+    rows = tx.execute(
+        "SELECT id, client_message_id, received_at, text FROM family.message"
+        " WHERE conversation = %s ORDER BY received_at DESC, id LIMIT %s",
+        (row[0], limit),
+    ).fetchall()
+    return row[0], tuple(Sent(*found) for found in reversed(rows))
 
 
 def deleted(tx: FamilyTransaction, client_message_id: UUID) -> bool:

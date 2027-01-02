@@ -13,6 +13,18 @@ export interface ReplyBlock {
   text: string;
 }
 
+export interface Contact {
+  name: string;
+  /** Present only where a callable number was verified. */
+  number?: string | undefined;
+}
+
+/** The one question an answer may ask. */
+export interface Question {
+  purpose: "which_child" | "add_child" | "fact" | "country";
+  text: string;
+}
+
 export type Reply =
   | {
       kind: "guidance" | "clarify" | "acknowledge" | "fallback";
@@ -20,8 +32,18 @@ export type Reply =
       /** Anything but "current" is history. */
       label: string;
       gatedAt: Mark;
+      childId?: string | null;
+      question?: Question;
+      /** A reviewed card stands behind it. */
+      cited?: boolean;
     }
-  | { kind: "safety"; blocks: ReplyBlock[] };
+  | {
+      kind: "safety";
+      blocks: ReplyBlock[];
+      contacts?: Contact[];
+      question?: Question;
+      saveStatus?: "saved" | "not_requested" | "failed" | "unconfirmed";
+    };
 
 export type Phase =
   | "sending"
@@ -87,6 +109,8 @@ export interface ReadTurn {
 
 export type TalkEvent =
   | { type: "write"; id: string; text: string; childId: string | null; now: number }
+  /** Words kept on the device from before the page was reloaded. */
+  | { type: "restore"; items: { id: string; text: string; childId: string | null }[] }
   | {
       type: "answered";
       id: string;
@@ -168,7 +192,8 @@ export type Fold =
 export function folded(state: State, item: Item): Fold | null {
   const { reply } = item;
   if (reply && reply.kind !== "safety") {
-    if (item.heldBack || (state.highest !== null && newer(state.highest, reply.gatedAt))) {
+    const overtaken = state.highest !== null && newer(state.highest, reply.gatedAt);
+    if (item.heldBack || overtaken || reply.label === "superseded") {
       return "written_before";
     }
     if (reply.label !== "current") {
@@ -237,6 +262,14 @@ function apply(state: State, event: TalkEvent): [State, Command[]] {
       const item: Item = { ...blank, id, text, childId, phase: "sending", local: true };
       return [{ ...state, items: [...state.items, item] }, [send(id)]];
     }
+    case "restore": {
+      const known = new Set(state.items.map((item) => item.id));
+      // Nothing of them goes by itself: the parent decides.
+      const kept = event.items
+        .filter((item) => !known.has(item.id))
+        .map((item): Item => ({ ...blank, ...item, phase: "not_sent", code: "kept", local: true }));
+      return [{ ...state, items: [...state.items, ...kept] }, []];
+    }
     case "mark":
       return [{ ...state, highest: highest(state.highest, event.mark) }, []];
     case "hidden":
@@ -292,6 +325,32 @@ function shown(state: State, now: number): [State, Command[]] {
   return [{ ...state, items, hiddenAt: null }, [{ type: "read", delayMs: 0 }]];
 }
 
+/**
+ * What the server holds, with what only this screen has: unsent words after it,
+ * and help the server does not hold where it was, before what came later. What
+ * the server sent before and no longer lists is older than what it lists.
+ */
+function merged(before: Item[], held: Item[]): Item[] {
+  const items = [...held];
+  const known = new Set(held.map((item) => item.id));
+  const older: Item[] = [];
+  before.forEach((item, at) => {
+    if (known.has(item.id)) {
+      return;
+    }
+    if (!item.local && !helped(item)) {
+      older.push(item);
+      return;
+    }
+    const later = helped(item)
+      ? before.slice(at + 1).find((one) => known.has(one.id))
+      : undefined;
+    const place = later === undefined ? items.length : items.findIndex((one) => one.id === later.id);
+    items.splice(place, 0, item);
+  });
+  return [...older, ...items];
+}
+
 /** What a request for one message came to. */
 function settle(
   state: State,
@@ -311,7 +370,9 @@ function settle(
         const seen = state.hiddenAt === null;
         return { ...one, phase: "answered" as const, reply, seen, notice: null, code: null };
       }
-      return unnamed ? { ...one, heldBack: true } : one;
+      // Only what was already asked: words still here get a fresh answer.
+      const asked = one.reply !== null || one.phase === "sending" || one.phase === "answering";
+      return unnamed && asked ? { ...one, heldBack: true } : one;
     });
     return [
       {
@@ -354,9 +415,15 @@ function refuse(
     // Saving is off or agreement is missing: words not already on their way
     // are dropped, never sent later (SR-05). One on its way may still bring
     // help.
-    const items = state.items.filter(
-      (one) => one.phase === "answered" || (one.phase === "sending" && one.id !== item.id),
-    );
+    // One being read back stays too, with its words: it can no longer be read.
+    const items = state.items
+      .filter(
+        (one) =>
+          one.phase === "answered" ||
+          one.phase === "answering" ||
+          (one.phase === "sending" && one.id !== item.id),
+      )
+      .map((one) => (one.phase === "answering" ? { ...one, phase: "no_answer" as const } : one));
     return [{ ...state, items, paused: true }, []];
   }
   if (state.paused) {
@@ -398,6 +465,16 @@ function read(state: State, event: Extract<TalkEvent, { type: "read" }>): [State
     if (shownBefore && helped(shownBefore) && turn.reply?.kind !== "safety") {
       return shownBefore;
     }
+    // A read that is behind takes nothing away: an answer already shown stays,
+    // and a request still on its way settles itself.
+    const ahead =
+      shownBefore !== undefined &&
+      (shownBefore.reply !== null ||
+        shownBefore.phase === "sending" ||
+        shownBefore.phase === "queued");
+    if (turn.reply === null && ahead) {
+      return shownBefore;
+    }
     // Folding is decided when something first appears, never under the
     // parent's eyes.
     const readBefore = shownBefore
@@ -424,10 +501,9 @@ function read(state: State, event: Extract<TalkEvent, { type: "read" }>): [State
       local: false,
     };
   });
-  const known = new Set(items.map((item) => item.id));
   const next: State = {
     ...state,
-    items: [...items, ...state.items.filter((item) => !known.has(item.id))],
+    items: merged(state.items, items),
     highest: highest(state.highest, event.mark),
     conversationId: event.conversationId,
   };

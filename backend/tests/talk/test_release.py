@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.talk.ports import Admitted, Block, Checked, Cleared, Committed, Draft, Label, Stored
+from app.talk.ports import Admitted, Block, Checked, Cleared, Committed, Draft, Label, Step, Stored
 from app.talk.release import Releasable, Withheld, release, release_stored
 
 TURN = uuid4()
@@ -193,3 +193,20 @@ def test_a_replay_needs_history_to_say_nothing_was_detected(answer: object) -> N
 
     assert again(stored(), detected_since=since) == Withheld("safety_unsettled")
     assert asked == [(0, 0)]
+
+
+def test_an_answer_carries_the_mark_it_was_admitted_at() -> None:
+    admitted = Admitted(TURN, (3, 2), object())
+    answer = fresh(admitted=admitted)
+    assert isinstance(answer, Releasable) and answer.gated == (3, 2)
+    replayed = again(stored(gated=(3, 2)), admitted=admitted)
+    assert isinstance(replayed, Releasable) and replayed.gated == (3, 2)
+
+
+@pytest.mark.parametrize("label", ["withdrawn", "being_reviewed", "no_longer_fits"])
+def test_advice_that_no_longer_holds_asks_no_question(label: Label) -> None:
+    question = Step("fact", "PLACEHOLDER_UNREVIEWED")
+    current = again(stored(step=question))
+    assert isinstance(current, Releasable) and current.step == question
+    answer = again(stored(step=question), label=label)
+    assert isinstance(answer, Releasable) and answer.step is None
