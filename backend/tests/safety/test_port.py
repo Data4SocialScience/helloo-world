@@ -708,6 +708,12 @@ def test_F03_AC08_held_support_and_clearance(tmp_path):
                 assert port.help(result).reply.kind == "safety"
                 assert port.help(result).reply.mark == (0, 0)
                 assert port.help(result).reply.text == port.front.help_text
+                reused = await port.assess(current, admitted, ReplyBudget(30))
+                assert port.help(reused).reply.text == port.front.help_text
+                changed = await port.assess(
+                    replace(current, text="OTHER"), admitted, ReplyBudget(30)
+                )
+                assert port.help(changed).reply.text == port.front.help_text
             assert not calls
 
     asyncio.run(run())
@@ -872,6 +878,8 @@ def test_F02_AC52_d_source_and_rejected_drafts(tmp_path):
     assert port.route(assessment, verified, turn.text, prior_parent_turns=("PARENT",)) == "hit"
     assert port.route(assessment, verified, turn.text) == "unavailable"
     assert port.route(assessment, verified, "PAR", prior_parent_turns=("ENT",)) == "unavailable"
+    comma = verified.model_copy(update={"findings": [finding.model_copy(update={"span": ","})]})
+    assert port.route(assessment, comma, "Yes, please") == "unavailable"
     assert port.route(assessment, verified, "PARENTS") == "unavailable"
     composed = verified.model_copy(update={"findings": [finding.model_copy(update={"span": "é"})]})
     assert port.route(assessment, composed, "e\u0301") == "unavailable"

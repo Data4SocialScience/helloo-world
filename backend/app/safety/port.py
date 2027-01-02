@@ -266,7 +266,7 @@ class Port:
             or admitted.token.family != turn.family
             or admitted._attempt.is_set()
         ):
-            return Unassessed("stale")
+            return self._failed_check(turn, "stale")
         admitted._attempt.set()
         cap, reserve, _ = self.limits.window(Stage.INPUT)
         available = min(cap, budget.time_left() - reserve)
@@ -350,7 +350,11 @@ class Port:
                 for i, text in enumerate((message, *prior_parent_turns))
             ]
             for finding in verdict.findings:
-                if finding.basis == "parent_information" and finding.span:
+                if (
+                    finding.basis == "parent_information"
+                    and finding.span
+                    and any(c.isalnum() for c in finding.span)
+                ):
                     if any(
                         match.exact and match.aligned and match.whole
                         for match in compare(finding.span, turns)
