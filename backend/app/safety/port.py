@@ -44,6 +44,7 @@ class Gates:
         self._boot = boot
         self._families = Families(boot)
         self._initial: dict[UUID, Mark] | None = None
+        self._scoped: dict[UUID, Mark] = {}
         self._queued: dict[UUID, Mark] = {}
         self._bad: set[UUID] = set()
         for item in queue.ordered():
@@ -70,7 +71,7 @@ class Gates:
 
     def load(self, committed: Mapping[UUID, Mark]) -> None:
         """Publish a complete startup snapshot once, on the service loop."""
-        if self._initial is not None:
+        if self._initial is not None or self._scoped:
             raise RuntimeError("history already loaded")
         initial = self._queued.copy()
         for key, mark in committed.items():
@@ -89,8 +90,26 @@ class Gates:
                 self._quarantine(key)
         self._initial = initial
 
+    def load_family(self, key: UUID, mark: Mark) -> None:
+        """Publish a verified scoped read without assuming other families are empty."""
+        if self._initial is not None or key in self._scoped:
+            raise RuntimeError("history already loaded")
+        if (
+            isinstance(mark, tuple)
+            and len(mark) == 2
+            and type(mark[0]) is int
+            and type(mark[1]) is int
+            and mark[0] == self._boot
+            and 0 < mark[1] <= self.family(key).observation().mark[1]
+        ):
+            mark = (0, 0)
+        if not self._valid(mark):
+            self._quarantine(key)
+            return
+        self._scoped[key] = max(self._queued.get(key, (0, 0)), mark)
+
     def history_known(self, key: UUID) -> bool:
-        return self._initial is not None and key not in self._bad
+        return (self._initial is not None or key in self._scoped) and key not in self._bad
 
     def observed_mark(self, key: UUID) -> Mark | None:
         token = self.family(key).observation()
@@ -105,7 +124,7 @@ class Gates:
 
     def _latest(self, token: Admission) -> Mark:
         if self._initial is None:
-            raise RuntimeError("history unavailable")
+            return token.mark if token.mark[1] else self._scoped[token.family]
         return token.mark if token.mark[1] else self._initial.get(token.family, (0, 0))
 
     def admit(
@@ -147,6 +166,8 @@ class Turn:
     outage: bool = False
     held_tier: Literal["none", "concern", "urgent", "emergency"] | None = None
     prior_parent_turns: tuple[str, ...] = field(default=(), repr=False)
+    conversation: UUID | None = None
+    observed: int | None = None
 
 
 @dataclass(frozen=True)
@@ -414,8 +435,16 @@ class Port:
     def _hit(self, turn: Turn, hit: Hit, snapshot: Snapshot) -> Finding:
         assessment = hit._assessment
         family = self.gates.family(turn.family)
-        codes = tuple(assessment.rule_ids) + tuple(t.code for t in assessment.triggers)
-        detection = family.detect(self.tiers[assessment.tier], codes, admitted=snapshot)
+        codes = tuple(assessment.rule_ids)
+        detection = family.detect(
+            self.tiers[assessment.tier],
+            codes,
+            admitted=snapshot,
+            message=turn.message,
+            conversation=turn.conversation,
+            observed=turn.observed,
+            triggers=tuple((t.code, t.affected, t.currency) for t in assessment.triggers),
+        )
         valid = (
             1 <= len(turn.text) <= 4000
             and "\x00" not in turn.text

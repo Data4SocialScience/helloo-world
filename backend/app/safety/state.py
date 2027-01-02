@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from threading import Event, Lock
-from time import monotonic
+from time import monotonic, time
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -26,14 +26,27 @@ class Admission:
 
 
 @dataclass(frozen=True)
+class Evidence:
+    codes: tuple[str, ...]
+    message: UUID | None
+    created: int
+    triggers: tuple[tuple[str, str, str], ...]
+    observed: int | None
+
+
+@dataclass(frozen=True)
 class Detection:
     family: UUID
     mark: Mark
     event: UUID
     tier: Tier
-    codes: tuple[str, ...]
+    evidence: Evidence
     snapshot: Snapshot
     conversation: UUID | None
+
+    @property
+    def codes(self) -> tuple[str, ...]:
+        return self.evidence.codes + tuple(t[0] for t in self.evidence.triggers)
 
 
 class Family:
@@ -123,9 +136,22 @@ class Family:
         *,
         admitted: Snapshot | None = None,
         conversation: UUID | None = None,
+        message: UUID | None = None,
+        triggers: tuple[tuple[str, str, str], ...] = (),
+        observed: int | None = None,
     ) -> Detection:
         # Prepare entropy outside. Bind the id and order atomically.
-        event = uuid4()
+        evidence = Evidence(codes, message, int(time()), triggers, observed)
+        return self._detect(uuid4(), tier, evidence, admitted, conversation)
+
+    def _detect(
+        self,
+        event: UUID,
+        tier: Tier,
+        codes: Evidence,
+        admitted: Snapshot | None,
+        conversation: UUID | None,
+    ) -> Detection:
         with self._lock:
             self._epoch += 1
             if tier in ("urgent", "emergency"):
