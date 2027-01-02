@@ -26,6 +26,7 @@ message moment moment_participant extracted_field derived_label record record_ve
 dependency reply reply_context reply_card reply_block block_claim incident prompt answered_question
 plan plan_card goal checkin goal_observation job job_source job_effect safety_event safety_context
 safety_trigger event_target question_target exclusion
+stated_fact
 consent_item settings onboarding_step
 """.split()
 CONTENT = """
@@ -217,6 +218,7 @@ class Sample:
             "claim",
             "question",
             "fact",
+            "fact_revision",
             "staff",
             "subject",
             "concern",
@@ -317,6 +319,20 @@ class Sample:
                     (self.staff, NOW.date(), self.card_version),
                 )
 
+    def fact_definition(self):
+        """A synthetic fact revision, for what a parent mentions in passing (0006)."""
+        with connect() as db, db.transaction():
+            insert(
+                db,
+                "content.fact_revision",
+                id=self.fact_revision,
+                fact=self.fact,
+                key="synthetic_" + self.fact_revision.hex,
+                version=1,
+                definition=MARKER,
+                value_type="boolean",
+            )
+
     def start(self, db):
         self.add(db, "family", created_at=NOW, time_zone="UTC")
         self.add(db, "account", id=self.account, subject=self.subject, created_at=NOW)
@@ -388,6 +404,7 @@ class Sample:
             span_start=1,
             span_end=2,
             state="sourced",
+            source="parent",
         )
         self.add(
             db,
@@ -396,6 +413,7 @@ class Sample:
             field_code="setting",
             message=self.message,
             state="unknown",
+            source="parent",
         )
         self.link(db, self.moment, self.message)
 
@@ -486,6 +504,7 @@ class Sample:
             conversation=self.conversation,
             child=self.child,
             reply=self.reply,
+            incident=self.incident,
             kind="clarification",
             question_version=self.question,
             opened_at=NOW,
@@ -493,6 +512,26 @@ class Sample:
             outcome="declined",
         )
         self.add_answer(db, self.answered_question, self.message)
+
+    def add_stated(self, db, key, source_message, **overrides):
+        values = dict(
+            child=self.child,
+            incident=self.incident,
+            fact=self.fact,
+            fact_revision=self.fact_revision,
+            value_code="yes",
+            concern=False,
+            source="parent",
+            source_message=source_message,
+            source_version=1,
+            span_start=0,
+            span_end=1,
+            stated_at=NOW,
+            valid_until=END,
+            version=1,
+        )
+        self.add(db, "stated_fact", id=key, **(values | overrides))
+        self.link(db, key, source_message)
 
     def add_goal(self, db, key, state="active"):
         self.add(
@@ -732,6 +771,7 @@ class Sample:
 
     def populate(self):
         self.content()
+        self.fact_definition()
         with scoped(APP, self.family) as db:
             self.start(db)
             self.add(
@@ -775,6 +815,7 @@ class Sample:
             self.record_moment(db)
             self.add_reply(db)
             self.clarification(db)
+            self.add_stated(db, self.stated_fact, self.message)
             self.add_goal(db, self.goal)
             self.plan_step(db, self.plan, self.goal)
             self.occurrence(

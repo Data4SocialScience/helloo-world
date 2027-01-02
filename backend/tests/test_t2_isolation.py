@@ -272,6 +272,7 @@ ROLES = (
     "staff_lookup",
     "staff_provisioner",
     "content_writer",
+    "job_reader",
 )
 
 

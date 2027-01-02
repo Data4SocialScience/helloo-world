@@ -511,3 +511,44 @@ Synthetic wire and digest fixture only. Intentionally reject at check because wo
 ## T9 additions · migration 0005
 
 **Approved by the founder on 31 December 2026 for building and testing.** A reply block may also be an `exclusion`, an `uncertainty`, a `disclosure` or a `notice`, so that each part is stored as what it was and a reloaded answer reads as it was first shown. `family.reply_block`'s block-type check is widened by those four values. Nothing else changes: the same columns, grants, forced row security, retention of wording and deletion; existing rows stay valid. A `disclosure` or a `notice` rests on no claim, so it has no `block_claim` row. An unknown type is still refused.
+
+## 0006 · What the record keeps (T7, with T9's three items)
+
+Founder, 31 December 2026, approved for building and testing only, to be reviewed later. Additive: no stored value is rewritten and every rule can be undone by a later migration. All rules of the foundation apply to what is new: family-qualified keys, forced row security, transaction-local family scope, no owner rights for runtime identities, erasure with the family.
+
+### Columns and values
+
+| Table | Change |
+|---|---|
+| `family.message` | `child` (the child the parent chose); `answers_prompt` (set on a tapped answer, which has no words); `recorded_at` (database time, set by trigger; NULL on rows from before) |
+| `family.prompt` | `incident`, required for a clarification asked in a reply; kind `which_child` (no child, no question version); `recorded_at` |
+| `family.extracted_field` | `source` (`parent`, `child`, `someone_else`), required on new rows, never updatable (a field can be deleted and written again: the writer must keep its source); `value_code` is a closed token; state `corrected` (`setting` only, no span) |
+| `family.moment` | `source_label` adds `someone_else_said`, which cannot be changed to another label, whose fields must all be `someone_else`, and which a moment takes only while every field it holds is `someone_else` |
+| `family.derived_label` | `slot_no` in the unique key; `model_version` and `prompt_version` NULL only for code-made, abstained or parent-set rows |
+| `family.household_fact` | `value_codes` are closed tokens |
+| `family.job` | kind `deferred_tagging`, which writes what a rebuild writes |
+
+### `family.stated_fact`
+
+What the parent mentioned without being asked. It is not an answer and is kept apart from `answered_question`. `child` is NULL only for a concern whose child is not yet known. `concern` marks a possible harm; `source` says who said it; `value_code` may be NULL for a doubtful concern; a span quotes the parent's words. It depends on its source message (so deleting the message deletes it), needs saving to be on, an open conversation and incident and a source whose words have not expired, and lives until the message's `expires_at`. `stated_at` is the database's own time for those words, whatever the caller sends. When the words expire, the row keeps only that something was said, when, by whom and on which incident: topic, value, quote, child and concern are all cleared. The history of an ended row never holds topic, value, quote, child or concern. `app_runtime` may insert, read and end a row (`invalidated_at`, `reason_code`); it cannot change what it says. A card held for safety never opens on it.
+
+### The two times, and wordless answers
+
+- `family.latest_words_at(conversation, excluding)`: the newest words of the parent there. A tapped answer is not words. A concern event counts, so that a message the safety route took without a row still counts. Never below the conversation's `opened_at`.
+- `family.asked_at(prompt)`: the earlier of `opened_at` and `recorded_at`.
+- A message may have no text only when `answers_prompt` names a question of that conversation; it may then not have text, and must have `text_hash`, the caller's fingerprint of the question and the chosen option, so that a retry carrying a different tap can be refused (T9's column review). The application can neither replace it nor erase it; it goes when words would, by the worker's expiry at `expires_at` (which also clears what the tap answered) and with the row on deletion (`message_tap_fingerprint`). `answered_question` accepts such a message as the source for that question only, without a span, while unexpired, and for the question's own incident; a question asked from a plan names none, and takes any incident of its conversation. An answer, like a passing fact, is refused once saving is off (`consent_inactive`). The database does not check the question's own `expires_at`, and `answered_question` records no source: the writer checks the first and never records a relayed reply ("the teacher says nobody was hurt") as an answer.
+- Anything that schedules expiry selects by `expires_at` or `valid_until`, never by the presence of text.
+
+### One message for a background job
+
+`family.job_message_text()` returns the text of the one message the caller's job pins, directly or through its moment. `SECURITY DEFINER`, owned by `job_reader` (NOLOGIN, no bypass), executable by `worker_runtime` only, with no column grant on message text to the worker. It refuses unless: the caller has set the role `worker_runtime`; the job named by the transaction settings is of kind `rebuild` or `deferred_tagging`, running, leased with this token and not past its lease; every source it pins is at its current version; they name exactly one message; the family has no deletion request and no tombstone on the family, the message, its conversation, its chosen child or a pinned record; storage is on; and the message is unexpired. It checks at the moment it is called, without locks: a change committed during the call can be missed once. The lease length is the worker's own choice. Each refusal carries a fixed code (`job_message_*`), never data.
+
+### Left to code that is not written yet
+
+- **The expiry job** (nothing queues one yet, so no words are erased on time until it exists): select by `expires_at` or `valid_until`, and pin the message.
+- **Deletion (T13):** the application can neither clear `message.child` nor delete a message, so erasing a child removes its messages first. A message names only the child the parent chose: mark every message about a deleted child, or the job reader may still read it.
+- **The writer of moments, fields, labels and facts (T7, slice 3):** take the current consent row `FOR SHARE` before its first write, which also avoids a deadlock with turning saving off; the database refuses facts and answers once saving is off, not moments, fields or labels. Repeat a transaction the database aborts for a deadlock.
+
+### Bootstrap
+
+`job_reader` is created by the administrator before this migration (`backend/db/init/05-jobs.sql`; `backend/db/SUPABASE.md`).

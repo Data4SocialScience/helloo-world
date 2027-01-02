@@ -764,6 +764,21 @@
    "owner": "migrator",
    "security_definer": false
   },
+  "family.asked_at(uuid)": {
+   "acl": [
+    "app_runtime EXECUTE",
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "app_runtime",
+    "migrator"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
   "family.check_scope()": {
    "acl": [
     "migrator EXECUTE"
@@ -883,6 +898,21 @@
    "owner": "migrator",
    "security_definer": false
   },
+  "family.job_message_text()": {
+   "acl": [
+    "job_reader EXECUTE",
+    "worker_runtime EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "worker_runtime",
+    "job_reader"
+   ],
+   "owner": "job_reader",
+   "security_definer": true
+  },
   "family.job_source_guard()": {
    "acl": [
     "migrator EXECUTE"
@@ -904,6 +934,21 @@
     "search_path=pg_catalog, pg_temp"
    ],
    "execute": [
+    "migrator"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
+  "family.latest_words_at(uuid,uuid)": {
+   "acl": [
+    "app_runtime EXECUTE",
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "app_runtime",
     "migrator"
    ],
    "owner": "migrator",
@@ -1000,6 +1045,19 @@
    "owner": "migrator",
    "security_definer": false
   },
+  "family.prompt_incident()": {
+   "acl": [
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
   "family.prompt_origin()": {
    "acl": [
     "migrator EXECUTE"
@@ -1027,6 +1085,32 @@
    "security_definer": false
   },
   "family.replacement_origin()": {
+   "acl": [
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
+  "family.reported_field()": {
+   "acl": [
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
+  "family.reported_moment()": {
    "acl": [
     "migrator EXECUTE"
    ],
@@ -1118,6 +1202,32 @@
    ],
    "owner": "sign_in_lookup",
    "security_definer": true
+  },
+  "family.stamp_recorded()": {
+   "acl": [
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator"
+   ],
+   "owner": "migrator",
+   "security_definer": false
+  },
+  "family.stated_scope()": {
+   "acl": [
+    "migrator EXECUTE"
+   ],
+   "config": [
+    "search_path=pg_catalog, pg_temp"
+   ],
+   "execute": [
+    "migrator"
+   ],
+   "owner": "migrator",
+   "security_definer": false
   },
   "family.track_version()": {
    "acl": [
@@ -1309,6 +1419,7 @@
   "family": [
    "migrator",
    "app_runtime USAGE",
+   "job_reader USAGE",
    "migrator CREATE",
    "migrator USAGE",
    "sign_in_lookup USAGE",
@@ -1318,6 +1429,7 @@
   "ops": [
    "migrator",
    "app_runtime USAGE",
+   "job_reader USAGE",
    "migrator CREATE",
    "migrator USAGE",
    "worker_runtime USAGE"
@@ -3749,10 +3861,13 @@
   },
   "family.consent": {
    "column_grants": [
+    "family_id job_reader SELECT",
     "family_id worker_runtime SELECT",
     "id worker_runtime SELECT",
+    "storage_on job_reader SELECT",
     "storage_on worker_runtime SELECT",
     "superseded_at app_runtime UPDATE",
+    "superseded_at job_reader SELECT",
     "superseded_at worker_runtime SELECT"
    ],
    "columns": [
@@ -3792,6 +3907,7 @@
     "CREATE UNIQUE INDEX current_consent ON family.consent USING btree (family_id) WHERE (superseded_at IS NULL)"
    ],
    "policies": [
+    "job_reader PERMISSIVE SELECT to {job_reader} using (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid) check -",
     "transaction_scope PERMISSIVE ALL to {app_runtime,worker_runtime} using (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid) check (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid)"
    ],
    "rls": [
@@ -3958,22 +4074,26 @@
     "kind text not null",
     "value_code text",
     "abstained boolean not null",
-    "model_version bigint not null",
-    "prompt_version bigint not null",
+    "model_version bigint",
+    "prompt_version bigint",
     "codebook_version bigint not null",
     "version bigint not null",
-    "parent_override boolean not null"
+    "parent_override boolean not null",
+    "slot_no integer not null default 0"
    ],
    "constraints": [
+    "derived_label_abstained_slot_check: CHECK (((NOT abstained) OR (slot_no = 0)))",
     "derived_label_check: CHECK ((abstained = (value_code IS NULL)))",
     "derived_label_codebook_version_check: CHECK ((codebook_version > 0))",
     "derived_label_family_id_fkey: FOREIGN KEY (family_id) REFERENCES family.family(family_id) ON DELETE CASCADE",
     "derived_label_family_id_moment_fkey: FOREIGN KEY (family_id, moment) REFERENCES family.moment(family_id, id) DEFERRABLE INITIALLY DEFERRED",
-    "derived_label_family_id_moment_kind_version_key: UNIQUE (family_id, moment, kind, version)",
     "derived_label_kind_check: CHECK ((kind = ANY (ARRAY['event_type'::text, 'facet'::text, 'area'::text, 'intent'::text])))",
     "derived_label_model_version_check: CHECK ((model_version > 0))",
     "derived_label_pkey: PRIMARY KEY (family_id, id)",
     "derived_label_prompt_version_check: CHECK ((prompt_version > 0))",
+    "derived_label_provenance_check: CHECK ((((model_version IS NULL) = (prompt_version IS NULL)) AND ((model_version IS NOT NULL) OR parent_override OR abstained OR (kind = ANY (ARRAY['facet'::text, 'area'::text])))))",
+    "derived_label_slot_key: UNIQUE (family_id, moment, kind, version, slot_no)",
+    "derived_label_slot_no_check: CHECK ((slot_no >= 0))",
     "derived_label_value_code_check: CHECK ((value_code ~ '^[A-Za-z0-9_]+$'::text))",
     "derived_label_version_check: CHECK ((version > 0))",
     "require_source: TRIGGER DEFERRABLE INITIALLY DEFERRED"
@@ -3993,8 +4113,8 @@
     "worker_runtime INSERT"
    ],
    "indexes": [
-    "CREATE UNIQUE INDEX derived_label_family_id_moment_kind_version_key ON family.derived_label USING btree (family_id, moment, kind, version)",
-    "CREATE UNIQUE INDEX derived_label_pkey ON family.derived_label USING btree (family_id, id)"
+    "CREATE UNIQUE INDEX derived_label_pkey ON family.derived_label USING btree (family_id, id)",
+    "CREATE UNIQUE INDEX derived_label_slot_key ON family.derived_label USING btree (family_id, moment, kind, version, slot_no)"
    ],
    "policies": [
     "cleanup RESTRICTIVE DELETE to {app_runtime} using (pg_trigger_depth() > 0) check -",
@@ -4130,18 +4250,21 @@
     "value_code text",
     "span_start integer",
     "span_end integer",
-    "state text not null"
+    "state text not null",
+    "source text not null"
    ],
    "constraints": [
     "extracted_field_check1: CHECK (((state <> 'unknown'::text) OR (value_code IS NULL)))",
     "extracted_field_check: CHECK ((((state = 'sourced'::text) AND (span_start IS NOT NULL) AND (span_end IS NOT NULL) AND (span_start >= 0) AND (span_end > span_start)) OR ((state <> 'sourced'::text) AND (span_start IS NULL) AND (span_end IS NULL))))",
+    "extracted_field_corrected_check: CHECK (((state <> 'corrected'::text) OR ((value_code IS NOT NULL) AND (field_code = 'setting'::text))))",
     "extracted_field_family_id_fkey: FOREIGN KEY (family_id) REFERENCES family.family(family_id) ON DELETE CASCADE",
     "extracted_field_family_id_message_fkey: FOREIGN KEY (family_id, message) REFERENCES family.message(family_id, id) DEFERRABLE INITIALLY DEFERRED",
     "extracted_field_family_id_moment_message_fkey: FOREIGN KEY (family_id, moment, message) REFERENCES family.moment(family_id, id, message) ON DELETE CASCADE",
     "extracted_field_field_code_check: CHECK ((field_code = ANY (ARRAY['behaviour'::text, 'antecedent'::text, 'consequence'::text, 'setting'::text, 'people'::text, 'frequency'::text, 'parent_response'::text])))",
     "extracted_field_pkey: PRIMARY KEY (family_id, moment, field_code)",
-    "extracted_field_state_check: CHECK ((state = ANY (ARRAY['unknown'::text, 'sourced'::text, 'expired'::text])))",
-    "extracted_field_value_code_check: CHECK ((value_code = ANY (ARRAY['yes'::text, 'no'::text])))"
+    "extracted_field_source_check: CHECK ((source = ANY (ARRAY['parent'::text, 'child'::text, 'someone_else'::text])))",
+    "extracted_field_state_check: CHECK ((state = ANY (ARRAY['unknown'::text, 'sourced'::text, 'corrected'::text, 'expired'::text])))",
+    "extracted_field_value_code_check: CHECK ((value_code ~ '^[a-z][a-z0-9_]{0,31}$'::text))"
    ],
    "grants": [
     "app_runtime DELETE",
@@ -4172,6 +4295,7 @@
     "CREATE TRIGGER a_scope BEFORE INSERT OR UPDATE ON family.extracted_field FOR EACH ROW EXECUTE FUNCTION family.check_scope()",
     "CREATE TRIGGER field_span BEFORE INSERT OR UPDATE ON family.extracted_field FOR EACH ROW EXECUTE FUNCTION family.field_span()",
     "CREATE TRIGGER moment_detail AFTER INSERT OR DELETE OR UPDATE ON family.extracted_field FOR EACH ROW EXECUTE FUNCTION family.moment_detail()",
+    "CREATE TRIGGER reported_field BEFORE INSERT ON family.extracted_field FOR EACH ROW EXECUTE FUNCTION family.reported_field()",
     "CREATE TRIGGER worker_write BEFORE UPDATE ON family.extracted_field FOR EACH ROW EXECUTE FUNCTION family.worker_write()"
    ]
   },
@@ -4386,7 +4510,7 @@
     "household_fact_family_id_reporter_fkey: FOREIGN KEY (family_id, reporter) REFERENCES family.caregiver(family_id, id) DEFERRABLE INITIALLY DEFERRED",
     "household_fact_kind_check: CHECK ((kind = ANY (ARRAY['other_caregivers'::text, 'practical_constraints'::text])))",
     "household_fact_pkey: PRIMARY KEY (family_id, id)",
-    "household_fact_value_codes_check: CHECK (((array_ndims(value_codes) = 1) AND (cardinality(value_codes) > 0) AND (array_position(value_codes, NULL::text) IS NULL) AND (value_codes <@ ARRAY['yes'::text, 'no'::text])))",
+    "household_fact_value_codes_check: CHECK (((array_ndims(value_codes) = 1) AND (cardinality(value_codes) > 0) AND (array_position(value_codes, NULL::text) IS NULL) AND (cardinality(string_to_array(array_to_string(value_codes, chr(31)), chr(31))) = cardinality(value_codes)) AND (array_to_string(value_codes, chr(31)) ~ (('^[a-z][a-z0-9_]{0,31}('::text || chr(31)) || '[a-z][a-z0-9_]{0,31})*$'::text))))",
     "household_fact_version_check: CHECK ((version > 0))"
    ],
    "grants": [
@@ -4473,12 +4597,18 @@
    "column_grants": [
     "attempts worker_runtime UPDATE",
     "cancelled_at app_runtime UPDATE",
+    "family_id job_reader SELECT",
+    "id job_reader SELECT",
+    "kind job_reader SELECT",
     "lease_token app_runtime UPDATE",
+    "lease_token job_reader SELECT",
     "lease_token worker_runtime UPDATE",
     "lease_until app_runtime UPDATE",
+    "lease_until job_reader SELECT",
     "lease_until worker_runtime UPDATE",
     "run_at worker_runtime UPDATE",
     "state app_runtime UPDATE",
+    "state job_reader SELECT",
     "state worker_runtime UPDATE"
    ],
    "columns": [
@@ -4500,7 +4630,7 @@
     "job_check: CHECK ((((state = 'running'::text) = (lease_token IS NOT NULL)) AND ((lease_token IS NULL) = (lease_until IS NULL))))",
     "job_family_id_deduplication_key_key: UNIQUE (family_id, deduplication_key)",
     "job_family_id_fkey: FOREIGN KEY (family_id) REFERENCES family.family(family_id) ON DELETE CASCADE",
-    "job_kind_check: CHECK ((kind = ANY (ARRAY['rebuild'::text, 'expiry'::text])))",
+    "job_kind_check: CHECK ((kind = ANY (ARRAY['rebuild'::text, 'expiry'::text, 'deferred_tagging'::text])))",
     "job_pkey: PRIMARY KEY (family_id, id)",
     "job_retry_limit_check: CHECK ((retry_limit >= 0))",
     "job_state_check: CHECK ((state = ANY (ARRAY['queued'::text, 'running'::text, 'done'::text, 'failed'::text, 'cancelled'::text])))",
@@ -4526,6 +4656,7 @@
     "CREATE UNIQUE INDEX job_pkey ON family.job USING btree (family_id, id)"
    ],
    "policies": [
+    "job_reader PERMISSIVE SELECT to {job_reader} using (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid) check -",
     "transaction_scope PERMISSIVE ALL to {app_runtime,worker_runtime} using (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid) check (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid)"
    ],
    "rls": [
@@ -4585,7 +4716,12 @@
    ]
   },
   "family.job_source": {
-   "column_grants": [],
+   "column_grants": [
+    "family_id job_reader SELECT",
+    "job job_reader SELECT",
+    "record job_reader SELECT",
+    "version job_reader SELECT"
+   ],
    "columns": [
     "family_id uuid not null",
     "job uuid not null",
@@ -4618,6 +4754,7 @@
     "CREATE UNIQUE INDEX job_source_pkey ON family.job_source USING btree (family_id, job, record, version)"
    ],
    "policies": [
+    "job_reader PERMISSIVE SELECT to {job_reader} using (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid) check -",
     "transaction_scope PERMISSIVE ALL to {app_runtime,worker_runtime} using (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid) check (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid)"
    ],
    "rls": [
@@ -4632,11 +4769,17 @@
   },
   "family.message": {
    "column_grants": [
+    "child job_reader SELECT",
+    "conversation job_reader SELECT",
     "conversation worker_runtime SELECT",
+    "expires_at job_reader SELECT",
     "expires_at worker_runtime SELECT",
+    "family_id job_reader SELECT",
     "family_id worker_runtime SELECT",
+    "id job_reader SELECT",
     "id worker_runtime SELECT",
     "text app_runtime UPDATE",
+    "text job_reader SELECT",
     "text worker_runtime UPDATE",
     "text_hash app_runtime UPDATE",
     "text_hash worker_runtime UPDATE",
@@ -4656,11 +4799,16 @@
     "consent uuid not null",
     "safety_state_version_read bigint not null",
     "lease_token uuid not null",
-    "version bigint not null"
+    "version bigint not null",
+    "child uuid",
+    "answers_prompt uuid",
+    "recorded_at timestamp with time zone"
    ],
    "constraints": [
     "message_check1: CHECK ((expires_at >= received_at))",
-    "message_check: CHECK (((text IS NULL) = (text_hash IS NULL)))",
+    "message_check: CHECK ((((answers_prompt IS NULL) AND ((text IS NULL) = (text_hash IS NULL))) OR ((answers_prompt IS NOT NULL) AND (text IS NULL))))",
+    "message_family_id_answers_prompt_fkey: FOREIGN KEY (family_id, answers_prompt) REFERENCES family.prompt(family_id, id) DEFERRABLE INITIALLY DEFERRED",
+    "message_family_id_child_fkey: FOREIGN KEY (family_id, child) REFERENCES family.child(family_id, id) DEFERRABLE INITIALLY DEFERRED",
     "message_family_id_client_message_id_key: UNIQUE (family_id, client_message_id)",
     "message_family_id_consent_fkey: FOREIGN KEY (family_id, consent) REFERENCES family.consent(family_id, id) DEFERRABLE INITIALLY DEFERRED",
     "message_family_id_conversation_fkey: FOREIGN KEY (family_id, conversation) REFERENCES family.conversation(family_id, id) DEFERRABLE INITIALLY DEFERRED",
@@ -4686,13 +4834,17 @@
    ],
    "indexes": [
     "CREATE INDEX current_words ON family.message USING btree (expires_at) WHERE (text IS NOT NULL)",
+    "CREATE INDEX message_family_id_answers_prompt_idx ON family.message USING btree (family_id, answers_prompt)",
+    "CREATE INDEX message_family_id_child_idx ON family.message USING btree (family_id, child)",
     "CREATE INDEX message_family_id_consent_idx ON family.message USING btree (family_id, consent)",
     "CREATE INDEX message_family_id_conversation_idx ON family.message USING btree (family_id, conversation)",
+    "CREATE INDEX tap_expiry ON family.message USING btree (expires_at) WHERE (answers_prompt IS NOT NULL)",
     "CREATE UNIQUE INDEX message_family_id_client_message_id_key ON family.message USING btree (family_id, client_message_id)",
     "CREATE UNIQUE INDEX message_family_id_id_conversation_key ON family.message USING btree (family_id, id, conversation)",
     "CREATE UNIQUE INDEX message_pkey ON family.message USING btree (family_id, id)"
    ],
    "policies": [
+    "job_reader PERMISSIVE SELECT to {job_reader} using (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid) check -",
     "transaction_scope PERMISSIVE ALL to {app_runtime,worker_runtime} using (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid) check (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid)"
    ],
    "rls": [
@@ -4702,8 +4854,9 @@
    "triggers": [
     "CREATE TRIGGER a_scope BEFORE INSERT OR UPDATE ON family.message FOR EACH ROW EXECUTE FUNCTION family.check_scope()",
     "CREATE TRIGGER admission BEFORE INSERT ON family.message FOR EACH ROW EXECUTE FUNCTION family.admission()",
-    "CREATE TRIGGER expire_words AFTER UPDATE OF text ON family.message FOR EACH ROW EXECUTE FUNCTION family.expire_words()",
+    "CREATE TRIGGER expire_words AFTER UPDATE OF text, text_hash ON family.message FOR EACH ROW EXECUTE FUNCTION family.expire_words()",
     "CREATE TRIGGER message_words BEFORE UPDATE ON family.message FOR EACH ROW EXECUTE FUNCTION family.message_words()",
+    "CREATE TRIGGER stamp_recorded BEFORE INSERT ON family.message FOR EACH ROW EXECUTE FUNCTION family.stamp_recorded()",
     "CREATE TRIGGER track_version AFTER INSERT OR UPDATE ON family.message FOR EACH ROW EXECUTE FUNCTION family.track_version()",
     "CREATE TRIGGER worker_write BEFORE UPDATE ON family.message FOR EACH ROW EXECUTE FUNCTION family.worker_write()"
    ]
@@ -4712,8 +4865,11 @@
    "column_grants": [
     "entry_type app_runtime UPDATE",
     "event_at app_runtime UPDATE",
+    "family_id job_reader SELECT",
     "family_id worker_runtime SELECT",
+    "id job_reader SELECT",
     "id worker_runtime SELECT",
+    "message job_reader SELECT",
     "message worker_runtime SELECT",
     "prompted app_runtime UPDATE",
     "reporter worker_runtime SELECT",
@@ -4739,7 +4895,7 @@
     "moment_family_id_message_fkey: FOREIGN KEY (family_id, message) REFERENCES family.message(family_id, id) DEFERRABLE INITIALLY DEFERRED",
     "moment_family_id_reporter_fkey: FOREIGN KEY (family_id, reporter) REFERENCES family.caregiver(family_id, id) DEFERRABLE INITIALLY DEFERRED",
     "moment_pkey: PRIMARY KEY (family_id, id)",
-    "moment_source_label_check: CHECK ((source_label = ANY (ARRAY['child_said_as_reported_by_parent'::text, 'child_chose'::text, 'parent_noticed'::text])))",
+    "moment_source_label_check: CHECK ((source_label = ANY (ARRAY['child_said_as_reported_by_parent'::text, 'child_chose'::text, 'parent_noticed'::text, 'someone_else_said'::text])))",
     "moment_version_check: CHECK ((version > 0))",
     "require_source: TRIGGER DEFERRABLE INITIALLY DEFERRED"
    ],
@@ -4765,6 +4921,7 @@
    ],
    "policies": [
     "cleanup RESTRICTIVE DELETE to {app_runtime} using (pg_trigger_depth() > 0) check -",
+    "job_reader PERMISSIVE SELECT to {job_reader} using (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid) check -",
     "transaction_scope PERMISSIVE ALL to {app_runtime,worker_runtime} using (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid) check (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid)"
    ],
    "rls": [
@@ -4774,6 +4931,7 @@
    "triggers": [
     "CREATE CONSTRAINT TRIGGER require_source AFTER INSERT ON family.moment DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION family.require_source()",
     "CREATE TRIGGER a_scope BEFORE INSERT OR UPDATE ON family.moment FOR EACH ROW EXECUTE FUNCTION family.check_scope()",
+    "CREATE TRIGGER reported_moment BEFORE UPDATE OF source_label ON family.moment FOR EACH ROW EXECUTE FUNCTION family.reported_moment()",
     "CREATE TRIGGER track_version AFTER INSERT OR UPDATE ON family.moment FOR EACH ROW EXECUTE FUNCTION family.track_version()"
    ]
   },
@@ -5063,7 +5221,9 @@
     "opened_at timestamp with time zone not null",
     "expires_at timestamp with time zone not null",
     "outcome text not null",
-    "cited_revision bigint"
+    "cited_revision bigint",
+    "incident uuid",
+    "recorded_at timestamp with time zone"
    ],
    "constraints": [
     "prompt_check1: CHECK (((kind <> 'clarification'::text) OR ((child IS NOT NULL) AND (question_version IS NOT NULL))))",
@@ -5073,12 +5233,14 @@
     "prompt_family_id_fkey: FOREIGN KEY (family_id) REFERENCES family.family(family_id) ON DELETE CASCADE",
     "prompt_family_id_id_child_question_version_key: UNIQUE (family_id, id, child, question_version)",
     "prompt_family_id_id_conversation_question_version_key: UNIQUE (family_id, id, conversation, question_version)",
+    "prompt_family_id_incident_fkey: FOREIGN KEY (family_id, incident) REFERENCES family.incident(family_id, id) DEFERRABLE INITIALLY DEFERRED",
     "prompt_family_id_plan_fkey: FOREIGN KEY (family_id, plan) REFERENCES family.plan(family_id, id) DEFERRABLE INITIALLY DEFERRED",
     "prompt_family_id_reply_fkey: FOREIGN KEY (family_id, reply) REFERENCES family.reply(family_id, id) DEFERRABLE INITIALLY DEFERRED",
-    "prompt_kind_check: CHECK ((kind = ANY (ARRAY['clarification'::text, 'safety'::text, 'checkin'::text, 'goal'::text])))",
+    "prompt_kind_check: CHECK ((kind = ANY (ARRAY['clarification'::text, 'safety'::text, 'checkin'::text, 'goal'::text, 'which_child'::text])))",
     "prompt_outcome_check: CHECK ((outcome = ANY (ARRAY['open'::text, 'answered'::text, 'declined'::text, 'dismissed'::text, 'expired'::text, 'ignored'::text])))",
     "prompt_pkey: PRIMARY KEY (family_id, id)",
     "prompt_question_version_fkey: FOREIGN KEY (question_version) REFERENCES content.question_version(id)",
+    "prompt_which_child_check: CHECK (((kind <> 'which_child'::text) OR ((child IS NULL) AND (question_version IS NULL))))",
     "safety_links: TRIGGER DEFERRABLE INITIALLY DEFERRED"
    ],
    "grants": [
@@ -5096,6 +5258,7 @@
    "indexes": [
     "CREATE INDEX prompt_family_id_child_idx ON family.prompt USING btree (family_id, child)",
     "CREATE INDEX prompt_family_id_conversation_idx ON family.prompt USING btree (family_id, conversation)",
+    "CREATE INDEX prompt_family_id_incident_idx ON family.prompt USING btree (family_id, incident)",
     "CREATE INDEX prompt_family_id_plan_idx ON family.prompt USING btree (family_id, plan)",
     "CREATE INDEX prompt_family_id_reply_idx ON family.prompt USING btree (family_id, reply)",
     "CREATE INDEX prompt_question_version_idx ON family.prompt USING btree (question_version)",
@@ -5115,7 +5278,9 @@
     "CREATE TRIGGER a_scope BEFORE INSERT OR UPDATE ON family.prompt FOR EACH ROW EXECUTE FUNCTION family.check_scope()",
     "CREATE TRIGGER citation_gate BEFORE INSERT ON family.prompt FOR EACH ROW EXECUTE FUNCTION family.citation_gate()",
     "CREATE TRIGGER pin_citation BEFORE INSERT ON family.prompt FOR EACH ROW EXECUTE FUNCTION family.pin_citation()",
-    "CREATE TRIGGER prompt_origin BEFORE INSERT ON family.prompt FOR EACH ROW EXECUTE FUNCTION family.prompt_origin()"
+    "CREATE TRIGGER prompt_incident BEFORE INSERT ON family.prompt FOR EACH ROW EXECUTE FUNCTION family.prompt_incident()",
+    "CREATE TRIGGER prompt_origin BEFORE INSERT ON family.prompt FOR EACH ROW EXECUTE FUNCTION family.prompt_origin()",
+    "CREATE TRIGGER stamp_recorded BEFORE INSERT ON family.prompt FOR EACH ROW EXECUTE FUNCTION family.stamp_recorded()"
    ]
   },
   "family.question_target": {
@@ -5164,7 +5329,12 @@
   "family.record": {
    "column_grants": [
     "current_version app_runtime UPDATE",
-    "rebuild_required app_runtime UPDATE"
+    "current_version job_reader SELECT",
+    "family_id job_reader SELECT",
+    "id job_reader SELECT",
+    "kind job_reader SELECT",
+    "rebuild_required app_runtime UPDATE",
+    "rebuild_required job_reader SELECT"
    ],
    "columns": [
     "family_id uuid not null",
@@ -5178,7 +5348,7 @@
     "record_family_id_fkey: FOREIGN KEY (family_id) REFERENCES family.family(family_id) ON DELETE CASCADE",
     "record_family_id_id_current_version_fkey: FOREIGN KEY (family_id, id, current_version) REFERENCES family.record_version(family_id, record, version) DEFERRABLE INITIALLY DEFERRED",
     "record_family_id_id_kind_key: UNIQUE (family_id, id, kind)",
-    "record_kind_check: CHECK ((kind = ANY (ARRAY['child'::text, 'household_fact'::text, 'consent'::text, 'conversation'::text, 'incident'::text, 'message'::text, 'moment'::text, 'derived_label'::text, 'reply'::text, 'plan'::text, 'goal'::text, 'checkin'::text, 'goal_observation'::text, 'answered_question'::text])))",
+    "record_kind_check: CHECK ((kind = ANY (ARRAY['child'::text, 'household_fact'::text, 'consent'::text, 'conversation'::text, 'incident'::text, 'message'::text, 'moment'::text, 'derived_label'::text, 'reply'::text, 'plan'::text, 'goal'::text, 'checkin'::text, 'goal_observation'::text, 'answered_question'::text, 'stated_fact'::text])))",
     "record_pkey: PRIMARY KEY (family_id, id)"
    ],
    "grants": [
@@ -5202,6 +5372,7 @@
    ],
    "policies": [
     "cleanup RESTRICTIVE DELETE to {app_runtime} using (pg_trigger_depth() > 0) check -",
+    "job_reader PERMISSIVE SELECT to {job_reader} using (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid) check -",
     "transaction_scope PERMISSIVE ALL to {app_runtime,worker_runtime} using (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid) check (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid)"
    ],
    "rls": [
@@ -5756,6 +5927,105 @@
     "CREATE TRIGGER settings_version BEFORE INSERT OR UPDATE ON family.settings FOR EACH ROW EXECUTE FUNCTION family.settings_version()"
    ]
   },
+  "family.stated_fact": {
+   "column_grants": [
+    "child worker_runtime UPDATE",
+    "concern worker_runtime UPDATE",
+    "fact worker_runtime UPDATE",
+    "fact_revision worker_runtime UPDATE",
+    "family_id worker_runtime SELECT",
+    "id worker_runtime SELECT",
+    "invalidated_at app_runtime UPDATE",
+    "invalidated_at worker_runtime SELECT",
+    "invalidated_at worker_runtime UPDATE",
+    "reason_code app_runtime UPDATE",
+    "reason_code worker_runtime UPDATE",
+    "source_message worker_runtime SELECT",
+    "source_version worker_runtime SELECT",
+    "span_end worker_runtime UPDATE",
+    "span_start worker_runtime UPDATE",
+    "valid_until worker_runtime SELECT",
+    "value_code worker_runtime UPDATE",
+    "version app_runtime UPDATE"
+   ],
+   "columns": [
+    "family_id uuid not null",
+    "id uuid not null",
+    "child uuid",
+    "incident uuid not null",
+    "fact uuid",
+    "fact_revision uuid",
+    "value_code text",
+    "concern boolean not null",
+    "source text not null",
+    "source_message uuid not null",
+    "source_version bigint not null",
+    "span_start integer",
+    "span_end integer",
+    "stated_at timestamp with time zone not null",
+    "valid_until timestamp with time zone not null",
+    "invalidated_at timestamp with time zone",
+    "reason_code text",
+    "version bigint not null"
+   ],
+   "constraints": [
+    "require_source: TRIGGER DEFERRABLE INITIALLY DEFERRED",
+    "stated_fact_child_check: CHECK (((invalidated_at IS NOT NULL) OR (child IS NOT NULL) OR concern))",
+    "stated_fact_content_check: CHECK (((invalidated_at IS NOT NULL) OR concern OR ((value_code IS NOT NULL) AND (span_start IS NOT NULL))))",
+    "stated_fact_ended_check: CHECK (((invalidated_at IS NULL) = (reason_code IS NULL)))",
+    "stated_fact_expired_check: CHECK (((reason_code IS DISTINCT FROM 'expired'::text) OR ((fact IS NULL) AND (value_code IS NULL) AND (span_start IS NULL) AND (child IS NULL) AND (NOT concern))))",
+    "stated_fact_fact_revision_fact_fkey: FOREIGN KEY (fact_revision, fact) REFERENCES content.fact_revision(id, fact)",
+    "stated_fact_family_id_child_fkey: FOREIGN KEY (family_id, child) REFERENCES family.child(family_id, id) DEFERRABLE INITIALLY DEFERRED",
+    "stated_fact_family_id_fkey: FOREIGN KEY (family_id) REFERENCES family.family(family_id) ON DELETE CASCADE",
+    "stated_fact_family_id_incident_fkey: FOREIGN KEY (family_id, incident) REFERENCES family.incident(family_id, id) DEFERRABLE INITIALLY DEFERRED",
+    "stated_fact_family_id_source_message_fkey: FOREIGN KEY (family_id, source_message) REFERENCES family.message(family_id, id) DEFERRABLE INITIALLY DEFERRED",
+    "stated_fact_family_id_source_message_source_version_fkey: FOREIGN KEY (family_id, source_message, source_version) REFERENCES family.record_version(family_id, record, version) DEFERRABLE INITIALLY DEFERRED",
+    "stated_fact_pkey: PRIMARY KEY (family_id, id)",
+    "stated_fact_reason_check: CHECK ((reason_code = ANY (ARRAY['replaced'::text, 'expired'::text, 'corrected'::text, 'withdrawn'::text, 'closed'::text, 'revoked'::text, 'deleted'::text])))",
+    "stated_fact_source_check: CHECK ((source = ANY (ARRAY['parent'::text, 'child'::text, 'someone_else'::text])))",
+    "stated_fact_span_check: CHECK ((((span_start IS NULL) = (span_end IS NULL)) AND (span_start >= 0) AND (span_end > span_start)))",
+    "stated_fact_topic_check: CHECK ((((fact IS NULL) = (fact_revision IS NULL)) AND ((invalidated_at IS NOT NULL) OR (fact IS NOT NULL))))",
+    "stated_fact_value_check: CHECK (((value_code ~ '^[a-z][a-z0-9_]{0,31}$'::text) AND (value_code <> 'declined'::text)))",
+    "stated_fact_version_check: CHECK ((version > 0))"
+   ],
+   "grants": [
+    "app_runtime DELETE",
+    "app_runtime INSERT",
+    "app_runtime SELECT",
+    "migrator DELETE",
+    "migrator INSERT",
+    "migrator MAINTAIN",
+    "migrator REFERENCES",
+    "migrator SELECT",
+    "migrator TRIGGER",
+    "migrator TRUNCATE",
+    "migrator UPDATE"
+   ],
+   "indexes": [
+    "CREATE INDEX stated_expiry ON family.stated_fact USING btree (valid_until)",
+    "CREATE INDEX stated_fact_fact_revision_fact_idx ON family.stated_fact USING btree (fact_revision, fact)",
+    "CREATE INDEX stated_fact_family_id_child_idx ON family.stated_fact USING btree (family_id, child)",
+    "CREATE INDEX stated_fact_family_id_incident_idx ON family.stated_fact USING btree (family_id, incident)",
+    "CREATE INDEX stated_fact_family_id_source_message_idx ON family.stated_fact USING btree (family_id, source_message)",
+    "CREATE INDEX stated_fact_family_id_source_message_source_version_idx ON family.stated_fact USING btree (family_id, source_message, source_version)",
+    "CREATE UNIQUE INDEX stated_fact_pkey ON family.stated_fact USING btree (family_id, id)"
+   ],
+   "policies": [
+    "cleanup RESTRICTIVE DELETE to {app_runtime} using (pg_trigger_depth() > 0) check -",
+    "transaction_scope PERMISSIVE ALL to {app_runtime,worker_runtime} using (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid) check (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid)"
+   ],
+   "rls": [
+    true,
+    true
+   ],
+   "triggers": [
+    "CREATE CONSTRAINT TRIGGER require_source AFTER INSERT ON family.stated_fact DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION family.require_source()",
+    "CREATE TRIGGER a_scope BEFORE INSERT OR UPDATE ON family.stated_fact FOR EACH ROW EXECUTE FUNCTION family.check_scope()",
+    "CREATE TRIGGER stated_scope BEFORE INSERT OR UPDATE ON family.stated_fact FOR EACH ROW EXECUTE FUNCTION family.stated_scope()",
+    "CREATE TRIGGER track_version AFTER INSERT OR UPDATE ON family.stated_fact FOR EACH ROW EXECUTE FUNCTION family.track_version()",
+    "CREATE TRIGGER worker_write BEFORE UPDATE ON family.stated_fact FOR EACH ROW EXECUTE FUNCTION family.worker_write()"
+   ]
+  },
   "ops.adverse_report": {
    "column_grants": [
     "card app_runtime INSERT",
@@ -5810,6 +6080,7 @@
   "ops.deletion_request": {
    "column_grants": [
     "completed_at worker_runtime UPDATE",
+    "family_id job_reader SELECT",
     "family_id worker_runtime SELECT",
     "id worker_runtime SELECT",
     "provider_step worker_runtime SELECT",
@@ -5855,6 +6126,7 @@
     "CREATE UNIQUE INDEX deletion_request_pkey ON ops.deletion_request USING btree (id)"
    ],
    "policies": [
+    "job_reader PERMISSIVE SELECT to {job_reader} using (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid) check -",
     "transaction_scope PERMISSIVE ALL to {app_runtime,worker_runtime} using (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid) check (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid)"
    ],
    "rls": [
@@ -5939,8 +6211,10 @@
   "ops.tombstone": {
    "column_grants": [
     "client_message_id worker_runtime SELECT",
+    "family_id job_reader SELECT",
     "family_id worker_runtime SELECT",
     "id worker_runtime SELECT",
+    "record_id job_reader SELECT",
     "record_id worker_runtime SELECT",
     "record_kind worker_runtime SELECT"
    ],
@@ -5959,7 +6233,7 @@
     "tombstone_family_id_client_message_id_key: UNIQUE (family_id, client_message_id)",
     "tombstone_family_id_record_kind_record_id_key: UNIQUE (family_id, record_kind, record_id)",
     "tombstone_pkey: PRIMARY KEY (id)",
-    "tombstone_record_kind_check: CHECK ((record_kind = ANY (ARRAY['child'::text, 'household_fact'::text, 'consent'::text, 'conversation'::text, 'incident'::text, 'message'::text, 'moment'::text, 'derived_label'::text, 'reply'::text, 'plan'::text, 'goal'::text, 'checkin'::text, 'goal_observation'::text, 'answered_question'::text, 'family'::text, 'account'::text, 'caregiver'::text, 'job'::text, 'prompt'::text, 'safety_event'::text])))"
+    "tombstone_record_kind_check: CHECK ((record_kind = ANY (ARRAY['child'::text, 'household_fact'::text, 'consent'::text, 'conversation'::text, 'incident'::text, 'message'::text, 'moment'::text, 'derived_label'::text, 'reply'::text, 'plan'::text, 'goal'::text, 'checkin'::text, 'goal_observation'::text, 'answered_question'::text, 'family'::text, 'account'::text, 'caregiver'::text, 'job'::text, 'prompt'::text, 'safety_event'::text, 'stated_fact'::text])))"
    ],
    "grants": [
     "app_runtime INSERT",
@@ -5980,6 +6254,7 @@
     "CREATE UNIQUE INDEX tombstone_pkey ON ops.tombstone USING btree (id)"
    ],
    "policies": [
+    "job_reader PERMISSIVE SELECT to {job_reader} using (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid) check -",
     "transaction_scope PERMISSIVE ALL to {app_runtime,worker_runtime} using (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid) check (family_id = (NULLIF(current_setting('app.family_id'::text, true), ''::text))::uuid)"
    ],
    "rls": [
