@@ -17,6 +17,7 @@ from app.errors import ApiError
 
 NAMESPACE = UUID("1326d601-bef0-44fc-b756-ac3898625441")
 HOLD = re.compile(r"(?i)\bh\s*o\s*l\s*d\b")
+DEPENDENCY_HOLD = re.compile(HOLD.pattern + r"\s*:")
 UNSAFE = re.compile(
     r"(?i)\+?\d[\d ()-]{6,}\d|\b(?:911|999|112|988|111|000|helpline|hotline|"
     r"childline|samaritans|emergency services|police|social services|"
@@ -318,6 +319,11 @@ def prepare(file: Obj) -> Plan:
             plan.problem("undeclared_record", f"/dependencies/{group}")
     if set(register) - needed:
         plan.problem("undeclared_record", "/dependencies/rights_register")
+    for group, keys in (("situations", used_situations), ("sources", needed)):
+        for key in sorted(keys):
+            record = original[group].get(key)
+            if record and DEPENDENCY_HOLD.search(record["notes"] or ""):
+                plan.problem("dependency_hold", plan.paths[group, key] + "/notes", by_ref[key])
     for sid in sorted(needed):
         users = by_ref[sid]
         source = sources.get(sid)
@@ -458,6 +464,9 @@ def card_plan(
         plan.problem("inventory_mismatch", "/dependencies/inventory", {key})
         return
     inventory_path = plan.paths["inventory", key]
+    # The handoff must identify at least one accountable human, even for AI drafts.
+    if not inventory["editors"]:
+        plan.problem("missing_editors", inventory_path + "/editors", {key})
     held = inventory["status"] == "held"
     issues = inventory["issues"]
     markers = []
@@ -515,7 +524,7 @@ def card_plan(
             not passage
             or not x["location"]
             or not x["location"].strip()
-            or not normal(passage)
+            or sum(ch.isalnum() for ch in normal(passage)) < 2
             or ("..." in normal(passage) or normal(passage) not in captures.get(source, ""))
         ):
             fail("unverified_passage", path + "/passage")
