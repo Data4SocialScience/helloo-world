@@ -3,6 +3,7 @@ import { fetchInTime } from "../api/time-limit";
 import type { Detail, Move, Schema, Staff } from "./policy";
 
 export class Failure extends Error {
+  reused = false;
   status: number;
   issues: Schema["StaffIssue"][];
   constructor(status = 0, issues: Schema["StaffIssue"][] = []) {
@@ -28,7 +29,8 @@ export function staffApi(
 ) {
   // Scoped to this login. No decision data survives a refusal.
   let unconfirmed = false;
-  async function request<T>(path: string, move?: Move, reviewedAs?: Staff): Promise<T> {
+  async function request<T>(path: string, move?: object, reviewedAs?: Staff, method = "POST"): Promise<T> {
+    if (path.split("?")[0]?.includes("..") || path.includes("\\")) throw new Failure(400);
     const pass = await auth.passFor(subject);
     signal.throwIfAborted();
     if (pass.state !== "ready") {
@@ -47,12 +49,18 @@ export function staffApi(
       redirect: "error",
       credentials: "omit",
       headers: { Authorization: "Bearer " + pass.token, ...(move && { "Content-Type": "application/json" }) },
-      method: move ? "POST" : "GET",
+      method: move ? method : "GET",
       body: move ? JSON.stringify(move) : undefined,
     });
     signal.throwIfAborted();
     if (response.status === 401 || response.status === 403) leave(response.status);
     if (move && [400, 404, 409, 413, 422].includes(response.status)) unconfirmed = false;
+    if (response.status === 409) {
+      const failure = new Failure(409);
+      const error = (await response.json().catch(() => null)) as { reason?: string } | null;
+      failure.reused = error?.reason === "id_reused";
+      throw failure;
+    }
     if (response.status === 422) {
       const data = (await response.json()) as Schema["StaffIssues"];
       throw new Failure(422, data.issues);
@@ -81,8 +89,13 @@ export function staffApi(
     return data;
   }
   return {
+    read: <T>(path: string) => request<T>(path),
+    write: <T>(path: string, data: object, staff: Staff, method = "POST") =>
+      request<T>(path, data, staff, method),
     unconfirmed: () => unconfirmed,
-    checkedHistory: () => { unconfirmed = false; },
+    checkedHistory: () => {
+      unconfirmed = false;
+    },
     session: () => request<Staff>("session"),
     list: (filters: URLSearchParams) => request<Schema["CardList"]>("cards?" + filters.toString()),
     detail,

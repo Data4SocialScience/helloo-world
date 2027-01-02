@@ -6,7 +6,12 @@ import { createSignIn } from "../sign-in/sign-in";
 import { Button, TextField, Notice } from "../ui/controls";
 import logo from "../features/sign-in/google-logo/google-g.png";
 import "../ui/base.css";
-import { clearUnsent, verified } from "./unsent";
+import { clearDrafts, clearUnsent, verified, hasDrafts } from "./unsent";
+window.addEventListener("beforeunload", (event) => {
+  if (hasDrafts()) {
+    event.preventDefault();
+  }
+});
 import type { Staff } from "./policy";
 import { staffApi } from "./api";
 
@@ -14,7 +19,8 @@ silenceRawFaults();
 const code = new URLSearchParams(location.search).get("code");
 const cancelled = location.search.includes("error=") || location.hash.includes("error=");
 history.replaceState(null, "", "/staff/");
-const expired = "Sign in again with your email code to recover unsent text on this tab. If a decision was pending, use may continue. Check history before deciding again.";
+const expired =
+  "Sign in again with your email code to recover unsent text on this tab. If a decision was pending, use may continue. Check history before deciding again.";
 const auth = createSignIn(
   { address: import.meta.env.VITE_SIGN_IN_ADDRESS, key: import.meta.env.VITE_SIGN_IN_KEY },
   "staff",
@@ -50,13 +56,7 @@ function leave(status = 0) {
     <Login
       pending={pendingWarning}
       key={crypto.randomUUID()}
-      notice={
-        status === 403
-          ? "Access unavailable."
-          : status === 401
-            ? expired
-            : ""
-      }
+      notice={status === 403 ? "Access unavailable." : status === 401 ? expired : ""}
     />,
   );
   void auth.signOutHere(status !== 401);
@@ -183,6 +183,7 @@ async function check() {
       leave(403);
       return;
     }
+    if (!staff.roles.includes("author")) clearDrafts();
     verified(who.id, staff.staff_id);
     permitted = staff;
     let place: { top: number; focus: Element | null } | undefined;
@@ -198,12 +199,25 @@ async function check() {
               <h1>Access could not be checked</h1>
               <p>Any pending decision is unconfirmed. Use may continue.</p>
               <Button onClick={() => void resume()}>Retry</Button>{" "}
-              <Button kind="quiet" onClick={() => { leave(); }}>Sign out</Button>
+              <Button
+                kind="quiet"
+                onClick={() => {
+                  leave();
+                }}
+              >
+                Sign out
+              </Button>
             </main>
           )}
           <div hidden={state !== "ready"}>
             <Suspense fallback={<main>Opening library…</main>}>
-              <Workspace staff={staff} api={api} signOut={() => { leave(); }} />
+              <Workspace
+                staff={staff}
+                api={api}
+                signOut={() => {
+                  leave();
+                }}
+              />
             </Suspense>
           </div>
         </>,
@@ -217,26 +231,40 @@ async function check() {
       permitted = undefined;
       node.hidden = true;
       if (away || document.hidden) return;
-      flushSync(() => { render("checking"); });
+      flushSync(() => {
+        render("checking");
+      });
       node.hidden = false;
       try {
         const current = await api.session();
         if (obsolete()) return;
         if (!current.staff_id || !Array.isArray(current.roles) || !Array.isArray(current.review_classes))
           throw Error();
-        if (current.staff_id !== staff.staff_id || !current.roles.some((r) =>
-          ["author", "clinical_reviewer", "reviewer", "publisher", "product_owner"].includes(r))) {
+        if (
+          current.staff_id !== staff.staff_id ||
+          !current.roles.some((r) =>
+            ["author", "clinical_reviewer", "reviewer", "publisher", "product_owner"].includes(r),
+          )
+        ) {
           leave(403);
           return;
         }
-        if (JSON.stringify(current.roles) !== JSON.stringify(staff.roles) ||
-            JSON.stringify(current.review_classes) !== JSON.stringify(staff.review_classes))
+        if (
+          JSON.stringify(current.roles) !== JSON.stringify(staff.roles) ||
+          JSON.stringify(current.review_classes) !== JSON.stringify(staff.review_classes)
+        ) {
+          if (!current.roles.includes("author")) clearDrafts();
           staff = current;
-        flushSync(() => { render(); });
+        }
+        flushSync(() => {
+          render();
+        });
         permitted = staff;
       } catch {
         if (obsolete()) return;
-        flushSync(() => { render("failed"); });
+        flushSync(() => {
+          render("failed");
+        });
       }
       if (permitted) {
         window.scrollTo(0, place.top);
@@ -251,16 +279,24 @@ async function check() {
     }
     refresh = () => void resume();
     document.addEventListener("visibilitychange", refresh, { signal });
-    window.addEventListener("pagehide", () => {
-      away = true;
-      void resume();
-    }, { signal });
-    window.addEventListener("pageshow", (event) => {
-      if (event.persisted) {
-        away = false;
+    window.addEventListener(
+      "pagehide",
+      () => {
+        away = true;
         void resume();
-      }
-    }, { signal });
+      },
+      { signal },
+    );
+    window.addEventListener(
+      "pageshow",
+      (event) => {
+        if (event.persisted) {
+          away = false;
+          void resume();
+        }
+      },
+      { signal },
+    );
     render();
     if (document.hidden) void resume();
   } catch {
@@ -285,14 +321,7 @@ auth.onChange((change) => {
   if (change.kind === "signed_out") {
     if (change.onPurpose) clearUnsent();
     reset();
-    root.render(
-      <Login
-        pending={pendingWarning}
-        notice={
-          change.onPurpose ? "" : expired
-        }
-      />,
-    );
+    root.render(<Login pending={pendingWarning} notice={change.onPurpose ? "" : expired} />);
   } else if (change.who.id !== active) void check();
   else refresh?.();
 });
