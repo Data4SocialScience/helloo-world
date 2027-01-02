@@ -157,3 +157,43 @@
 .staff .safety-removals li {
   font-weight: 600;
 }
+.staff :where(fieldset, .tools > *, .author, .columns > *) {
+  min-width: 0;
+  max-width: 100%;
+}
+.staff fieldset {
+  margin: 1rem 0;
+  padding: 0.8rem;
+  border: 1px solid var(--color-line);
+  border-radius: 0.8rem;
+}
+.staff :where(input, select, textarea) {
+  max-width: 100%;
+}
+.staff label,
+.staff select {
+  display: block;
+  margin-block: 0.5rem;
+}
+.staff label select,
+.staff input[type="file"] {
+  min-height: 44px;
+  font: inherit;
+}
+.staff input[type="checkbox"] {
+  width: 24px;
+  height: 24px;
+  vertical-align: middle;
+}
+.staff pre {
+  white-space: pre-wrap;
+  font: inherit;
+}
+.staff :where(article, pre, code, h1, h2, p, .button, label) {
+  overflow-wrap: anywhere;
+}
+.staff .columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));
+  gap: 1rem;
+}

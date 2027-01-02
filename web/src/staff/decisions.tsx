@@ -5,6 +5,8 @@ import { remember, recall } from "./unsent";
 import { AccessInterrupted, Failure, type Api } from "./api";
 import {
   allowed,
+  latestClass,
+  liftable,
   classes,
   guard,
   issueText,
@@ -22,9 +24,10 @@ const effect: Record<Action, string> = {
   approve: "Records approval of these exact words. Nothing starts serving.",
   request_changes: "Reopens this draft for the author.",
   return_to_draft: "Voids approval. The card needs a fresh review.",
-  publish: "Starts serving this version. No earlier publication is listed.",
+  publish: "Starts serving this version after the publication checks succeed.",
   // DECISION_PENDING: D17 · placeholder operational copy for the rehearsal.
-  withdraw: "Stops use immediately and permanently. Earlier replies remain in history. Families who were shown this card will see a notice.",
+  withdraw:
+    "Stops use immediately and permanently. Earlier replies remain in history. Families who were shown this card will see a notice.",
   hold: "A hold can stop every version, including future versions. Holding a draft can also stop a live version with the same wording. Check the versions covered after confirmation.",
   lift_hold: "Resolves only this concern. Use may resume if no other restriction applies.",
   classify: "Changes how withdrawal is recorded. Material expiry can trigger family notices.",
@@ -40,11 +43,15 @@ interface Props {
 }
 export function Decisions({ card, staff, api, update, lock }: Props) {
   const [selection, select] = useState<{ action: Action; staff: Staff }>();
-  const choose = (action?: Action) => { select(action ? { action, staff } : undefined); };
+  const choose = (action?: Action) => {
+    select(action ? { action, staff } : undefined);
+  };
   const [reason, write] = useState("");
   const [date, setDate] = useState("");
   const [classification, setClass] = useState("");
   const [hold, setHold] = useState("");
+  const [step, finding] = useState("");
+  const [replacement, replace] = useState("");
   const [message, say] = useState("");
   const [unknown, uncertain] = useState(false);
   const [busy, wait] = useState(false);
@@ -64,14 +71,20 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
   const choices = allowed(card, staff);
   const needsReason = action !== "approve" && action !== "publish";
   const needsClass =
-    action === "withdraw" || action === "classify" || (action === "approve" && !!s.serving_version_id);
+    action === "withdraw" ||
+    action === "classify" ||
+    (action === "approve" && !!(s.published || s.serving_version_id)) ||
+    (action === "publish" && !!s.published);
   const expiry = card.history.some((h) => h.classification?.startsWith("expired_"));
   // DECISION_PENDING: D17. No clinical downgrade, guessed replacement or automatic confirmation.
-  const options = expiry
-    ? ["expired_no_change", "expired_material"]
-    : action === "withdraw"
-      ? ["error", "safety", "evidence"]
-      : ["superseded_minor", "superseded_material", "error", "safety", "evidence"];
+  const options =
+    action === "publish" && card.proposed_class
+      ? [card.proposed_class]
+      : expiry
+        ? ["expired_no_change", "expired_material"]
+        : action === "withdraw"
+          ? ["error", "safety", "evidence"]
+          : ["superseded_minor", "superseded_material", "error", "safety", "evidence"];
   const reasonKey = (a: Action, issue = "") => JSON.stringify([staff.staff_id, s.version_id, a, issue]);
   function close() {
     if (action) remember(reasonKey(action, hold), "");
@@ -80,6 +93,8 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
     setDate("");
     setClass("");
     setHold("");
+    finding("");
+    replace("");
     say("");
   }
   async function send() {
@@ -100,7 +115,10 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
         JSON.stringify(guard(current.summary)) !== JSON.stringify(guard(s)) ||
         current.summary.serving_version_id !== s.serving_version_id ||
         current.approval_cycle !== card.approval_cycle ||
-        (action === "lift_hold" && !openHolds(current).some((h) => h.hold_id === hold)) ||
+        JSON.stringify(current.summary.published) !== JSON.stringify(s.published) ||
+        current.proposed_class !== card.proposed_class ||
+        current.latest_decision_id !== card.latest_decision_id ||
+        (action === "lift_hold" && !liftable(current).some((h) => h.hold_id === hold)) ||
         !allowed(current, staff).includes(action)
       ) {
         if (unknown) api.checkedHistory();
@@ -113,8 +131,8 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
         say(
           unknown
             ? "Current record loaded. " +
-              (current.summary.revision !== s.revision ? "The record changed. " : "") +
-              "Check history before deciding again."
+                (current.summary.revision !== s.revision ? "The record changed. " : "") +
+                "Check history before deciding again."
             : "This changed while you were reading. Review the new record.",
         );
         uncertain(false);
@@ -124,21 +142,34 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
       if (needsReason) move.reason = reason.trim();
       if (needsClass) move.classification = classification as Move["classification"];
       if (action === "approve") move.review_date = date;
+      if (action === "publish" && s.published) move.replaces = guard(s.published);
+      if (action === "confirm_class") move.classification = latestClass(card);
+      if ((action === "approve" || action === "classify") && step) move.changes_step = step === "yes";
+      if (action === "withdraw" && replacement.trim()) move.replacement_id = replacement.trim();
       if (action === "lift_hold") move.hold_id = hold;
       posted = true;
       const result = await api.detail(s.version_id, move, staff);
       update(result);
       close();
-      const covered = action === "hold"
-        ? openHolds(result).map((h) => coverage(result, h)).join(" · ") || "Coverage unavailable. Check the record."
-        : "";
-      say(["Decision recorded", states[result.summary.state], time(result.saved_at), covered].filter(Boolean).join(" · "));
+      const covered =
+        action === "hold"
+          ? openHolds(result)
+              .map((h) => coverage(result, h))
+              .join(" · ") || "Coverage unavailable. Check the record."
+          : "";
+      say(
+        ["Decision recorded", states[result.summary.state], time(result.saved_at), covered]
+          .filter(Boolean)
+          .join(" · "),
+      );
     } catch (error) {
       if (error instanceof AccessInterrupted) {
         choose(undefined);
-        say(error.suspended
-          ? "You left the screen before it was sent. No decision sent."
-          : "Access changed during the check. No decision sent. Review the record again.");
+        say(
+          error.suspended
+            ? "You left the screen before it was sent. No decision sent."
+            : "Access changed during the check. No decision sent. Review the record again.",
+        );
       } else if (error instanceof Failure && error.status === 409) {
         uncertain(true);
         say("This changed while you were reading. Reload before deciding again.");
@@ -163,7 +194,9 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
       <h2 ref={heading} tabIndex={-1}>
         {action ? labels[action] : "Decision"}
       </h2>
-      {selection && !action && <Notice kind="problem">Access changed. Check your available decisions again.</Notice>}
+      {selection && !action && (
+        <Notice kind="problem">Access changed. Check your available decisions again.</Notice>
+      )}
       {message && (
         <Notice kind={message.startsWith("Decision recorded") ? "news" : "problem"}>{message}</Notice>
       )}
@@ -184,7 +217,9 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
           <Flags row={s} />
           <p>{effect[action]}</p>
           {action === "withdraw" && <small>Placeholder wording pending review</small>}
-          {action === "approve" && needsClass && <p>The reason class describes why the previous version would be replaced.</p>}
+          {action === "approve" && needsClass && (
+            <p>The reason class describes why the previous version would be replaced.</p>
+          )}
           {s.serving_version && <p>Current serving version · {s.serving_version}</p>}
           {action === "approve" && (
             <TextField
@@ -197,6 +232,32 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
                 setDate(e.target.value);
               }}
             />
+          )}
+          {action === "confirm_class" && (
+            <p>
+              Confirm {latestClass(card)?.replaceAll("_", " ")} · Decision {card.latest_decision_id}
+            </p>
+          )}
+          {(action === "approve" || action === "classify") && (
+            <SelectField
+              label="Does this change the step?"
+              value={step}
+              disabled={busy}
+              onChange={(e) => {
+                finding(e.target.value);
+              }}
+            >
+              <option value="">No finding recorded</option>
+              <option value="yes">Yes</option>
+              <option value="no">No</option>
+            </SelectField>
+          )}
+          {action === "publish" && s.published && (
+            <p>
+              Replaces version {card.versions.find((v) => v.version_id === s.published?.version_id)?.version}{" "}
+              · {s.published.version_id}. Latest version {s.latest_version}. Proposed class ·{" "}
+              {card.proposed_class?.replaceAll("_", " ")}.
+            </p>
           )}
           {action === "publish" && (
             <p>
@@ -214,7 +275,7 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
               }}
             >
               <option value="">Choose one</option>
-              {openHolds(card).map((h) => (
+              {liftable(card).map((h) => (
                 <option key={h.hold_id} value={h.hold_id}>
                   {h.reason} · {time(h.placed_at)}
                 </option>
@@ -239,9 +300,20 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
             </SelectField>
           )}
           {action === "withdraw" && (
-            <p>
-              Replacement linking is unavailable. Withdrawal does not wait for classification confirmation.
-            </p>
+            <>
+              <p>
+                Withdrawal does not wait for classification confirmation. Leave the replacement blank if
+                uncertain.
+              </p>
+              <TextField
+                label="Usable replacement version ID (optional)"
+                value={replacement}
+                disabled={busy}
+                onChange={(e) => {
+                  replace(e.target.value);
+                }}
+              />
+            </>
           )}
           {needsReason && (
             <TextField
@@ -299,8 +371,13 @@ export function Decisions({ card, staff, api, update, lock }: Props) {
           {!choices.length && <p>No available decisions for this account.</p>}
         </div>
       )}
-      {!action && <ApprovalBlock card={card} clinical={staff.roles.includes("clinical_reviewer")}
-        assigned={staff.review_classes.includes(s.content_class)} />}
+      {!action && (
+        <ApprovalBlock
+          card={card}
+          clinical={staff.roles.includes("clinical_reviewer")}
+          assigned={staff.review_classes.includes(s.content_class)}
+        />
+      )}
       {staff.roles.includes("author") && (
         <p className="hint">
           Rights stop unavailable here. Escalate a rights concern to the operator immediately. Only the

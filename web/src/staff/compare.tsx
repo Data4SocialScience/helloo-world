@@ -3,13 +3,24 @@ import { answerRule } from "./presentation";
 
 type Fields = Record<string, unknown>;
 const names: Record<string, string> = {
-  wording: "Wording", locked: "Must stay word for word", kind: "Type",
-  uses_disclosure: "Uses a disclosure", evidence: "Evidence", variant: "Variant",
-  source_version_id: "Source version", rights_revision: "Rights record",
-  fact_version_id: "Fact definition", question_version_id: "Linked question",
-  situation_version_id: "Situation version", goal_template_version_id: "Goal template",
-  plain_words: "Description", operator: "Matching rule", value: "Required answer",
-  conditions: "Conditions", position: "Reading order", hash: "Record fingerprint",
+  wording: "Wording",
+  locked: "Must stay word for word",
+  kind: "Type",
+  uses_disclosure: "Uses a disclosure",
+  evidence: "Evidence",
+  variant: "Variant",
+  source_version_id: "Source version",
+  rights_revision: "Rights record",
+  fact_version_id: "Fact definition",
+  question_version_id: "Linked question",
+  situation_version_id: "Situation version",
+  goal_template_version_id: "Goal template",
+  plain_words: "Description",
+  operator: "Matching rule",
+  value: "Required answer",
+  conditions: "Conditions",
+  position: "Reading order",
+  hash: "Record fingerprint",
 };
 function title(field: string) {
   const label = field.replaceAll("_", " ");
@@ -22,12 +33,15 @@ function items(card: Detail) {
   function add(key: string, name: string, data: Fields) {
     rows.set(key, { name, data });
   }
-  claims.forEach(({ number, ...claim }, i) => { add("statement" + String(number), "Statement " + String(number), { ...claim, position: i + 1 }); });
+  claims.forEach(({ number, ...claim }, i) => {
+    add("statement" + String(number), "Statement " + String(number), { ...claim, position: i + 1 });
+  });
   for (const condition of conditions) {
     const { number, operator, value, ...fields } = condition;
     const { rule, labels } = answerRule(card, condition);
     add("condition" + String(number), "Condition " + String(number), {
-      ...fields, matching_rule: rule,
+      ...fields,
+      matching_rule: rule,
       required_answer: Array.isArray(value) ? labels : labels[0],
       rule_codes: { operator, value },
     });
@@ -47,11 +61,13 @@ function items(card: Detail) {
   }
   for (const q of card.questions)
     add("question" + q.summary.version_id, "Question · " + q.summary.key, {
-      version: q.summary.version, state: q.summary.state, hash: q.summary.hash, ...q.fields,
+      version: q.summary.version,
+      state: q.summary.state,
+      hash: q.summary.hash,
+      ...q.fields,
     });
   if (card.situation) add("situation", "Situation", card.situation);
-  for (const [key, value] of Object.entries(fields))
-    add("field" + key, title(key), { [key]: value });
+  for (const [key, value] of Object.entries(fields)) add("field" + key, title(key), { [key]: value });
   return rows;
 }
 
@@ -71,13 +87,17 @@ function Lines({ label, values }: { label: string; values: unknown[] }) {
   return (
     <div>
       <strong>{label}</strong>
-      {!values.length ? <p>None</p> : (
+      {!values.length ? (
+        <p>None</p>
+      ) : (
         <ul>
           {values.map((value, index) => (
             <li key={index} className="change">
-              {value && typeof value === "object"
-                ? <Differences before={{}} after={value as Fields} />
-                : String(value)}
+              {value && typeof value === "object" ? (
+                <Differences before={{}} after={value as Fields} />
+              ) : (
+                String(value)
+              )}
             </li>
           ))}
         </ul>
@@ -116,8 +136,16 @@ function safetyRemovals(previous: Schema["CardFields"], current: Schema["CardFie
   for (const condition of previous.conditions) {
     if (condition.kind !== "safety_critical" && !condition.exclusion) continue;
     const next = current.conditions.find((c) => c.number === condition.number);
-    if (next?.kind !== condition.kind || next.exclusion !== condition.exclusion ||
-        next.plain_words !== condition.plain_words)
+    if (
+      next?.kind !== condition.kind ||
+      next.exclusion !== condition.exclusion ||
+      next.plain_words !== condition.plain_words ||
+      next.operator !== condition.operator ||
+      next.question_version_id !== condition.question_version_id ||
+      next.fact_version_id !== condition.fact_version_id ||
+      next.caution_claim !== condition.caution_claim ||
+      JSON.stringify(next.value) !== JSON.stringify(condition.value)
+    )
       lines.push("Condition " + String(condition.number) + " · " + condition.plain_words);
   }
   return lines;
@@ -130,37 +158,55 @@ function SummaryValue({ field, value }: { field: string; value: unknown }) {
   if (typeof value === "string" && !/(?:_id|hash|revision|operator|value|key|code)$/.test(field)) {
     return <>{["kind", "variant", "state"].includes(field) ? value.replaceAll("_", " ") : value}</>;
   }
-  return <details><summary>{title(field)} details</summary>{JSON.stringify(value, null, 2)}</details>;
+  return (
+    <details>
+      <summary>{title(field)} details</summary>
+      {JSON.stringify(value, null, 2)}
+    </details>
+  );
 }
 
 function Differences({ before, after }: { before: Fields; after: Fields }) {
   const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])];
-  return keys.filter((k) => !same(before[k], after[k])).map((field) => {
-    const left = before[field];
-    const right = after[field];
-    const nested = (v: unknown): v is Fields => !!v && typeof v === "object" && !Array.isArray(v);
-    if (field === "rule_codes") return (
-      <details key={field}>
-        <summary>Matching rule codes</summary>
-        Before {JSON.stringify(left)} · Now {JSON.stringify(right)}
-      </details>
-    );
-    return (
-      <div key={field}>
-        <b>{title(field)}</b>
-        {Array.isArray(left) || Array.isArray(right) ? (
-          <ListChanges before={Array.isArray(left) ? left : []} after={Array.isArray(right) ? right : []} />
-        ) : nested(left) || nested(right) ? (
-          <Differences before={nested(left) ? left : {}} after={nested(right) ? right : {}} />
-        ) : (
-          <div className="pair">
-            <div>Before<div className="change"><SummaryValue field={field} value={left} /></div></div>
-            <div>Now<div className="change"><SummaryValue field={field} value={right} /></div></div>
-          </div>
-        )}
-      </div>
-    );
-  });
+  return keys
+    .filter((k) => !same(before[k], after[k]))
+    .map((field) => {
+      const left = before[field];
+      const right = after[field];
+      const nested = (v: unknown): v is Fields => !!v && typeof v === "object" && !Array.isArray(v);
+      if (field === "rule_codes")
+        return (
+          <details key={field}>
+            <summary>Matching rule codes</summary>
+            Before {JSON.stringify(left)} · Now {JSON.stringify(right)}
+          </details>
+        );
+      return (
+        <div key={field}>
+          <b>{title(field)}</b>
+          {Array.isArray(left) || Array.isArray(right) ? (
+            <ListChanges before={Array.isArray(left) ? left : []} after={Array.isArray(right) ? right : []} />
+          ) : nested(left) || nested(right) ? (
+            <Differences before={nested(left) ? left : {}} after={nested(right) ? right : {}} />
+          ) : (
+            <div className="pair">
+              <div>
+                Before
+                <div className="change">
+                  <SummaryValue field={field} value={left} />
+                </div>
+              </div>
+              <div>
+                Now
+                <div className="change">
+                  <SummaryValue field={field} value={right} />
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    });
 }
 
 export function Changes({ older, card }: { older: Detail; card: Detail }) {
@@ -172,8 +218,15 @@ export function Changes({ older, card }: { older: Detail; card: Detail }) {
     const a = before.get(key);
     const b = after.get(key);
     if (same(a?.data, b?.data)) return [];
-    return [{ key, name: b?.name ?? a?.name, kind: !a ? "Added" : !b ? "Removed" : "Changed",
-      before: a?.data ?? {}, after: b?.data ?? {} }];
+    return [
+      {
+        key,
+        name: b?.name ?? a?.name,
+        kind: !a ? "Added" : !b ? "Removed" : "Changed",
+        before: a?.data ?? {},
+        after: b?.data ?? {},
+      },
+    ];
   });
   return (
     <>
@@ -181,18 +234,35 @@ export function Changes({ older, card }: { older: Detail; card: Detail }) {
         <aside className="warn safety-removals">
           <h3>Safety removals</h3>
           <p>Check these earlier lines first. They were removed or replaced.</p>
-          <ul>{removed.map((line, i) => <li className="change" key={i}>{line}</li>)}</ul>
+          <ul>
+            {removed.map((line, i) => (
+              <li className="change" key={i}>
+                {line}
+              </li>
+            ))}
+          </ul>
         </aside>
       )}
-      <p>Version {older.summary.version} → {card.summary.version} ·{" "}
-        {["Added", "Removed", "Changed"].map((kind) =>
-          kind + " " + String(changes.filter((item) => item.kind === kind).length)).join(" · ")}
-        {" "}· Unchanged {keys.length - changes.length}
+      <p>
+        Version {older.summary.version} → {card.summary.version} · Sections
+      </p>
+      <p>
+        {["Added", "Removed", "Changed", "Unchanged"]
+          .flatMap((kind) => {
+            const count =
+              kind === "Unchanged"
+                ? keys.length - changes.length
+                : changes.filter((item) => item.kind === kind).length;
+            return count ? [kind + " " + String(count)] : [];
+          })
+          .join(" · ")}
       </p>
       <p className="hint">Earlier submissions within one version aren’t available. Check the whole card.</p>
       {changes.map((item) => (
         <article key={item.key}>
-          <h3>{item.name} · {item.kind}</h3>
+          <h3>
+            {item.name} · {item.kind}
+          </h3>
           <Differences before={item.before} after={item.after} />
         </article>
       ))}
