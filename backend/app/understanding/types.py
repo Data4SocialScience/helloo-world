@@ -180,6 +180,10 @@ class Unclear(_NoBool):
     concern_signal: bool = False
     prompt_declined: bool = False
     reoffered: bool = False
+    # Another person's account, so the record can mark it as theirs and never as
+    # something the parent saw. Who said it does not change what is known, so it
+    # takes no part in comparing two states.
+    reported: bool = field(default=False, compare=False)
 
     def changed(
         self,
@@ -193,6 +197,7 @@ class Unclear(_NoBool):
             concern_signal=self.concern_signal,
             prompt_declined=self.prompt_declined if prompt_declined is None else prompt_declined,
             reoffered=self.reoffered if reoffered is None else reoffered,
+            reported=self.reported,
         )
 
 
@@ -579,6 +584,25 @@ class IncidentFactMemory:
             key: MappingProxyType({name: carried(state) for name, state in scope.items()})
             for key, scope in self._scopes_dict().items()
         }
+        return self._with_scopes(scopes)
+
+    def record(
+        self,
+        child_id: UUID,
+        incident_id: UUID,
+        fact_key: str,
+        incoming: FactState,
+        spec: ConcernSpecProtocol | None,
+        *,
+        same_turn: bool,
+    ) -> IncidentFactMemory:
+        """One thing said or answered, applied by the same rules as a live turn."""
+        scopes = self._scopes_dict()
+        scope = dict(scopes.get((child_id, incident_id), {}))
+        scope[fact_key] = merge_fact_states(
+            scope.get(fact_key), incoming, spec, same_turn=same_turn
+        )
+        scopes[(child_id, incident_id)] = MappingProxyType(scope)
         return self._with_scopes(scopes)
 
     def resolve_pending_concern(
