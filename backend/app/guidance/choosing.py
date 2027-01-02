@@ -11,7 +11,7 @@ from app.llm.schemas import CardRanking, ClosedLists, Composition
 from app.llm.tasks import Call, Task
 from app.safety.assessment import Stage
 
-from .catalogue import Question, Scene
+from .catalogue import Entry, Question, Scene
 from .checks import check_blocks
 from .gaps import count_gap
 from .gate import prepare, report_card, valid_scope
@@ -31,6 +31,7 @@ class Pool:
     held: list[tuple[str, str]]
     concerns: tuple[tuple[str, str], ...]
     damaged: bool
+    unconditional: frozenset[Entry]
 
     def still_fits(self, other: "Pool", winner: Candidate | None) -> bool:
         return (
@@ -101,7 +102,7 @@ class Chooser:
     limit: int = 10
     event_codes: frozenset[str] = frozenset()
 
-    def _pool(self, req: AnswerRequest, checking: bool = False) -> Pool | Unavailable:
+    def _pool(self, req: AnswerRequest, omit: frozenset[Entry] | None = None) -> Pool | Unavailable:
         try:
             scene = self.read(req.scope)
         except SearchUnavailable:
@@ -122,6 +123,8 @@ class Chooser:
         with req.reader() as reader:
             for entry in scene.entries:
                 if not scene.permits(entry, req.intent):
+                    continue
+                if omit is not None and entry in omit:
                     continue
                 identity = (entry.version, entry.variant)
                 if counts[identity] > 1:
@@ -164,10 +167,11 @@ class Chooser:
                     return Unavailable(result.reason)
         return Pool(
             scene,
-            candidates if checking else shortlist(scene, candidates, self.limit),
+            candidates if omit is not None else shortlist(scene, candidates, self.limit),
             sorted(held),
             tuple(sorted(concerns)),
             damaged,
+            frozenset(c.entry for c in candidates if not c.selection.snapshot.card.conditions),
         )
 
     async def _rank(
@@ -280,7 +284,13 @@ class Chooser:
                 return await verify(req, replacement, Stage.REPLACEMENT)
             if isinstance(outcome, Draft):
                 async with asyncio.timeout(req.budget.time_left() - limits.commit_s):
-                    fresh = await asyncio.to_thread(self._pool, req, True)
+                    # Only immutable, unchanged alternatives with no family
+                    # conditions can be irrelevant to the answer and offer.
+                    # Keep the winner and every potential question or concern.
+                    omit = pool.unconditional
+                    if winner is not None:
+                        omit = omit.difference((winner.entry,))
+                    fresh = await asyncio.to_thread(self._pool, req, omit)
                 if isinstance(fresh, Unavailable):
                     return fresh
                 if not pool.still_fits(fresh, winner):
