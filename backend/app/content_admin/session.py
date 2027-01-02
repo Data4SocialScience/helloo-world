@@ -149,7 +149,7 @@ def add_staff_routes(app: FastAPI) -> None:
         except ValueError:
             raise ApiError("invalid_input") from None
 
-        def apply(conn: Connection, actor: Session) -> Session:
+        def apply(conn: Connection, actor: Session) -> tuple[UUID, UUID]:
             author(conn, actor)
             row = conn.execute(
                 "SELECT card FROM content.card_version WHERE id=%s", (version,)
@@ -159,9 +159,19 @@ def add_staff_routes(app: FastAPI) -> None:
             issue = conn.execute(
                 "SELECT content.stop_card_rights(%s,%s)", (row[0], reason)
             ).fetchone()
-            for item in holds(conn, row[0]):
-                if issue and item["hold_id"] == issue[0]:
+            if not issue:
+                raise ApiError("storage_unavailable")
+            return row[0], issue[0]
+
+        parent, issue_id = await run_in_threadpool(
+            stop_transaction, services, identity.subject, apply
+        )
+
+        def readback(conn: Connection, actor: Session) -> Session:
+            author(conn, actor)
+            for item in holds(conn, parent):
+                if item["hold_id"] == issue_id:
                     return item
             raise ApiError("storage_unavailable")
 
-        return await run_in_threadpool(stop_transaction, services, identity.subject, apply)
+        return await run_in_threadpool(stop_transaction, services, identity.subject, readback)
