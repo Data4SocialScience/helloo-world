@@ -386,17 +386,23 @@ def test_slice_one_has_no_application_importers():
     for path in root.rglob("*.py"):
         if path.is_relative_to(root / "safety"):
             continue
+        forbidden = {"reader", "*"}
+        if path != root / "talk" / "route.py":
+            forbidden.add("front")
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.ImportFrom):
                 module = node.module or ""
-                assert module not in {"app.safety.front", "app.safety.reader"}, path
                 if module in {"app.safety", "safety"}:
-                    assert not {a.name for a in node.names} & {"front", "reader", "*"}, path
+                    assert not {a.name for a in node.names} & forbidden, path
+                names = [module]
             elif isinstance(node, ast.Import):
-                assert not {a.name for a in node.names} & {
-                    "app.safety.front",
-                    "app.safety.reader",
-                }, path
+                names = [a.name for a in node.names]
+            else:
+                continue
+            for name in names:
+                for prefix in ("app.safety.", "safety."):
+                    if name.startswith(prefix):
+                        assert name.removeprefix(prefix) not in forbidden, path
 
 
 def test_F03_AC13_rules_failure_alert(capsys):

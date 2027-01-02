@@ -48,5 +48,9 @@ class ConflictingBinding(Exception):
     pass
 
 
+class MissingDisclosure(Exception):
+    pass
+
+
 class MissingGeneralCaution(Exception):
     pass

@@ -14,6 +14,7 @@ from .ports import (
     ConflictingBinding,
     ContentChanged,
     InvalidRegistry,
+    MissingDisclosure,
     MissingGeneralCaution,
     ReaderFailure,
 )
@@ -56,7 +57,7 @@ def assembly(candidate: reads.CardCandidate, conditions: tuple[Condition, ...]) 
     )
     if candidate.content_class == 3:
         if not candidate.disclosure:
-            raise ReaderFailure
+            raise MissingDisclosure
         blocks += (Block(version, "disclosure", "disclosure", candidate.disclosure),)
     return Card(
         version,

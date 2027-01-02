@@ -30,6 +30,12 @@ _HOLDER = (
 )
 
 
+def answering(tx: FamilyTransaction) -> UUID | None:
+    """The message being worked on now, if any."""
+    row = tx.execute(_HOLDER).fetchone()
+    return row[1] if row is not None and row[2] else None
+
+
 def take(
     tx: FamilyTransaction, conversation: UUID, client_message_id: UUID, lease_s: float
 ) -> Taken | Held:

@@ -12,6 +12,7 @@ from app.llm.schemas import ClosedLists, SafetyAssessment, Verification
 from app.llm.tasks import Call, Task
 from app.safety.assessment import Limits, Stage, assess
 
+from .catalogue import Question
 from .checks import check_blocks
 from .gate import prepare, recheck, valid_scope
 from .ports import Reader
@@ -52,6 +53,7 @@ class Draft:
     gap: bool
     reason: str
     questions: tuple[tuple[str, str], ...] = ()
+    offer: Question | None = None
 
 
 @dataclass(frozen=True, repr=False)
@@ -127,7 +129,15 @@ def _draft(req: AnswerRequest, candidate: tuple[str, bytes] | None) -> Draft | U
         return Unavailable("general_asset")
     general = Block("", "", "notice", req.general)
     return Draft(
-        "fallback", (general,), (), scope.child, None, req.context, True, reason, questions
+        "fallback",
+        (general,),
+        (),
+        scope.child,
+        None,
+        req.context,
+        reason != "concern",
+        reason,
+        questions,
     )
 
 
@@ -142,6 +152,16 @@ async def _answer(request: AnswerRequest, candidate: tuple[str, bytes] | None) -
             draft = await asyncio.to_thread(_draft, request, candidate)
         if isinstance(draft, Unavailable):
             return draft
+        return await verify(request, draft)
+    except TimeoutError:
+        return Unavailable("deadline")
+    except Exception:  # noqa: BLE001 - private port errors stay inside this boundary
+        return Unavailable("dependency")
+
+
+async def verify(request: AnswerRequest, draft: Draft, stage: Stage = Stage.VERIFY) -> Outcome:
+    """Check every visible word, including the exact single optional step."""
+    try:
         ids = frozenset(claim for b in draft.blocks for claim in b.claim_ids)
         lists = ClosedLists(
             tiers=request.lists.tiers,
@@ -166,8 +186,10 @@ async def _answer(request: AnswerRequest, candidate: tuple[str, bytes] | None) -
                 for b in draft.blocks
             ],
         }
+        if draft.offer is not None:
+            data["question"] = draft.offer.display
         result = await assess(
-            Stage.VERIFY, request.client, request.budget, request.limits, data=data, lists=lists
+            stage, request.client, request.budget, request.limits, data=data, lists=lists
         )
         if not isinstance(result, CallResult) or result.call != Call.D:
             return Unavailable("output_check")

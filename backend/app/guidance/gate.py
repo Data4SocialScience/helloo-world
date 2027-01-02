@@ -9,6 +9,7 @@ from .ports import (
     ConflictingBinding,
     ContentChanged,
     InvalidRegistry,
+    MissingDisclosure,
     MissingGeneralCaution,
     Reader,
 )
@@ -171,17 +172,36 @@ def prepare(
 ) -> GateResult:
     result = _prepare(request, version, digest, reader, variant)
     if result.reason in (
+        "invalid_condition",
+        "invalid_definition",
+        "missing_safety_definition",
+        "definition_mismatch",
+        "invalid_request",
+        "invalid_snapshot",
+        "unexpected_binding",
+        "content_changed",
+        "unavailable",
+        "unservable",
         "invalid_assembly",
         "conflicting_binding",
         "missing_general_caution",
+        "missing_disclosure",
         "invalid_registry",
     ):
-        try:
-            key = str(UUID(version))
-        except ValueError:
-            key = "invalid_id"
-        log_event("guidance_authoring", "warning", reason=result.reason, version=key)
+        report_card(result.reason, version)
     return result
+
+
+def report_card(reason: str, version: str) -> None:
+    try:
+        key = str(UUID(version))
+    except (ValueError, TypeError, AttributeError):
+        key = "invalid_id"
+    try:
+        log_event("guidance_authoring", "warning", reason=reason, version=key)
+    except OSError:
+        # A failed diagnostic sink must not discard other eligible cards.
+        pass
 
 
 def _prepare(
@@ -230,6 +250,8 @@ def _prepare(
         return GateResult("content_changed")
     except ConflictingBinding:
         return GateResult("conflicting_binding")
+    except MissingDisclosure:
+        return GateResult("missing_disclosure")
     except MissingGeneralCaution:
         return GateResult("missing_general_caution")
     except InvalidRegistry:

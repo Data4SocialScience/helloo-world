@@ -26,6 +26,15 @@ export const DRAFT = {
   // F06-S03. Marked on screen: it says what is kept, so it needs a legal review.
   savingOnAgain:
     "[POLICY_COPY: SAVING_ON_AGAIN] From now, conversations are saved. Nothing from the unsaved conversation is carried over.",
+  // Talk (F02, section 7).
+  onYourMind: "What's on your mind?",
+  historyFailed: "Can't load your history right now",
+  notAnswered: "Not answered",
+  willSend: "Will send when your last reply arrives",
+  writtenBefore: "Written before your later message",
+  earlierConversation: "Earlier conversation",
+  askAgain: "Ask again",
+  reviewedGuidance: "Built from reviewed guidance",
 } as const;
 
 /** Approved with the T3 plan (section 4, 25 December 2026). */
@@ -207,6 +216,40 @@ export const WORDS = {
   staySignedIn: "Stay signed in",
   allDevicesFailed:
     "That didn't work. Other devices may still be signed in, and you're still signed in on this device. Please try again.",
+
+  talkTitle: "Talk",
+  yourMessage: "Your message",
+  youWrote: "You wrote",
+  wordsGone: "These words are no longer kept.",
+  send: "Send",
+  charsUsed: (used: number, most: number) => `${String(used)} of ${String(most)} characters`,
+  about: "About",
+  forChild: (alias: string) => `For ${apart(alias)}`,
+  findingAnswer: "Finding an answer…",
+  stillWorking: "Still working. You don't need to send it again.",
+  noAnswerYet: "No answer yet. Your words are kept here.",
+  notSent: "Not sent",
+  // The heading over each part of an answer. None over an acknowledgement or a notice.
+  answerHeadings: {
+    explanation: "Common reasons",
+    wording: "Words you could use",
+    action: "One thing to try",
+    caution: "Take care",
+    exclusion: "When this doesn't fit",
+    uncertainty: "What isn't certain",
+    disclosure: "About this advice",
+    question: "One question first",
+  },
+  oneQuestion: "One question",
+  typeAnswer: "Type your answer below.",
+  answerSaved: "Saved",
+  notKept: "This wasn't saved.",
+  call: (name: string) => `Call ${name}`,
+  skipQuestion: "Skip",
+  answerArrived: "Your answer is here.",
+  helpArrived: "Urgent help is shown.",
+  talkStopped: "Saving is off, so Talk has stopped.",
+  seeWhy: "See what you can do",
 
   errorTitle: "Something went wrong",
   errorText: "That page didn't open. Anything already saved is still there.",

@@ -89,7 +89,11 @@ export const register: Register = {
   ],
 };
 
-export type ReviewedLine = "LANDING_EMERGENCY_LINE" | "SESSION_EXPIRED_SAFETY_LINE" | "URGENT_HELP_CARD";
+export type ReviewedLine =
+  | "LANDING_EMERGENCY_LINE"
+  | "SESSION_EXPIRED_SAFETY_LINE"
+  | "OFFLINE_SAFETY_LINE"
+  | "URGENT_HELP_CARD";
 
 /** A reviewer-owned line, exactly as the register holds it. */
 export function reviewedLine(assetId: ReviewedLine): string {
