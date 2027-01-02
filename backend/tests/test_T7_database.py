@@ -184,6 +184,25 @@ def expire(s, message):
         )
 
 
+def make_due(s, message):
+    """Move one message's deadline into the past, as if its time had gone by.
+
+    Nothing new may be recorded from expired words and no runtime role can move a
+    deadline, so the owner does it with triggers off.
+    """
+    past = NOW + timedelta(hours=1)
+    with connect() as db, db.transaction():
+        db.execute("SET LOCAL session_replication_role = replica")
+        for statement in (
+            "UPDATE family.message SET received_at=least(received_at,'2024-01-01Z'),expires_at=%s"
+            " WHERE family_id=%s AND id=%s",
+            "UPDATE family.stated_fact SET valid_until=%s WHERE family_id=%s AND source_message=%s",
+            "UPDATE family.answered_question SET valid_until=%s"
+            " WHERE family_id=%s AND source_message=%s",
+        ):
+            db.execute(statement, (past, s.family, message))
+
+
 def latest(db, s, excluding=None):
     return db.execute(
         "SELECT family.latest_words_at(%s,%s)", (s.conversation, excluding)
@@ -463,17 +482,17 @@ def test_T7_a_stated_fact_goes_when_its_message_goes():
         assert not db.execute("SELECT 1 FROM family.record WHERE id=%s", (key,)).fetchall()
 
 
-def test_T7_expiry_leaves_nothing_of_what_was_mentioned(monkeypatch):
-    monkeypatch.setattr(t2_support, "END", NOW + timedelta(hours=1))
+def test_T7_expiry_leaves_nothing_of_what_was_mentioned():
     s, current, replaced = asked(), uuid4(), uuid4()
     with scoped(APP, s.family) as db:
-        s.add_stated(db, current, s.message, concern=True, valid_until=t2_support.END)
-        s.add_stated(db, replaced, s.message, valid_until=t2_support.END)
+        s.add_stated(db, current, s.message, concern=True)
+        s.add_stated(db, replaced, s.message)
         db.execute(
             "UPDATE family.stated_fact SET invalidated_at=%s,reason_code='replaced',version=2 "
             "WHERE id=%s",
             (NOW, replaced),
         )
+    make_due(s, s.message)
     expire(s, s.message)
     with scoped(APP, s.family) as db:
         rows = db.execute(
@@ -977,6 +996,12 @@ def erase_a_taps_fingerprint(s, db):
     db.execute("UPDATE family.message SET text_hash=NULL,version=2 WHERE id=%s", (key,))
 
 
+def without_either_rule_against_erasing(db):
+    """Erasing is refused twice: by the update rule and by the expiry scrub."""
+    replace_in(db, "family.message_words()", "OLD.answers_prompt IS NOT NULL", "false")
+    db.execute("DROP TRIGGER expire_words ON family.message")
+
+
 def tap_for_the_other_child(s, db):
     tap(s, db, uuid4(), child=s.sibling)
 
@@ -1022,10 +1047,7 @@ def relabel_a_report(s, db):
     [
         (without_either_rule_against_words, tap_with_words),
         (rewrite(ADMISSION, "NEW.text_hash IS NULL"), tap_without_a_fingerprint),
-        (
-            rewrite("family.message_words()", "OLD.answers_prompt IS NOT NULL", "false"),
-            erase_a_taps_fingerprint,
-        ),
+        (without_either_rule_against_erasing, erase_a_taps_fingerprint),
         (rewrite(ADMISSION, "p.child = NEW.child", "true"), tap_for_the_other_child),
         (
             rewrite("family.answer_scope()", "m.answers_prompt = NEW.prompt", "true"),
@@ -1163,11 +1185,11 @@ def test_T7_row_security_is_what_keeps_the_new_table_private():
         assert db.execute("SELECT count(*) FROM family.stated_fact").fetchone()[0] >= 1
 
 
-def test_T7_the_scrub_is_what_clears_what_was_mentioned(monkeypatch):
-    monkeypatch.setattr(t2_support, "END", NOW + timedelta(hours=1))
+def test_T7_the_scrub_is_what_clears_what_was_mentioned():
     s, key = asked(), uuid4()
     with scoped(APP, s.family) as db:
-        s.add_stated(db, key, s.message, valid_until=t2_support.END)
+        s.add_stated(db, key, s.message)
+    make_due(s, s.message)
     job = queue(s, "expiry", s.message)
     with without_the_guard() as db:
         replace_in(
@@ -1374,12 +1396,12 @@ SCRUB_ONLY = """NEW.fact IS NOT NULL OR NEW.fact_revision IS NOT NULL OR NEW.val
                    OR NEW.concern OR OLD.valid_until > now()"""  # noqa: E501
 
 
-def test_T7_the_workers_limit_is_what_stops_it_rewriting_an_ended_fact(monkeypatch):
-    monkeypatch.setattr(t2_support, "END", NOW + timedelta(hours=1))
+def test_T7_the_workers_limit_is_what_stops_it_rewriting_an_ended_fact():
     s, key = asked(), uuid4()
     with scoped(APP, s.family) as db:
-        s.add_stated(db, key, s.message, valid_until=t2_support.END)
+        s.add_stated(db, key, s.message)
         db.execute(END_FACT, (NOW, "replaced", 2, key))
+    make_due(s, s.message)
     job = queue(s, "expiry", s.message)
     change = "UPDATE family.stated_fact SET value_code='no' WHERE id=%s"
     with without_the_guard() as db:
@@ -1441,6 +1463,263 @@ def test_T7_an_incident_is_not_closed_while_a_fact_is_being_recorded_on_it():
                     "UPDATE family.incident SET closed_at=%s,version=2 WHERE id=%s",
                     (NOW, s.incident),
                 )
+
+
+# --- The database evaluation's findings ---------------------------------------------
+
+
+def test_T7_erasing_only_a_taps_fingerprint_also_erases_what_it_answered():
+    s, key, answer = asked(), uuid4(), uuid4()
+    with scoped(APP, s.family) as db:
+        tap(s, db, key)
+        s.add_answer(db, answer, key, value_code="yes")
+    make_due(s, key)
+    job = queue(s, "expiry", key)
+    with scoped(WORKER, s.family) as db:
+        claim(db, job)
+        s.add(db, "job_effect", job=job, effect_key=uuid4(), applied_at=NOW)
+        db.execute("UPDATE family.message SET text_hash=NULL WHERE id=%s", (key,))
+        db.execute(
+            "UPDATE family.job SET state='done',lease_token=NULL,lease_until=NULL WHERE id=%s",
+            (job,),
+        )
+    with scoped(APP, s.family) as db:
+        assert db.execute(
+            "SELECT value_code,reason_code FROM family.answered_question WHERE id=%s", (answer,)
+        ).fetchone() == (None, "expired")
+
+
+def test_T7_history_of_a_passing_fact_keeps_no_words_and_no_longer_than_them():
+    s, key = asked(), uuid4()
+    with scoped(APP, s.family) as db:
+        s.add_stated(db, key, s.message, concern=True)
+        db.execute(
+            "SELECT set_config('app.revision_expires_at',%s,true)",
+            ((END + timedelta(days=5)).isoformat(),),
+        )
+        db.execute(END_FACT, (NOW, "replaced", 2, key))
+    with connect() as db:
+        prior, deadline = db.execute(
+            "SELECT prior_values,expires_at FROM family.revision WHERE record=%s", (key,)
+        ).fetchone()
+    assert not set(prior) & {"fact", "fact_revision", "child", "concern", "value_code"}
+    assert prior["source"] == "parent"
+    assert deadline == END, "history never outlives the words"
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        lambda s, db: s.add_stated(db, uuid4(), s.message),
+        lambda s, db: s.add_answer(db, uuid4(), s.message, value_code="yes"),
+    ],
+    ids=["passing_fact", "answer"],
+)
+def test_T7_nothing_new_is_kept_once_saving_is_off(record):
+    s = asked()
+    storage_off(s)
+    with scoped(APP, s.family) as db, rejected(db, CHECK, reason="consent_inactive"):
+        record(s, db)
+
+
+def test_T7_saving_cannot_be_turned_off_in_the_middle_of_recording_a_fact():
+    s = asked()
+    with scoped(APP, s.family) as db:
+        s.add_stated(db, uuid4(), s.message)
+        with scoped(APP, s.family) as other:
+            other.execute("SET LOCAL lock_timeout='500ms'")
+            with rejected(other, psycopg.errors.LockNotAvailable):
+                other.execute(
+                    "UPDATE family.consent SET superseded_at=%s WHERE id=%s", (NOW, s.consent)
+                )
+
+
+def test_T7_no_fact_is_kept_from_words_past_their_time():
+    s = asked()
+    make_due(s, s.message)
+    with scoped(APP, s.family) as db, rejected(db, CHECK, reason="stated_scope"):
+        s.add_stated(db, uuid4(), s.message, valid_until=NOW + timedelta(hours=1))
+
+
+@pytest.mark.parametrize("claimed", [NOW, END], ids=["long_ago", "in_the_future"])
+def test_T7_when_a_fact_was_said_is_the_databases_time_for_the_words(claimed):
+    s, key = asked(), uuid4()
+    with scoped(APP, s.family) as db:
+        s.add_stated(db, key, s.message, stated_at=claimed)
+        assert db.execute(
+            "SELECT f.stated_at = m.recorded_at FROM family.stated_fact f JOIN family.message m"
+            " ON (m.family_id,m.id) = (f.family_id,f.source_message) WHERE f.id=%s",
+            (key,),
+        ).fetchone() == (True,)
+
+
+@pytest.mark.parametrize("kind", ["conversation", "child", "family"])
+def test_T7_a_deletion_mark_on_anything_the_message_belongs_to_stops_the_read(kind):
+    s, chosen = readable(), uuid4()
+    with scoped(APP, s.family) as db:
+        s.add(
+            db,
+            "message",
+            id=chosen,
+            conversation=s.conversation,
+            client_message_id=uuid4(),
+            text_hash=DIGEST,
+            text="about the chosen child",
+            received_at=NOW,
+            expires_at=END,
+            storage_mode_at_admission="on",
+            consent=s.consent,
+            safety_state_version_read=0,
+            lease_token=uuid4(),
+            version=1,
+            child=s.child,
+        )
+    job = queue(s, "deferred_tagging", chosen)
+    # Another child's deletion is not this message's.
+    tombstone(s, s.sibling, "child")
+    with scoped(WORKER, s.family) as db:
+        claim(db, job)
+        assert read(db) == "about the chosen child"
+        raise psycopg.Rollback()
+    target = {"conversation": s.conversation, "child": s.child, "family": s.family}[kind]
+    tombstone(s, target, kind)
+    refused(s, "job_message_deleted", job=job)
+
+
+def test_T7_a_source_at_another_version_than_pinned_is_not_read():
+    s = readable()
+    job = queue(s, "rebuild", s.message)
+    with without_the_guard() as db:
+        db.execute("SET LOCAL session_replication_role = replica")
+        db.execute("UPDATE family.record SET current_version=2 WHERE id=%s", (s.message,))
+        db.execute("SET LOCAL session_replication_role = origin")
+        acting(db, WORKER, s.family)
+        claim(db, job)
+        with rejected(db, CHECK, reason="job_message_stale"):
+            read(db)
+
+
+def test_T7_a_moment_is_not_handed_to_someone_else_while_it_holds_parent_fields():
+    s = asked()
+    relabel = (
+        "UPDATE family.moment SET source_label='someone_else_said',version=version+1 WHERE id=%s"
+    )
+    with scoped(APP, s.family) as db:
+        parents, _ = reported(s, db, source="parent", label="parent_noticed")
+        with rejected(db, CHECK, reason="reported_moment"):
+            db.execute(relabel, (parents,))
+        theirs, _ = reported(s, db, source="someone_else", label="parent_noticed")
+        assert db.execute(relabel, (theirs,)).rowcount == 1
+
+
+def test_T7_a_childs_words_cannot_sit_in_someone_elses_report_either():
+    s = asked()
+    with scoped(APP, s.family) as db:
+        moment, message = reported(s, db)
+        with rejected(db, CHECK, reason="reported_field"):
+            field(s, db, moment, message, field_code="antecedent", source="child")
+
+
+# --- Cases the evaluation found without a test ---------------------------------------
+
+
+def test_T7_no_fact_from_an_outdated_version_of_the_message():
+    s = asked()
+    with scoped(APP, s.family) as db:
+        db.execute("UPDATE family.message SET text='changed',version=2 WHERE id=%s", (s.message,))
+        with rejected(db, CHECK, reason="stated_scope"):
+            s.add_stated(db, uuid4(), s.message)
+
+
+def test_T7_no_fact_in_a_closed_conversation():
+    s = asked()
+    with scoped(APP, s.family) as db:
+        db.execute(
+            "UPDATE family.conversation SET closed_at=%s,version=2 WHERE id=%s",
+            (NOW, s.conversation),
+        )
+        with rejected(db, CHECK, reason="stated_scope"):
+            s.add_stated(db, uuid4(), s.message)
+
+
+def test_T7_no_fact_on_an_incident_of_another_conversation():
+    s, elsewhere, message = asked(), uuid4(), uuid4()
+    with scoped(APP, s.family) as db:
+        s.add(db, "conversation", id=elsewhere, opened_at=NOW, version=1)
+        s.add(
+            db,
+            "message",
+            id=message,
+            conversation=elsewhere,
+            client_message_id=uuid4(),
+            text_hash=DIGEST,
+            text="elsewhere",
+            received_at=NOW,
+            expires_at=END,
+            storage_mode_at_admission="on",
+            consent=s.consent,
+            safety_state_version_read=0,
+            lease_token=uuid4(),
+            version=1,
+        )
+        foreign = second_incident(s, db, elsewhere, message)
+        with rejected(db, CHECK, reason="stated_scope"):
+            s.add_stated(db, uuid4(), s.message, incident=foreign)
+
+
+def test_T7_a_fact_is_not_born_ended_and_an_update_must_end_it():
+    s, key = asked(), uuid4()
+    with scoped(APP, s.family) as db:
+        with rejected(db, CHECK, reason="stated_scope"):
+            s.add_stated(db, uuid4(), s.message, invalidated_at=NOW, reason_code="replaced")
+        s.add_stated(db, key, s.message)
+        with rejected(db, CHECK, reason="stated_update"):
+            db.execute("UPDATE family.stated_fact SET version=2 WHERE id=%s", (key,))
+
+
+@pytest.mark.parametrize("kind", ["checkin", "goal"])
+def test_T7_a_tap_answers_only_a_question_that_asks_for_one(kind):
+    s, prompt = asked(), uuid4()
+    with scoped(APP, s.family) as db:
+        ask(s, db, prompt, kind=kind, question_version=None, incident=None)
+        with rejected(db, CHECK, reason="message_tap_question"):
+            tap(s, db, uuid4(), answers_prompt=prompt)
+
+
+def test_T7_an_expired_tap_answers_nothing():
+    s, key, past = asked(), uuid4(), NOW + timedelta(hours=1)
+    with scoped(APP, s.family) as db:
+        tap(s, db, key, received_at=NOW, expires_at=past)
+        with rejected(db, CHECK, reason="answer_scope"):
+            s.add_answer(db, uuid4(), key, value_code="yes", valid_until=past)
+
+
+def test_T7_latest_words_never_fall_below_the_conversations_opening_or_the_receipt():
+    s, later, message = asked(), uuid4(), uuid4()
+    with scoped(APP, s.family) as db:
+        s.add(db, "conversation", id=later, opened_at=END, version=1)
+        s.conversation = later
+        assert latest(db, s) == END, "no words yet: the opening"
+        s.add_message(db, message, uuid4())
+        assert latest(db, s) == END, "never below the opening"
+        ahead = END + timedelta(hours=1)
+        s.add(
+            db,
+            "message",
+            id=uuid4(),
+            conversation=later,
+            client_message_id=uuid4(),
+            text_hash=DIGEST,
+            text="received later",
+            received_at=ahead,
+            expires_at=ahead,
+            storage_mode_at_admission="on",
+            consent=s.consent,
+            safety_state_version_read=0,
+            lease_token=uuid4(),
+            version=1,
+        )
+        assert latest(db, s) == ahead
 
 
 # --- Upgrading a database that already holds families -------------------------------

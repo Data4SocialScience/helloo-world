@@ -160,6 +160,8 @@ CREATE INDEX stated_expiry ON family.stated_fact (valid_until);
 
 CREATE FUNCTION family.stated_scope() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+    said timestamptz;
 BEGIN
     IF current_user NOT IN ('app_runtime','worker_runtime') THEN
         RAISE insufficient_privilege USING CONSTRAINT = 'runtime_identity';
@@ -171,16 +173,26 @@ BEGIN
         END IF;
         RETURN NEW;
     END IF;
-    IF NEW.invalidated_at IS NOT NULL OR NEW.stated_at > NEW.valid_until OR NOT EXISTS (
-        SELECT FROM family.message m JOIN family.incident i
+    -- Nothing new is kept once saving is off. The share lock holds the choice still.
+    IF NOT EXISTS (SELECT FROM family.consent WHERE family_id = NEW.family_id
+            AND superseded_at IS NULL AND storage_on FOR SHARE) THEN
+        RAISE check_violation USING CONSTRAINT = 'consent_inactive';
+    END IF;
+    SELECT coalesce(m.recorded_at, m.received_at) INTO said
+        FROM family.message m JOIN family.incident i
             ON (i.family_id,i.conversation) = (m.family_id,m.conversation)
         JOIN family.conversation c ON (c.family_id,c.id) = (m.family_id,m.conversation)
         WHERE m.family_id = NEW.family_id AND m.id = NEW.source_message AND i.id = NEW.incident
           AND m.version = NEW.source_version AND m.expires_at = NEW.valid_until
+          AND m.expires_at > clock_timestamp()
           AND i.closed_at IS NULL AND c.closed_at IS NULL AND m.text IS NOT NULL
           AND (NEW.span_end IS NULL OR NEW.span_end <= char_length(m.text))
-        FOR SHARE OF m,i,c
-    ) THEN RAISE check_violation USING CONSTRAINT = 'stated_scope'; END IF;
+        FOR SHARE OF m,i,c;
+    IF NOT FOUND OR NEW.invalidated_at IS NOT NULL THEN
+        RAISE check_violation USING CONSTRAINT = 'stated_scope';
+    END IF;
+    -- When it was said is the database's own time for those words, not the caller's.
+    NEW.stated_at := said;
     RETURN NEW;
 END;
 $$;
@@ -237,7 +249,10 @@ CREATE TRIGGER reported_field BEFORE INSERT ON family.extracted_field
 CREATE FUNCTION family.reported_moment() RETURNS trigger
 LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
-    IF OLD.source_label = 'someone_else_said' AND NEW.source_label <> OLD.source_label THEN
+    IF NEW.source_label <> OLD.source_label AND (OLD.source_label = 'someone_else_said'
+            OR (NEW.source_label = 'someone_else_said' AND EXISTS (
+                SELECT FROM family.extracted_field x WHERE x.family_id = NEW.family_id
+                    AND x.moment = NEW.id AND x.source <> 'someone_else'))) THEN
         RAISE check_violation USING CONSTRAINT = 'reported_moment';
     END IF;
     RETURN NEW;
@@ -294,7 +309,8 @@ GRANT SELECT (family_id, id, kind, state, lease_token, lease_until) ON family.jo
 GRANT SELECT (family_id, job, record, version) ON family.job_source TO job_reader;
 GRANT SELECT (family_id, id, kind, current_version, rebuild_required) ON family.record TO job_reader;
 GRANT SELECT (family_id, id, message) ON family.moment TO job_reader;
-GRANT SELECT (family_id, id, text, expires_at) ON family.message TO job_reader;
+GRANT SELECT (family_id, id, conversation, child, text, expires_at)
+    ON family.message TO job_reader;
 GRANT SELECT (family_id, storage_on, superseded_at) ON family.consent TO job_reader;
 GRANT SELECT (family_id, record_id) ON ops.tombstone TO job_reader;
 GRANT SELECT (family_id) ON ops.deletion_request TO job_reader;
@@ -350,7 +366,9 @@ BEGIN
     IF EXISTS (SELECT FROM ops.deletion_request d WHERE d.family_id = f)
        OR EXISTS (SELECT FROM ops.tombstone t WHERE t.family_id = f AND (
             t.record_id IN (f, messages[1]) OR EXISTS (SELECT FROM family.job_source s
-                WHERE s.family_id = f AND s.job = bound_job AND s.record = t.record_id))) THEN
+                WHERE s.family_id = f AND s.job = bound_job AND s.record = t.record_id)
+            OR EXISTS (SELECT FROM family.message m WHERE m.family_id = f
+                AND m.id = messages[1] AND t.record_id IN (m.conversation, m.child)))) THEN
         RAISE check_violation USING CONSTRAINT = 'job_message_deleted';
     END IF;
     IF NOT EXISTS (SELECT FROM family.consent c WHERE c.family_id = f
@@ -438,6 +456,10 @@ BEGIN
             RAISE check_violation USING CONSTRAINT = 'answer_update';
         END IF;
         RETURN NEW;
+    END IF;
+    IF NOT EXISTS (SELECT FROM family.consent WHERE family_id = NEW.family_id
+            AND superseded_at IS NULL AND storage_on FOR SHARE) THEN
+        RAISE check_violation USING CONSTRAINT = 'consent_inactive';
     END IF;
     IF NEW.invalidated_at IS NOT NULL OR NEW.answered_at > NEW.valid_until OR NOT EXISTS (
         SELECT FROM family.message m JOIN family.incident i
@@ -579,6 +601,11 @@ BEGIN
         IF NOT FOUND THEN RAISE check_violation USING CONSTRAINT = 'stale_version'; END IF;
         prior := to_jsonb(OLD) - ARRAY['family_id','id','version','text','text_hash',
                                       'span_start','span_end','value_code'];
+        -- 0006: history of a passing fact keeps that something was said, never
+        -- what or about whom.
+        IF TG_TABLE_NAME = 'stated_fact' THEN
+            prior := prior - ARRAY['fact','fact_revision','child','concern'];
+        END IF;
         deadline := nullif(current_setting('app.revision_expires_at',true),'')::timestamptz;
         IF TG_TABLE_NAME IN ('answered_question','stated_fact') THEN
             IF deadline IS NULL THEN
@@ -744,3 +771,7 @@ BEGIN
     RETURN NULL;
 END;
 $$;
+-- A tap has no text, so the scrub must also run when only its fingerprint goes.
+DROP TRIGGER expire_words ON family.message;
+CREATE TRIGGER expire_words AFTER UPDATE OF text, text_hash ON family.message
+    FOR EACH ROW EXECUTE FUNCTION family.expire_words();

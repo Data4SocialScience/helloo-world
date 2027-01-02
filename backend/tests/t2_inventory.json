@@ -4769,6 +4769,8 @@
   },
   "family.message": {
    "column_grants": [
+    "child job_reader SELECT",
+    "conversation job_reader SELECT",
     "conversation worker_runtime SELECT",
     "expires_at job_reader SELECT",
     "expires_at worker_runtime SELECT",
@@ -4852,7 +4854,7 @@
    "triggers": [
     "CREATE TRIGGER a_scope BEFORE INSERT OR UPDATE ON family.message FOR EACH ROW EXECUTE FUNCTION family.check_scope()",
     "CREATE TRIGGER admission BEFORE INSERT ON family.message FOR EACH ROW EXECUTE FUNCTION family.admission()",
-    "CREATE TRIGGER expire_words AFTER UPDATE OF text ON family.message FOR EACH ROW EXECUTE FUNCTION family.expire_words()",
+    "CREATE TRIGGER expire_words AFTER UPDATE OF text, text_hash ON family.message FOR EACH ROW EXECUTE FUNCTION family.expire_words()",
     "CREATE TRIGGER message_words BEFORE UPDATE ON family.message FOR EACH ROW EXECUTE FUNCTION family.message_words()",
     "CREATE TRIGGER stamp_recorded BEFORE INSERT ON family.message FOR EACH ROW EXECUTE FUNCTION family.stamp_recorded()",
     "CREATE TRIGGER track_version AFTER INSERT OR UPDATE ON family.message FOR EACH ROW EXECUTE FUNCTION family.track_version()",
