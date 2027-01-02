@@ -5,6 +5,7 @@ from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from math import isfinite
 from typing import Any, Literal
+from uuid import UUID
 
 from app.core.log import log_event
 from app.safety.state import Detection, Family, Mark, Tier
@@ -21,6 +22,9 @@ class Scope:
     family: Family | None
     contacts: tuple[Contact, ...] = ()
     outage: bool = False
+    message: UUID | None = None
+    conversation: UUID | None = None
+    observed: int | None = None
 
 
 @dataclass(frozen=True)
@@ -155,7 +159,13 @@ async def handle(
     scope, hit, valid = outcome.scope, outcome.hit, outcome.valid
     if scope.family is None:
         raise ValueError("unscoped match")
-    detection = scope.family.detect(hit.tier, hit.codes)
+    detection = scope.family.detect(
+        hit.tier,
+        hit.codes,
+        message=scope.message,
+        conversation=scope.conversation,
+        observed=scope.observed,
+    )
     reply, delivered, task = prepare(front, scope, detection, valid, append, persist)
     try:
         await deliver(reply)

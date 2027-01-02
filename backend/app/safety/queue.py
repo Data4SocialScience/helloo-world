@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.safety.state import Families, Tier
 
-type Identity = tuple[UUID, str, int]
+type Identity = tuple[UUID, str, int, Tier]
 
 
 type Code = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,128}$")]
@@ -66,7 +66,7 @@ class Entry(BaseModel):
 
     @property
     def identity(self) -> Identity:
-        return self.family, self.client_hash, self.response
+        return self.family, self.client_hash, self.response, self.tier
 
 
 def _line(item: Entry) -> bytes:
@@ -143,6 +143,12 @@ class Queue:
         """Before admission, block each affected family until replay or removal."""
         for item in self.ordered():
             families.get(item.family).restore_offline(item.event)
+
+    def canonical(self, item: Entry) -> Entry:
+        """A retry must use the already flushed evidence and original consent."""
+        with self._lock:
+            self._check()
+            return self._items.get(item.identity, item)
 
     def append(self, item: Entry) -> Receipt:
         # DECISION_PENDING: D47. Only a successful flush is acknowledged.
