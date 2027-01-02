@@ -16,7 +16,7 @@ def document(key, content):
     return dict(key=key, body=body, fingerprint=sha256(body.encode()).hexdigest())
 
 
-def batch(count=1):
+def batch(count=1, *, editor="00000000-0000-4000-8000-000000000001", offset=0):
     from app.content_admin.workbook import card_rows, event_row, source_row
 
     event = dict(
@@ -47,7 +47,7 @@ def batch(count=1):
         ],
     )
     selection = []
-    for i in range(1, count + 1):
+    for i in range(offset + 1, offset + count + 1):
         key = f"CARD-{i:03}"
         sid = f"SRC-{i:03}"
         sit = f"SIT-{i:03}"
@@ -163,7 +163,7 @@ def batch(count=1):
                 source=selected,
                 status="held" if held else "clear",
                 issues=issues,
-                editors=[],
+                editors=[editor],
                 prior_review=["fixture only"],
             )
         )

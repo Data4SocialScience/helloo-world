@@ -66,7 +66,7 @@ def test_F07_AC03_AC16_receipt_and_actor():
 
     with connect() as db:
         author, _ = provision(db, "author")
-        other, _ = provision(db, "author")
+        other, editor = provision(db, "author")
         publisher, _ = provision(db, "publisher")
         key = uuid4().hex
         with transaction(db, "migrator"):
@@ -78,8 +78,8 @@ def test_F07_AC03_AC16_receipt_and_actor():
         denied = client(db, publisher)
         for http in (api, outsider, denied):
             register_imports(http.app)
-            http.app.state.services.settings.commit_budget_s = 30
-        file = batch(143)
+            http.app.state.services.settings.commit_budget_s = 2
+        file = batch(143, editor=str(editor))
         for row in file["dependencies"]["bindings"]:
             row["question_key"] = key
         base = "/api/admin/imports"
@@ -102,11 +102,13 @@ def test_F07_AC03_AC16_receipt_and_actor():
         assert api.get(path).status_code == 404
         assert len(api.post(base + "/check", json=file).json()["ready"]) == 135
         start = time.perf_counter()
-        receipt = check_contract(api.post(base, json=request), "ImportReceipt")
+        response = api.post(base, json=request)
         print("143-card commit incl validation and response", time.perf_counter() - start)
+        receipt = check_contract(response, "ImportReceipt")
         page = check_contract(
             api.get("/api/admin/cards/" + receipt["items"][0]["version_id"]), "CardDetail"
         )
+        assert str(editor) in page["contributors"]
         assert page["prior_review"] == ["fixture only"]
         assert page["summary"]["state"] == "draft"
         assert api.get(path).json() == receipt == api.post(base, json=request).json()
@@ -116,6 +118,10 @@ def test_F07_AC03_AC16_receipt_and_actor():
         assert len(api.post(base + "/check", json=file).json()["unchanged"]) == 143
         request["file"]["workbook_rows"] += " "
         assert api.post(base, json=request).status_code == 409
+        request["checked_fingerprint"] = api.post(base + "/check", json=file).json()["fingerprint"]
+        refused = api.post(base, json=request)
+        assert refused.status_code == 409 and refused.json()["reason"] == "id_reused"
+        assert api.get(path).json() == receipt
 
 
 def test_F07_AC03_AC16_check_never_writes_and_failed_read_can_recover():
