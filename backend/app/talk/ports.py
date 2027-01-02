@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Literal, Protocol
 from uuid import UUID
 
@@ -18,6 +19,7 @@ from app.llm.budget import ReplyBudget
 from app.records import FamilyScope
 
 type Mark = tuple[int, int]
+type Held = Literal["none", "concern", "urgent", "emergency"]
 type Label = Literal[
     "current", "withdrawn", "being_reviewed", "did_not_help", "no_longer_fits", "superseded"
 ]
@@ -45,6 +47,11 @@ class Turn:
     child: UUID | None = None
     # The front door already knows that saving cannot be reached.
     outage: bool = False
+    # The concern held for this conversation, from verified records. None means
+    # it cannot be told, and then safety gives no ordinary answer.
+    held: Held | None = None
+    # The parent's earlier messages in this conversation, from records.
+    prior: tuple[str, ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True)
@@ -165,11 +172,20 @@ class Stored:
 
 
 @dataclass(frozen=True)
+class SavedHelp:
+    """The saved words of help, and where they are saved."""
+
+    reply_id: UUID
+    conversation_id: UUID
+    text: str = field(repr=False)
+
+
+@dataclass(frozen=True)
 class StoredSafety:
     """This message was already answered with help. Safety decides what a
     retry is sent."""
 
-    value: object = field(repr=False)
+    value: SavedHelp
 
 
 @dataclass(frozen=True)
@@ -219,6 +235,31 @@ class Gone:
 type Opening = Opened | Stored | StoredSafety | Paused | Busy | Reused | Gone
 
 
+@dataclass(frozen=True)
+class Past:
+    """One message of the conversation, with the answer saved for it, if any.
+    `answer` is None for an unanswered message, for help, and once the answer's
+    words expired."""
+
+    message: UUID
+    received_at: datetime
+    text: str | None = field(repr=False)
+    answering: bool
+    answer: Stored | None = None
+    reply_id: UUID | None = None
+    help: tuple[str, ...] = field(default=(), repr=False)  # saved words of help
+    helped: bool = False
+    delivered_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class History:
+    conversation_id: UUID | None
+    turns: tuple[Past, ...]
+    # Why Talk is stopped: saving is off, or agreement is missing. Nothing is read.
+    paused: Literal["account_required", "consent_required", "storage_off"] | None = None
+
+
 # Why a commit saved nothing.
 
 
@@ -265,7 +306,12 @@ class Safety(Protocol):
         waiting and no I/O: help is never held back by a save."""
         ...
 
-    def replay(self, stored: object) -> SafetyHelp:
+    def late(self, turn: Turn, admitted: Admitted, finding: Finding) -> Finding | Unassessed:
+        """What guidance's check of the finished answer found. A Finding is help;
+        anything else blocks the answer."""
+        ...
+
+    def replay(self, turn: Turn, stored: SavedHelp) -> SafetyHelp:
         """A saved help reply shown again, its contacts rechecked. It is
         history: no new concern is raised and nothing is recorded."""
         ...
@@ -324,4 +370,8 @@ class Records(Protocol):
 
     async def mark_delivered(self, turn: Turn, reply_id: UUID) -> None:
         """The answer was written to the parent's device (DR-25)."""
+        ...
+
+    async def history(self, family: FamilyScope, limit: int) -> History:
+        """The latest conversation, oldest message first."""
         ...

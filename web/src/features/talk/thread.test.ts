@@ -290,6 +290,14 @@ describe("safety", () => {
     expect(folded(state, item(state, "b"))).toBeNull();
   });
 
+  it("folds advice the server says a concern overtook, as written before", () => {
+    const { state } = run(
+      write("a"),
+      answered("a", { ...advice(), label: "superseded" } as Reply),
+    );
+    expect(folded(state, item(state, "a"))).toBe("written_before");
+  });
+
   it("folds an answer that no longer holds, whatever its mark", () => {
     const { state } = run(
       write("a"),
@@ -539,5 +547,137 @@ describe("marks and holding back after a read", () => {
       readAgain([READ_TURN("a")]),
     );
     expect(folded(state, item(state, "a"))).toBe("written_before");
+  });
+});
+
+// The recheck of 1 January 2027.
+const unnamedHelp = (id: string): TalkEvent => ({
+  type: "answered",
+  id,
+  reply: help,
+  mark: null,
+  conversationId: null,
+});
+
+describe("after help that names no family, a new answer never looks old", () => {
+  it("shows open the answer to a message that was still waiting", () => {
+    const { state } = run(
+      write("a"),
+      write("b"),
+      refused("b", "in_progress", { reason: "other_message" }),
+      unnamedHelp("a"),
+      answered("b", advice(mark("1")), mark("1")),
+    );
+    expect(folded(state, item(state, "b"))).toBeNull();
+  });
+
+  it("shows open the answer to a message that had never left", () => {
+    const { state } = run(
+      write("a"),
+      write("b"),
+      lost("b", true),
+      unnamedHelp("a"),
+      { type: "online" },
+      answered("b", advice(mark("1")), mark("1")),
+    );
+    expect(folded(state, item(state, "b"))).toBeNull();
+  });
+
+  it("still holds back an answer read back while it was being worked on", () => {
+    const { state } = run(
+      readAgain([READ_TURN("b", { state: "answering", reply: null })]),
+      write("a"),
+      unnamedHelp("a"),
+      readAgain([READ_TURN("b")]),
+    );
+    expect(folded(state, item(state, "b"))).toBe("written_before");
+  });
+
+  it("drops the hold when the parent sends the words again", () => {
+    const { state } = run(
+      write("a"),
+      answered("a", advice()),
+      write("b"),
+      unnamedHelp("b"),
+      { type: "retry", id: "a" },
+      answered("a", advice(mark("1")), mark("1")),
+    );
+    expect(folded(state, item(state, "a"))).toBeNull();
+  });
+});
+
+describe("a read that is behind, and words kept through a reload", () => {
+  it.each([
+    ["an answer already shown", [write("a"), answered("a", advice())], "answered"],
+    ["a message still on its way", [write("a")], "sending"],
+  ])("takes nothing from %s", (_name, before, phase) => {
+    const { state } = run(...before, readAgain([READ_TURN("a", { state: "not_answered", reply: null })]));
+    expect(item(state, "a").phase).toBe(phase);
+  });
+
+  it("keeps what an earlier read brought before what the later one brings", () => {
+    const { state } = run(readAgain([READ_TURN("old")]), readAgain([READ_TURN("new")]));
+    expect(state.items.map((one) => one.id)).toEqual(["old", "new"]);
+  });
+
+  const kept: TalkEvent = { type: "restore", items: [{ id: "a", text: "kept", childId: null }] };
+
+  it("shows kept words as not sent, and sends nothing by itself", () => {
+    const { state, commands } = run(kept, { type: "online" });
+    expect(item(state, "a")).toMatchObject({ phase: "not_sent", text: "kept" });
+    expect(commands.filter((one) => one.type === "send")).toEqual([]);
+    expect(unsent(state)).toEqual([{ id: "a", text: "kept", childId: null }]);
+    const again = run(kept, { type: "retry", id: "a" });
+    expect(again.commands).toEqual([{ type: "send", id: "a", delayMs: 0 }]);
+  });
+
+  it("takes the server's answer for kept words it turns out to have", () => {
+    const { state } = run(kept, readAgain([READ_TURN("a")]));
+    expect(item(state, "a").phase).toBe("answered");
+  });
+
+  it("never replaces a message on screen with kept words", () => {
+    const { state } = run(write("a", "now"), kept);
+    expect(state.items).toHaveLength(1);
+    expect(item(state, "a")).toMatchObject({ phase: "sending", text: "now" });
+  });
+});
+
+describe("guards the first tests did not notice", () => {
+  it("never sends the words of urgent help again", () => {
+    const { state, commands } = run(...gotHelp, { type: "retry", id: "a" });
+    expect(commands).toEqual([]);
+    expect(item(state, "a").reply).toEqual(help);
+  });
+
+  it("counts the time away from when the screen was first put away", () => {
+    const { state } = run(
+      write("a"),
+      answered("a", advice()),
+      { type: "hidden", now: NOW },
+      { type: "hidden", now: NOW + 20 * MINUTE },
+      { type: "shown", now: NOW + 31 * MINUTE },
+    );
+    expect(folded(state, item(state, "a"))).toBe("earlier");
+  });
+
+  it("keeps a message the server is still answering when saving turns out to be off", () => {
+    const { state } = run(
+      readAgain([READ_TURN("a", { state: "answering", reply: null })]),
+      write("b"),
+      refused("b", "not_allowed", { reason: "storage_off" }),
+    );
+    expect(item(state, "a")).toMatchObject({ phase: "no_answer", text: "words" });
+  });
+
+  it("leaves unsaved help where it happened when the conversation is read again", () => {
+    const { state } = run(
+      write("a"),
+      answered("a", help, mark("1")),
+      write("b"),
+      answered("b", advice(mark("1")), mark("1")),
+      readAgain([READ_TURN("b", { reply: advice(mark("1")) })], mark("1")),
+    );
+    expect(state.items.map((one) => one.id)).toEqual(["a", "b"]);
   });
 });

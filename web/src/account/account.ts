@@ -2,6 +2,7 @@
 // a sign-in or sign-out in any tab clears the page before anything is drawn.
 import { createApi, type Api, type Session } from "../api/api";
 import { placeFor } from "../app/places";
+import { forgetTalk } from "../features/talk/store";
 import type { GoogleReturn } from "../sign-in/google";
 import type { GoogleResult, SignIn, SignInChange, Who } from "../sign-in/sign-in";
 
@@ -88,6 +89,10 @@ export function createAccount({
   async function leave(path: string, clearDevice: boolean, notice?: SignInNotice) {
     open = null;
     set({ status: "checking" });
+    // The parent's own sign-out. An ended sign-in keeps unsent words for its return.
+    if (notice === undefined || notice === "others_unknown") {
+      forgetTalk();
+    }
     if (clearDevice) {
       // Only the parent's own sign-out clears what is typed in other tabs.
       await signIn.signOutHere(notice === undefined || notice === "others_unknown");
