@@ -304,6 +304,10 @@ def test_T7_a_typed_answer_stands_for_its_turn_and_not_after_new_words():
     assert home.rows("SELECT outcome FROM family.prompt WHERE family_id=%s") == [("answered",)]
 
     after = home.say("Then he shouted.")
+    with home.tx() as tx:
+        [asked] = record.question_history(tx, after.incident)
+    assert (asked.child, asked.fact_key, asked.outcome) == (home.s.child, home.key, "answered")
+    assert asked.answered_at is not None and asked.question_version == home.s.question
     told = evidence(home, after)
     assert (told.value, told.origin, told.standing) == (False, "reviewed_phrase", False)
 

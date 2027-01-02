@@ -328,3 +328,32 @@ def save_question(
         ),
     )
     return True
+
+
+@dataclass(frozen=True)
+class AskedBefore:
+    """One question already put on an incident, for whichever child."""
+
+    child: UUID | None
+    fact_key: str
+    question_version: UUID
+    outcome: str
+    asked_at: datetime
+    answered_at: datetime | None
+
+
+def question_history(tx: FamilyTransaction, incident: UUID) -> list[AskedBefore]:
+    """Every question put on this incident, oldest first, open ones included.
+    T8's limit of one question and one re-check counts from this."""
+    rows = tx.execute(
+        "SELECT p.child, r.key, p.question_version, p.outcome, family.asked_at(p.id),"
+        " a.answered_at FROM family.prompt p"
+        " JOIN content.question_version q ON q.id = p.question_version"
+        " JOIN content.fact_revision r ON r.id = q.fact_revision"
+        " LEFT JOIN family.answered_question a ON (a.family_id, a.prompt) = (p.family_id, p.id)"
+        " AND a.invalidated_at IS NULL"
+        " WHERE p.incident = %s AND p.kind = 'clarification'"
+        " ORDER BY family.asked_at(p.id), p.id",
+        (incident,),
+    ).fetchall()
+    return [AskedBefore(*row) for row in rows]
