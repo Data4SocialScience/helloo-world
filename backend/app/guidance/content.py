@@ -8,9 +8,11 @@ from uuid import UUID
 
 from app.content import eligibility, reads
 from app.records import FamilyTransaction, Role
+from app.understanding.extraction import UndefinedSafetyFact
 from app.understanding.types import Declined, FactOrigin, FactState, Known, Unclear
 
 from .ports import (
+    CardUnreadable,
     ConflictingBinding,
     ContentChanged,
     InvalidRegistry,
@@ -82,12 +84,10 @@ class ContentReader:
     exclusions: frozenset[str]
 
     def read(self, scope: Request, version: str, variant: str) -> Snapshot | None:
-        if (
-            self.tx.role is not Role.APP
-            or str(self.tx.scope.family_id) != scope.family
-            or variant != "general"
-        ):
-            return None
+        if self.tx.role is not Role.APP or str(self.tx.scope.family_id) != scope.family:
+            raise ReaderFailure
+        if variant != "general":
+            raise CardUnreadable
         candidate = reads.read_card(self.tx, UUID(version))
         if candidate is None:
             raise ContentChanged
@@ -112,7 +112,7 @@ class ContentReader:
         evidence = []
         concerns = self.understanding.open_concerns
         if not isinstance(concerns, frozenset):
-            raise InvalidRegistry
+            raise ReaderFailure
         if definitions:
             latest = self.understanding.latest_words_at(self.tx, scope)
             if not isinstance(latest, datetime) or latest.utcoffset() is None:
@@ -145,7 +145,7 @@ class ContentReader:
     ) -> None:
         try:
             self.understanding.require_safety_definitions(conditions, definitions)
-        except Exception as error:
+        except UndefinedSafetyFact as error:
             raise InvalidRegistry from error
 
     def assess(self, state: Snapshot, facts: Mapping[str, Fact]) -> Assessment:

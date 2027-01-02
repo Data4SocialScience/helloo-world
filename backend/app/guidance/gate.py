@@ -6,12 +6,14 @@ from app.core.log import log_event
 
 from .checks import complete
 from .ports import (
+    CardUnreadable,
     ConflictingBinding,
     ContentChanged,
     InvalidRegistry,
     MissingDisclosure,
     MissingGeneralCaution,
     Reader,
+    ReaderFailure,
 )
 from .types import (
     Assessment,
@@ -217,8 +219,10 @@ def _prepare(
         return GateResult("invalid_request")
     try:
         state = reader.read(request, version, variant)
+        if state is None:
+            raise ReaderFailure
         if not isinstance(state, Snapshot) or not isinstance(state.card, Card):
-            return GateResult("unavailable")
+            return GateResult("invalid_snapshot")
         if state.request != request:
             return GateResult("context_changed")
         card = state.card
@@ -256,8 +260,12 @@ def _prepare(
         return GateResult("missing_general_caution")
     except InvalidRegistry:
         return GateResult("invalid_registry")
-    except Exception:  # noqa: BLE001 - never propagate private adapter errors
+    except CardUnreadable:
         return GateResult("unavailable")
+    except ReaderFailure:
+        return GateResult("dependency")
+    except Exception:  # noqa: BLE001 - cannot prove unknown failures are card-local
+        return GateResult("dependency")
 
 
 def recheck(selected: Selection, current_request: Request, reader: Reader) -> str:

@@ -13,7 +13,7 @@ from app.records import FamilyTransaction
 from app.talk.ports import Draft as TalkDraft
 from app.talk.ports import Label
 
-from .gate import prepare, recheck, report_card, valid_scope
+from .gate import recheck, report_card, valid_scope
 from .ports import ContentChanged, Reader
 from .service import AnswerRequest, Guidance, SafetyHandoff, Unavailable
 from .types import Request, Selection
@@ -22,10 +22,25 @@ type Cards = tuple[tuple[str, int], ...]
 
 
 @dataclass(frozen=True, repr=False)
+class History:
+    """Only for a previously delivered reply, from its scoped saved links.
+
+    T9 binds the exact saved turn and version. Unknown is never a negative.
+    A later message alone changes neither the linked facts nor the concern flag.
+    """
+
+    scope: Request
+    version: str
+    relevant_concern: bool | None
+    relied_fact_changed: bool | None
+
+
+@dataclass(frozen=True, repr=False)
 class ReleaseState:
     scope: Request
     selection: Selection | None
     reader: Callable[[], AbstractContextManager[Reader]]
+    history: History | None = None
 
 
 @dataclass(frozen=True, kw_only=True, repr=False)
@@ -146,14 +161,24 @@ class TalkGuidance:
                 or (old and old.snapshot.card != card)
             ):
                 return "withdrawn"
-            if not valid_scope(scope):
+            if state.history is not None:
+                history = state.history
+                if (
+                    old is not None
+                    or history.scope != scope
+                    or scope.turn != str(turn.message)
+                    or history.version != version
+                    or history.relevant_concern is not False
+                    or history.relied_fact_changed is not False
+                    or any(e.scope != scope or e.concern is not False for e in snapshot.evidence)
+                ):
+                    return "no_longer_fits"
+                return "current"
+            # Never infer unchanged facts from a card still being eligible.
+            if old is None or not valid_scope(scope):
                 return "no_longer_fits"
-            if old is not None:
-                status = recheck(old, scope, reader)
-            else:
-                gate = prepare(scope, version, card.digest, reader)
-                status = "current" if gate.selected is not None else gate.reason
-        if status == "unavailable":
+            status = recheck(old, scope, reader)
+        if status in ("unavailable", "dependency"):
             raise RuntimeError("label_unavailable")
         if status in ("content_changed", "unservable", "invalid_assembly"):
             return "withdrawn"
