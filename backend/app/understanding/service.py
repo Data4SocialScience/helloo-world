@@ -119,6 +119,9 @@ class UnderstandingTurnResult:
     # A concern whose child is not certain: T9 asks which child.
     ask_which_child_for_concern: bool = False
     has_parent_words: bool = False
+    # What this message itself stated, before it met what was remembered.
+    stated: Mapping[str, FactState] = field(default_factory=dict, repr=False)
+    unsure_concerns: Mapping[str, FactState] = field(default_factory=dict, repr=False)
 
 
 class PendingUnderstanding:
@@ -191,6 +194,8 @@ def _apply_safety_tier(
         harm_possible=True,
         ask_which_child_for_concern=result.ask_which_child_for_concern,
         has_parent_words=result.has_parent_words,
+        stated=result.stated,
+        unsure_concerns=result.unsure_concerns,
     )
 
 
@@ -761,15 +766,16 @@ class UnderstandingService:
             for child_id in (inc.primary_child_id, *(p.child_id for p in inc.participants))
             if child_id is not None
         )
+        unsure = _unsure_child_concern(
+            turn, confirmed_cid, extracted, model_children, harm_possible
+        )
         effective, memory = _merge_with_memory(
             turn,
             confirmed_cid,
             turn_facts,
             end_standing=end_standing,
             carry=has_words and not end_standing,
-            pending=_unsure_child_concern(
-                turn, confirmed_cid, extracted, model_children, harm_possible
-            ),
+            pending=unsure,
         )
 
         tag_by_index: dict[int, str | None] = {}
@@ -811,6 +817,8 @@ class UnderstandingService:
                 memory is not None and memory.pending_child_concern is not None
             ),
             has_parent_words=has_words,
+            stated=extracted.card_facts,
+            unsure_concerns=MappingProxyType(dict(unsure or {})),
         )
 
     async def run_standalone_tags(

@@ -270,10 +270,13 @@ def _verify_safety_field(
     signature: tuple[type, FactValue] = (type(typed), typed)
     quoted = message[span.start : span.end]
 
+    # Someone else's account stays theirs, whatever else is doubtful about it.
+    reported = raw.attribution == "third_party" or is_someone_elses_account(message, span)
+
     def concern(
         reason: Literal["model_uncertain", "hypothetical_or_hearsay", "negation_clipped"],
     ) -> _Verified:
-        return Unclear(reason, span=span, concern_signal=True), signature
+        return Unclear(reason, span=span, concern_signal=True, reported=reported), signature
 
     if is_unanchored_single_token(message, span):
         # A bare "no" that belongs to something else says nothing either way.
@@ -328,15 +331,16 @@ def _verify_ordinary_field(
 
     if is_unanchored_single_token(message, span):
         return Unknown("single_word_unanchored"), None
+    reported = raw.attribution == "third_party" or is_someone_elses_account(message, span)
     if raw.polarity == "uncertain":
-        return Unclear("model_uncertain", span=span), signature
+        return Unclear("model_uncertain", span=span, reported=reported), signature
     if (
         raw.attribution in ("third_party", "hypothetical")
         or has_adjacent_hedge_or_wish(message, span)
         or is_wished_for(message, span)
         or is_someone_elses_account(message, span)
     ):
-        return Unclear("hypothetical_or_hearsay", span=span), signature
+        return Unclear("hypothetical_or_hearsay", span=span, reported=reported), signature
 
     span_has_neg = has_negation_in_span(quoted)
     negated = False
