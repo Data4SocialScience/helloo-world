@@ -7,6 +7,7 @@ import asyncio
 from uuid import UUID, uuid4
 
 from app.llm.budget import ReplyBudget
+from app.records import FamilyScope
 from app.talk.ports import (
     Admitted,
     Assessment,
@@ -17,13 +18,16 @@ from app.talk.ports import (
     Committed,
     Draft,
     Finding,
+    History,
     Label,
     Mark,
     NoAnswer,
     Opened,
     Opening,
     SafetyHelp,
+    SavedHelp,
     Turn,
+    Unassessed,
 )
 from app.talk.turn import Ports, TurnLimits
 
@@ -60,6 +64,10 @@ class World:
         self.since = False
         self.used = 0
         self.consumable = True
+        self.late_result: Unassessed | None = None
+        self.past = History(None, ())
+        self.latest: Mark | None = (0, 0)
+        self.confirmed: list[UUID] = []
 
     def ports(self) -> Ports:
         return Ports(safety=self, understanding=self, guidance=self, records=self)
@@ -102,10 +110,14 @@ class World:
         self._call("help")
         return SafetyHelp(HELP, self._delivered)
 
-    def replay(self, stored: object) -> SafetyHelp:
+    def replay(self, turn: Turn, stored: SavedHelp) -> SafetyHelp:
         self._call("replay")
         self.given["replay"] = stored
         return SafetyHelp(HELP, self._delivered)
+
+    def late(self, turn: Turn, admitted: Admitted, finding: Finding) -> Finding | Unassessed:
+        self._call("late")
+        return self.late_result or finding
 
     def _delivered(self) -> None:
         self._call("help_delivered")
@@ -118,6 +130,13 @@ class World:
     def detected_since(self, family: UUID, gated: Mark) -> bool:
         self._call("detected_since")
         return self.since
+
+    def latest_mark(self, family: UUID) -> Mark | None:
+        return self.latest
+
+    async def history(self, family: FamilyScope, limit: int) -> History:
+        await self._step("history")
+        return self.past
 
     # understanding
     def start(self, turn: Turn) -> World:
@@ -173,3 +192,4 @@ class World:
     async def mark_delivered(self, turn: Turn, reply_id: UUID) -> None:
         await self._step("mark_delivered")
         self.given["delivered"] = reply_id
+        self.confirmed.append(reply_id)

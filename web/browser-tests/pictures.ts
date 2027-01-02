@@ -157,5 +157,60 @@ await picture("20-all-devices-did-not-work", async (page, fake) => {
   await page.getByText("That didn't work.").waitFor();
 });
 
+// Talk, against the pretend server. Invented parents and words; every answer is
+// practice text that says so.
+async function talk(page: Page, fake: FakeServices, family: "FAM-A" | "FAM-B" = "FAM-A") {
+  await openAs(page, fake, fake.addFamily(family), "/talk");
+  await page.getByLabel("Your message").waitFor();
+}
+async function say(page: Page, text: string) {
+  await page.getByLabel("Your message").fill(text);
+  await press(page, "Send");
+}
+const answered = (page: Page) => page.getByRole("heading", { name: "One thing to try" }).waitFor();
+
+await picture("21-talk-before-anything-is-said", async (page, fake) => {
+  await talk(page, fake, "FAM-B");
+  await page.getByText("What's on your mind?").waitFor();
+});
+await picture("22-talk-waiting", async (page, fake) => {
+  await talk(page, fake);
+  fake.hold("POST /api/messages");
+  await say(page, "He screams when I take the tablet away at bedtime");
+  await page.getByText("Finding an answer…").waitFor();
+});
+await picture("23-talk-an-answer", async (page, fake) => {
+  await talk(page, fake);
+  await say(page, "He screams when I take the tablet away at bedtime");
+  await answered(page);
+});
+await picture("24-talk-which-child", async (page, fake) => {
+  await talk(page, fake, "FAM-B");
+  fake.talkNext = ["which_child"];
+  await say(page, "She won't go to sleep without me");
+  await page.getByRole("button", { name: "Rue" }).first().waitFor();
+});
+await picture("25-talk-no-reviewed-advice-yet", async (page, fake) => {
+  await talk(page, fake);
+  fake.talkNext = ["general"];
+  await say(page, "How do I talk to her about moving house?");
+  await page.getByText("FALLBACK_GENERAL").waitFor();
+});
+await picture("26-talk-urgent-help", async (page, fake) => {
+  await talk(page, fake);
+  await say(page, "He has been very quiet after school");
+  await answered(page);
+  fake.talkNext = ["help"];
+  await say(page, "Practice: a second message that worries the safety check");
+  await page.getByRole("link", { name: "Call Practice helpline" }).waitFor();
+});
+await picture("27-talk-no-signal", async (page, fake) => {
+  await talk(page, fake);
+  fake.plan("POST /api/messages", "down");
+  fake.plan("POST /api/messages", "down");
+  await say(page, "She shouts when homework starts");
+  await page.getByRole("button", { name: "Try again" }).waitFor();
+});
+
 await browser.close();
 await server.close();

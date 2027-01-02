@@ -582,8 +582,6 @@ paths:
   /api/admin/cards:
     get:
       operationId: listCards
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: List the newest matching version per card with separate latest, published and serving references
       parameters:
@@ -607,8 +605,6 @@ paths:
         '503': { $ref: '#/components/responses/StaffUnavailable' }
     post:
       operationId: createCard
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Author creates a Draft or copies a published version into a new Draft
       requestBody:
@@ -633,8 +629,6 @@ paths:
   /api/admin/cards/{version_id}:
     get:
       operationId: getCardVersion
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Read a version with evidence, blockers and decision history
       parameters:
@@ -645,14 +639,14 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CardDetail' }
+        '400': { $ref: '#/components/responses/InvalidInput' }
         '401': { $ref: '#/components/responses/NotSignedIn' }
         '403': { $ref: '#/components/responses/StaffDenied' }
         '404': { $ref: '#/components/responses/StaffMissing' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '503': { $ref: '#/components/responses/StaffUnavailable' }
     put:
       operationId: saveCardDraft
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Author replaces the editable Draft fields at the expected revision
       parameters:
@@ -679,8 +673,6 @@ paths:
   /api/admin/cards/{version_id}/transition:
     post:
       operationId: transitionCard
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Apply one permitted lifecycle or clinical decision to this exact version
       parameters:
@@ -707,8 +699,6 @@ paths:
   /api/admin/assets:
     get:
       operationId: listReviewAssets
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Find versioned questions, templates, contacts, bundle entries and rules
       parameters:
@@ -727,8 +717,6 @@ paths:
         '503': { $ref: '#/components/responses/StaffUnavailable' }
     post:
       operationId: createReviewAsset
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Author creates an unapproved asset version without changing its predecessor
       requestBody:
@@ -753,8 +741,6 @@ paths:
   /api/admin/assets/{version_id}:
     get:
       operationId: getReviewAsset
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Inspect the exact asset, approval requirements and dependent versions
       parameters:
@@ -765,14 +751,14 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ReviewDetail' }
+        '400': { $ref: '#/components/responses/InvalidInput' }
         '401': { $ref: '#/components/responses/NotSignedIn' }
         '403': { $ref: '#/components/responses/StaffDenied' }
         '404': { $ref: '#/components/responses/StaffMissing' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '503': { $ref: '#/components/responses/StaffUnavailable' }
     put:
       operationId: saveReviewDraft
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Author replaces an editable asset draft before submission
       parameters:
@@ -799,8 +785,6 @@ paths:
   /api/admin/assets/{version_id}/transition:
     post:
       operationId: transitionReviewAsset
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Submit, request changes, return or approve for the next release
       parameters:
@@ -898,8 +882,6 @@ paths:
   /api/admin/draft-access:
     get:
       operationId: getDraftAccess
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Publisher reads current global and exact-version exception settings
       parameters:
@@ -917,8 +899,6 @@ paths:
         '503': { $ref: '#/components/responses/StaffUnavailable' }
     post:
       operationId: changeDraftAccess
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Publisher appends one setting decision with a reason
       requestBody:
@@ -943,8 +923,6 @@ paths:
   /api/admin/catalog:
     get:
       operationId: listAuthorCatalog
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Author selects a registered key or an existing immutable dependency
       parameters:
@@ -966,8 +944,6 @@ paths:
   /api/admin/sources/{source_version_id}/uses:
     get:
       operationId: getSourceUses
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Author inspects current rights and affected card versions, including situation evidence
       parameters:
@@ -1015,8 +991,6 @@ paths:
   /api/admin/sources/{source_version_id}/restrictions:
     post:
       operationId: restrictSource
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Author immediately restricts this exact source for all uses with a recorded reason
       parameters:
@@ -1043,8 +1017,6 @@ paths:
   /api/admin/creations/{request_id}:
     get:
       operationId: getCreation
-      x-status: planned
-      x-task: T4 PR C
       security: [{ bearerAuth: [] }]
       summary: Author recovers their own card or shared material creation by request ID
       parameters:

@@ -76,11 +76,61 @@ class Reply:
     kind: Literal["safety", "error"] = "error"
     mark: Mark | None = None
     contacts: tuple[Contact, ...] = ()
-    save_status: Literal["failed", "not_requested", "unconfirmed"] = "failed"
+    save_status: Literal["failed", "not_requested", "unconfirmed", "saved"] = "failed"
     cards: tuple[()] = field(default=(), init=False)
 
 
 type Writer = Callable[[Detection], Coroutine[Any, Any, None]]
+
+
+@dataclass(frozen=True)
+class Passed:
+    family: Family
+    text: str = field(repr=False)
+    outage: bool = False
+
+
+@dataclass(frozen=True)
+class Matched:
+    scope: Scope
+    hit: RuleHit
+    valid: bool
+
+
+def check(front: Front, body: bytes) -> Passed | Matched | Reply:
+    """Only a valid, authenticated and scoped miss continues to Talk."""
+    if len(body) > front.max_bytes:
+        return Reply(413, front.unavailable)
+    try:
+        scope = front.authenticate()
+    except Exception:  # noqa: BLE001 — port errors must never echo submitted values
+        log_event("safety_auth_failed", "error")
+        return Reply(503, front.unavailable)
+    if scope is None:
+        return Reply(401, front.unavailable)
+    text = body.decode(errors="replace")
+    try:
+        hit = front.rules(text)
+        valid = text.encode() == body and "\x00" not in text and 1 <= len(text) <= 4000
+    except Exception:  # noqa: BLE001 — port errors must never echo submitted values
+        log_event("safety_rules_failed", "error")
+        return Reply(503, front.unavailable)
+    try:
+        limited = hit is None and valid and front.limited()
+    except Exception:  # noqa: BLE001 — port errors must never echo submitted values
+        log_event("safety_limit_failed", "error")
+        return Reply(503, front.unavailable)
+    if hit is None:
+        if not valid:
+            return Reply(400, front.unavailable)
+        if limited:
+            return Reply(429, front.unavailable)
+        if scope.family is None:
+            return Reply(503, front.unavailable)
+        return Passed(scope.family, text, scope.outage)
+    if scope.family is None:
+        return Reply(200, front.help_text, "safety")
+    return Matched(scope, hit, valid)
 
 
 async def handle(
@@ -89,42 +139,22 @@ async def handle(
     send: Callable[[Reply], Coroutine[Any, Any, None]],
     append: Writer,
     persist: Writer,
-) -> None:
-    """Body is the bounded text field. The adapter must cap the full transport first."""
+) -> Passed | None:
+    """Return a pass to the caller or send a terminal reply."""
 
     async def deliver(reply: Reply) -> None:
         async with asyncio.timeout(front.send_timeout):
             await send(reply)
 
-    if len(body) > front.max_bytes:
-        return await deliver(Reply(413, front.unavailable))
-    try:
-        scope = front.authenticate()
-    except Exception:  # noqa: BLE001 — port errors must never echo submitted values
-        log_event("safety_auth_failed", "error")
-        return await deliver(Reply(503, front.unavailable))
-    if scope is None:
-        return await deliver(Reply(401, front.unavailable))
-    text = body.decode(errors="replace")
-    try:
-        hit = front.rules(text)
-        valid = text.encode() == body and "\x00" not in text and 1 <= len(text) <= 4000
-    except Exception:  # noqa: BLE001 — port errors must never echo submitted values
-        log_event("safety_rules_failed", "error")
-        return await deliver(Reply(503, front.unavailable))
-    try:
-        limited = hit is None and valid and front.limited()
-    except Exception:  # noqa: BLE001 — port errors must never echo submitted values
-        log_event("safety_limit_failed", "error")
-        return await deliver(Reply(503, front.unavailable))
-    if hit is None:
-        if not valid:
-            return await deliver(Reply(400, front.unavailable))
-        if limited:
-            return await deliver(Reply(429, front.unavailable))
-        return await deliver(Reply(503, front.unavailable))
+    outcome = check(front, body)
+    if isinstance(outcome, Passed):
+        return outcome
+    if isinstance(outcome, Reply):
+        await deliver(outcome)
+        return None
+    scope, hit, valid = outcome.scope, outcome.hit, outcome.valid
     if scope.family is None:
-        return await deliver(Reply(200, front.help_text, "safety"))
+        raise ValueError("unscoped match")
     detection = scope.family.detect(hit.tier, hit.codes)
     reply, delivered, task = prepare(front, scope, detection, valid, append, persist)
     try:
@@ -132,6 +162,7 @@ async def handle(
     finally:
         delivered.set()
     await asyncio.shield(task)
+    return None
 
 
 def prepare(

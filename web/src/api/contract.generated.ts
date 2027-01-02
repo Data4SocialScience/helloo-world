@@ -2128,9 +2128,11 @@ export interface operations {
                     "application/json": components["schemas"]["CardDetail"];
                 };
             };
+            400: components["responses"]["InvalidInput"];
             401: components["responses"]["NotSignedIn"];
             403: components["responses"]["StaffDenied"];
             404: components["responses"]["StaffMissing"];
+            409: components["responses"]["Conflict"];
             503: components["responses"]["StaffUnavailable"];
         };
     };
@@ -2283,9 +2285,11 @@ export interface operations {
                     "application/json": components["schemas"]["ReviewDetail"];
                 };
             };
+            400: components["responses"]["InvalidInput"];
             401: components["responses"]["NotSignedIn"];
             403: components["responses"]["StaffDenied"];
             404: components["responses"]["StaffMissing"];
+            409: components["responses"]["Conflict"];
             503: components["responses"]["StaffUnavailable"];
         };
     };

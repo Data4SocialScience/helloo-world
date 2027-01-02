@@ -11,9 +11,10 @@ from uuid import UUID, uuid4
 
 from app.records import FamilyTransaction
 
-# Answer part -> stored block type. A part with no faithful stored type is
-# refused, so nothing is read back as something else. The table cannot yet hold
-# exclusion, uncertainty, disclosure or notice (the general reply).
+# Answer part -> stored block type, for every part a checked answer can hold. A
+# card's words to say are stored as a script and its reason as an explanation,
+# which is also how each is shown (`app.talk.wire`), so a parent reads the same
+# after reopening. Anything else is refused, never stored as something else.
 _STORED = {
     "acknowledgement": "acknowledgement",
     "explanation": "explanation",
@@ -24,6 +25,10 @@ _STORED = {
     "rationale": "explanation",
     "question": "question",
     "safety": "safety",
+    "exclusion": "exclusion",
+    "uncertainty": "uncertainty",
+    "disclosure": "disclosure",
+    "notice": "notice",
 }
 _READ = {"script": "wording"}
 
@@ -60,6 +65,8 @@ class Reply:
     child: UUID | None
     gated: tuple[int, int] | None
     superseded: bool
+    # When the answer is known to have reached a device.
+    delivered: datetime | None = None
 
 
 def add(
@@ -143,13 +150,13 @@ def add_moment(tx: FamilyTransaction, message: UUID, child: UUID, moment: Moment
 def read(tx: FamilyTransaction, message: UUID) -> Reply | None:
     """The message's reply, or None. Expired words read back as no parts."""
     row = tx.execute(
-        "SELECT id, kind, gated_boot, gated_epoch, superseded_by_safety FROM family.reply"
-        " WHERE message = %s",
+        "SELECT id, kind, gated_boot, gated_epoch, superseded_by_safety, delivery_confirmed_at"
+        " FROM family.reply WHERE message = %s",
         (message,),
     ).fetchone()
     if row is None:
         return None
-    reply, kind, boot, epoch, superseded = row
+    reply, kind, boot, epoch, superseded, delivered = row
     claims: dict[int, list[str]] = {}
     for position, claim in tx.execute(
         "SELECT position, claim FROM family.block_claim WHERE reply = %s ORDER BY position, claim",
@@ -195,6 +202,7 @@ def read(tx: FamilyTransaction, message: UUID) -> Reply | None:
         subject[0][0] if len(subject) == 1 else None,
         None if boot is None else (boot, epoch),
         superseded,
+        delivered,
     )
 
 

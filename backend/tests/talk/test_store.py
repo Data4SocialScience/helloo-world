@@ -47,6 +47,7 @@ from app.talk.ports import (
     Turn,
 )
 from app.talk.store import Checks, Store
+from app.talk.wire import SOURCES, TYPES
 from tests.t2_support import REVISION_EXPIRY, connect
 from tests.test_t4_fixes import ready
 
@@ -271,11 +272,13 @@ def test_a_message_no_longer_there_saves_no_advice(card: tuple[str, str]) -> Non
     assert home.count("reply") == 0 and home.count("moment") == 0
 
 
-def test_a_part_the_table_cannot_hold_saves_nothing_at_all(card: tuple[str, str]) -> None:
+def test_a_part_that_may_not_be_in_a_reply_saves_nothing_at_all(card: tuple[str, str]) -> None:
     home, records = Home(), store()
     turn = home.turn()
     opened = open_(records, turn)
-    draft = Draft("fallback", (GENERAL,), (), str(home.child), None, (), True)
+    # An example may be on a card, and never in a reply during the pilot.
+    example = Block("example", "card", (), "PLACEHOLDER_UNREVIEWED")
+    draft = Draft("fallback", (example,), (), str(home.child), None, (), True)
     with pytest.raises(replies.Unstorable):
         commit(records, turn, opened, Checked(turn.message, draft))
     assert home.count("reply") == 0 and home.count("moment") == 0
@@ -514,3 +517,81 @@ def test_a_request_that_finished_while_this_one_waited_is_replayed(
     assert isinstance(open_(records, turn), Stored)
     for table, rows in (("message", 1), ("reply", 1), ("processing_slot", 0)):
         assert home.count(table) == rows, table
+
+
+def shown(blocks: tuple[Block, ...]) -> list[tuple[str, str, str, tuple[str, ...]]]:
+    return [(TYPES[b.kind], SOURCES[b.source], b.text, b.claim_ids) for b in blocks]
+
+
+def test_F02_AC36_every_part_of_an_answer_reads_the_same_after_reopening(
+    card: tuple[str, str],
+) -> None:
+    version, claim = card
+    parts = tuple(
+        Block(
+            kind,
+            "bundle" if kind == "notice" else "card",
+            () if kind in ("notice", "disclosure") else (claim,),
+            f"PLACEHOLDER_UNREVIEWED {kind}",
+        )
+        for kind in (
+            "action",
+            "caution",
+            "explanation",
+            "script",
+            "rationale",
+            "wording",
+            "exclusion",
+            "uncertainty",
+            "disclosure",
+            "notice",
+        )
+    )
+    home, records = Home(), store()
+    turn = home.turn()
+    opened = open_(records, turn)
+    draft = Draft("guidance", parts, ((version, 1),), str(home.child), None, (), False)
+    assert isinstance(commit(records, turn, opened, Checked(turn.message, draft)), Committed)
+
+    again = open_(records, home.turn(turn.message))
+    assert isinstance(again, Stored)
+    assert shown(again.blocks) == shown(parts)
+
+
+def test_nothing_of_the_conversation_is_read_with_saving_off() -> None:
+    home = Home(storage_on=False)
+    history = asyncio.run(store().history(FamilyScope(home.family), 100))
+    assert history.paused == "storage_off" and history.turns == ()
+
+
+def test_history_is_the_latest_messages_in_order_and_another_family_sees_none() -> None:
+    home, records = Home(), store()
+    first = home.turn()
+    opened = open_(records, first)
+    asyncio.run(records.release(first, opened))
+    second = home.turn(text="ZZ-SECOND", conversation=opened.conversation_id)
+    open_(records, second)
+    history = asyncio.run(records.history(FamilyScope(home.family), 100))
+    assert [turn.message for turn in history.turns] == [first.message, second.message]
+    assert [turn.answering for turn in history.turns] == [False, True]
+    assert asyncio.run(records.history(FamilyScope(home.family), 1)).turns[0].message == (
+        second.message
+    )
+    assert asyncio.run(records.history(FamilyScope(Home().family), 100)).turns == ()
+
+
+def test_a_card_that_can_no_longer_be_read_leaves_the_message_in_the_history(
+    card: tuple[str, str],
+) -> None:
+    home, records = Home(), store()
+    turn = home.turn()
+    assert isinstance(
+        commit(records, turn, open_(records, turn), checked(turn, home, card)), Committed
+    )
+
+    def gone(tx: FamilyTransaction, version: UUID) -> int:
+        raise LookupError("card")
+
+    history = asyncio.run(store(card_class=gone).history(FamilyScope(home.family), 100))
+    (past,) = history.turns
+    assert past.text == WORDS and past.answer is None and past.reply_id is not None
