@@ -54,7 +54,7 @@ def register_imports(app: FastAPI) -> None:
             author(db, actor)
             return transfer(db, plan, key)
 
-        await run_in_threadpool(run, services, identity.subject, write, retry=False)
+        await run_in_threadpool(run, services, identity.subject, write, retry=False, importing=True)
         return await run_in_threadpool(read, services, identity, str(key))
 
     def read(services: Wired, identity: SignedIn, receipt_id: str) -> Obj:

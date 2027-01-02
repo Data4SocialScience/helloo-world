@@ -159,6 +159,21 @@ def test_F07_AC16_AC21_concurrent_import_save_and_source_stop(monkeypatch):
                 f"/api/admin/sources/{src}/restrictions",
                 json=dict(expected_rights_revision=first, reason="fixture"),
             )
+            # Observe both ordinary writers actually waiting behind the first import.
+            with connect() as observer:
+                until = time.monotonic() + 4
+                while time.monotonic() < until:
+                    if (
+                        observer.execute("""SELECT count(*) FROM pg_locks WHERE
+                        locktype='advisory' AND classid=70411 AND objid=0 AND
+                        mode='ShareLock' AND NOT granted""").fetchone()[0]
+                        == 2
+                    ):
+                        break
+                    time.sleep(0.02)
+                else:
+                    release.set()
+                    pytest.fail("both writers must wait for the active import")
             # Hold the import past the ordinary one-second request budget.
             time.sleep(1.25)
             release.set()

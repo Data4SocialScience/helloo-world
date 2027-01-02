@@ -15,6 +15,8 @@ from app.errors import ApiError
 from app.routes import SignedIn, Wired
 from app.services import Services
 
+IMPORT_SECONDS = 15
+
 type Connection = psycopg.Connection[Any]
 type Session = dict[str, Any]
 
@@ -25,11 +27,13 @@ def run[T](
     work: Callable[[Connection, Session], T],
     *,
     retry: bool = True,
+    importing: bool = False,
+    wait_for_import: bool = False,
 ) -> T:
     connector = services.staff_database
     if connector is None:
         raise ApiError("storage_unavailable")
-    deadline = monotonic() + services.settings.commit_budget_s
+    deadline = monotonic() + (IMPORT_SECONDS if importing else services.settings.commit_budget_s)
     for attempt in range(2):
         try:
             with connector.connect() as conn:
@@ -47,6 +51,36 @@ def run[T](
                            set_config('app.staff_subject',%s,true)""",
                         (str(remaining // 4), str(remaining // 2), str(remaining), str(subject)),
                     )
+                    if importing:
+                        # PostgreSQL 17 caps the transaction even across multiple statements.
+                        conn.execute(
+                            "SELECT set_config('transaction_timeout',%s,true), "
+                            "set_config('lock_timeout',%s,true)",
+                            (str(remaining), str(remaining)),
+                        )
+                        # Queue importers separately so an ordinary writer only waits for
+                        # the active batch. Acquire before the 0003 content locks.
+                        conn.execute("SELECT pg_advisory_xact_lock(70412,0)")
+                        conn.execute("SELECT pg_advisory_xact_lock(70411,0)")
+                    elif wait_for_import:
+                        # Hold the shared gate through commit so an import cannot slip
+                        # between the wait and the save or source restriction.
+                        if not conn.execute(
+                            "SELECT pg_try_advisory_xact_lock_shared(70411,0)"
+                        ).fetchone()[0]:
+                            start = monotonic()
+                            conn.execute(
+                                "SELECT set_config('lock_timeout','0',true), "
+                                "set_config('statement_timeout',%s,true)",
+                                (str((IMPORT_SECONDS + 1) * 1000),),
+                            )
+                            conn.execute("SELECT pg_advisory_xact_lock_shared(70411,0)")
+                            deadline += monotonic() - start
+                            conn.execute(
+                                "SELECT set_config('lock_timeout',%s,true), "
+                                "set_config('statement_timeout',%s,true)",
+                                (str(remaining // 4), str(remaining)),
+                            )
                     # Read permissions in a fresh statement after the roster lock.
                     conn.execute("SELECT content.actor()")
                     row = conn.execute(
@@ -71,22 +105,30 @@ def run[T](
 
 
 def stop_transaction[T](
-    services: Services, subject: UUID, work: Callable[[Connection, Session], T]
+    services: Services,
+    subject: UUID,
+    work: Callable[[Connection, Session], T],
+    *,
+    wait_for_import: bool = False,
 ) -> T:
     """Escalate uncertain stops without recording free text or request fields."""
     try:
-        return run(services, subject, work)
+        return run(services, subject, work, wait_for_import=wait_for_import)
     except ApiError as error:
         if error.status == 503:
-            cause = error.__context__ or error
-            state = cause.sqlstate if isinstance(cause, psycopg.Error) else None
-            log_event(
-                "rights_stop_unconfirmed",
-                "error",
-                exception=type(cause).__name__,
-                sqlstate=state or "none",
-            )
+            alarm(error)
         raise
+
+
+def alarm(error: ApiError) -> None:
+    cause = error.__context__ or error
+    state = cause.sqlstate if isinstance(cause, psycopg.Error) else None
+    log_event(
+        "rights_stop_unconfirmed",
+        "error",
+        exception=type(cause).__name__,
+        sqlstate=state or "none",
+    )
 
 
 def author(conn: Connection, actor: Session) -> None:

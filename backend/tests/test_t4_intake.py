@@ -9,7 +9,7 @@ from app.content_admin.wire import canonical, decode
 from tests.t2_support import connect, transaction
 from tests.t4_invented import batch, document
 from tests.test_t4_database import provision
-from tests.test_t4_review_api import check_contract, client
+from tests.test_t4_review_api import check_contract, client, expected
 
 
 def test_F07_AC03_AC16_full_size():
@@ -66,7 +66,7 @@ def test_F07_AC03_AC16_receipt_and_actor():
 
     with connect() as db:
         author, _ = provision(db, "author")
-        other, editor = provision(db, "author")
+        other, editor = provision(db, "author", "clinical_reviewer")
         publisher, _ = provision(db, "publisher")
         key = uuid4().hex
         with transaction(db, "migrator"):
@@ -111,6 +111,16 @@ def test_F07_AC03_AC16_receipt_and_actor():
         assert str(editor) in page["contributors"]
         assert page["prior_review"] == ["fixture only"]
         assert page["summary"]["state"] == "draft"
+        step = "/api/admin/cards/" + page["summary"]["version_id"] + "/transition"
+        submitted = api.post(step, json=dict(action="submit", expected=expected(page)))
+        assert submitted.status_code == 200, submitted.text
+        refused = outsider.post(
+            step,
+            json=dict(
+                action="approve", expected=expected(submitted.json()), review_date="2099-01-01"
+            ),
+        )
+        assert refused.status_code == 422 and refused.json()["issues"][0]["code"] == "contributor"
         assert api.get(path).json() == receipt == api.post(base, json=request).json()
         assert outsider.get(path).status_code == 404
         assert len(receipt["items"]) == 143

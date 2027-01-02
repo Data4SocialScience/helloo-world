@@ -277,6 +277,9 @@ def transition(db: Connection, actor: Obj, vid: UUID, data: Obj, index: SearchIn
         current = detail(db, actor, vid, index)
         if any(current["summary"][k] != v for k, v in expected.items()):
             raise ApiError("conflict", "stale_version")
+        role = {"approve": "clinical_reviewer", "publish": "publisher"}.get(action)
+        if role and role not in actor["roles"]:
+            raise ApiError("not_allowed")
         # Per-hold blocks are visible in every state. Lifting a hold cannot
         # make a published or withdrawn version eligible for approval.
         required = {"approve": "in_review", "publish": "approved"}.get(action)

@@ -8,7 +8,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.content_admin import assets, cards, detail, queue, rights, selections
 from app.content_admin.common import Obj, blocked, identifier, require
-from app.content_admin.session import Connection, run, stop_transaction
+from app.content_admin.session import Connection, alarm, run, stop_transaction
 from app.content_admin.wire import body
 from app.errors import ApiError
 from app.routes import SignedIn, Wired
@@ -59,11 +59,20 @@ def route(
         response.headers["Cache-Control"] = "no-store"
         data: Obj = {}
         if method != "GET":
-            # Before decoding we cannot exclude a hold or withdrawal.
-            preflight = (
-                stop_transaction if operation in ("restrictSource", "transitionCard") else run
-            )
-            await run_in_threadpool(preflight, services, identity.subject, check)
+            preflight = stop_transaction if operation == "restrictSource" else run
+            try:
+                await run_in_threadpool(preflight, services, identity.subject, check)
+            except ApiError as error:
+                # On a roster outage only, classify the signed request for the alarm.
+                # Preserve the original refusal and never log the submitted body.
+                if operation == "transitionCard" and error.status == 503:
+                    try:
+                        action = (await body(request)).get("action")
+                    except ApiError:
+                        action = None
+                    if action in ("hold", "withdraw"):
+                        alarm(error)
+                raise
             data = await body(
                 request, limit=16384 if operation == "restrictSource" else 32 * 1024 * 1024
             )
@@ -142,7 +151,13 @@ def route(
             operation == "transitionCard" and data.get("action") in ("hold", "withdraw")
         )
         runner = stop_transaction if stopping else run
-        result = await run_in_threadpool(runner, services, identity.subject, work)
+        result = await run_in_threadpool(
+            runner,
+            services,
+            identity.subject,
+            work,
+            wait_for_import=operation in ("saveCardDraft", "createCard", "restrictSource"),
+        )
         if isinstance(result, dict):
             return result
         # A response failure cannot roll back or retry the committed decision.
