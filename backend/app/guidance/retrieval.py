@@ -49,11 +49,13 @@ def shortlist(scene: Scene, items: list[Candidate], limit: int) -> list[Candidat
     ]
     fused = [0.0] * len(items)
     for signal in scores:
-        for rank, value in enumerate(sorted(set(signal), reverse=True), 1):
-            if value > 0:
-                for i, score in enumerate(signal):
-                    if score == value:
-                        fused[i] += 1 / (60 + rank)
+        weights = {
+            value: 1 / (60 + rank)
+            for rank, value in enumerate(sorted(set(signal), reverse=True), 1)
+            if value > 0
+        }
+        for i, score in enumerate(signal):
+            fused[i] += weights.get(score, 0.0)
     order = sorted(
         range(len(items)), key=lambda i: (-fused[i], items[i].entry.version, items[i].entry.variant)
     )

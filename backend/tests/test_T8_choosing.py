@@ -421,3 +421,29 @@ def test_recall_at_cap(cap):
     d = asyncio.run(Chooser(lambda _: scene, limit=cap).answer(req))
     assert d.cards == (("z", 1),)
     assert fake.requests[0].data.count("PLACEHOLDER_") == cap * 2
+
+
+def test_F02_S09_skip_only_unchanged_unconditional_alternatives():
+    req, s, lib, fake = setup()
+    read = lib.read
+    late = []
+
+    def observed(scope, version, variant):
+        if fake.requests:
+            late.append(version)
+        state = read(scope, version, variant)
+        if version == "lost":
+            return replace(
+                state, card=replace(state.card, conditions=()), definitions=(), evidence=()
+            )
+        return state
+
+    lib.read = observed
+    require = lib.require_safety_definitions
+    lib.require_safety_definitions = lambda conditions, defs: (
+        require(conditions, defs) if conditions else None
+    )
+    lib.held = ("turn",)
+    draft = choose(req, s)
+    assert draft.cards == (("broken", 1),)
+    assert "broken" in late and "turn" in late and "lost" not in late
